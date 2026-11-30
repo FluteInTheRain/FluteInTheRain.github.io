@@ -11,7 +11,10 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 ![React 19](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 
-<img src="docs/images/architecture-overview.png" alt="Architecture overview. Files in Git (posts, quizzes, series, portfolio copy) are built by Astro into static pages, served by GitHub Pages, and opened in the reader's browser, which keeps language, theme and quiz answers in localStorage. An optional Cloudflare Worker with KV syncs quiz progress when a reader creates a sync key." width="860">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-overview-dark.png">
+  <img src="docs/images/arch-overview-light.png" alt="Architecture overview. Files in Git (blog posts, quizzes, series, portfolio text) are built by Astro into static pages, served by GitHub Pages and opened in the reader's browser, which keeps theme and quiz answers in localStorage. An optional Cloudflare Worker with KV syncs quiz progress when a reader creates a sync key." width="860">
+</picture>
 
 </div>
 
@@ -67,19 +70,81 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 
 ## Architecture
 
-The site is fully static: everything is built from files in Git, and GitHub Pages serves finished HTML. The only live backend is the optional sync Worker. The picture at the top shows the whole flow; [`docs/architecture.md`](docs/architecture.md) goes deeper with seven diagrams, each answering one question:
+The site is fully static: everything is built from files in Git, and GitHub Pages serves finished HTML. The only live backend is the optional sync Worker. The picture at the top shows the whole flow; open the sections below for the details.
 
-| Diagram | Question it answers |
-|---|---|
-| The big picture | What are the moving parts, and which run when a reader opens a page? |
-| From change to live site | What happens between "merge to main" and "readers see it"? |
-| Content to pages | Which file produces which URL? |
-| In the browser | Which scripts load on which page? |
-| Quiz data model | What does a quiz file contain? |
-| Sync, step by step | How does progress get from one device to another without accounts? |
-| Inside the Worker | What does the Worker check before it touches storage? |
+<details>
+<summary><b>How does a change reach the live site?</b></summary>
 
-The editable source of the picture is [`docs/images/architecture-overview.excalidraw`](docs/images/architecture-overview.excalidraw) (open it at [excalidraw.com](https://excalidraw.com)).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-deploy-dark.png">
+  <img src="docs/images/arch-deploy-light.png" alt="From merge to live site: merge to main, build with Astro in GitHub Actions, publish to GitHub Pages. A repository variable is baked into the build. The sync Worker is deployed separately with wrangler." width="860">
+</picture>
+
+Merging to main publishes the site through GitHub Actions; the Worker is deployed separately by hand.
+
+</details>
+
+<details>
+<summary><b>Which file produces which page?</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-content-dark.png">
+  <img src="docs/images/arch-content-light.png" alt="Four lanes: blog posts, series, quizzes and portfolio text, each going through a helper function to the pages it builds." width="860">
+</picture>
+
+Four lanes from source file to helper to the pages built, plus the build-time checks that keep bad content out.
+
+</details>
+
+<details>
+<summary><b>What runs in the browser?</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-browser-dark.png">
+  <img src="docs/images/arch-browser-light.png" alt="Static HTML at the top and three groups of scripts below: every page, blog pages including React islands, and quiz and series pages with the optional Worker." width="860">
+</picture>
+
+Pages are complete HTML first; the scripts only add behaviour on top.
+
+</details>
+
+<details>
+<summary><b>What does a quiz file contain?</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-quiz-model-dark.png">
+  <img src="docs/images/arch-quiz-model-light.png" alt="A quiz post holds case sets, a case set holds five questions, a question holds three to five options; a registry classifies each quiz post." width="860">
+</picture>
+
+A quiz post is a folder of case sets, each with questions and options, classified by a registry.
+
+</details>
+
+<details>
+<summary><b>How does progress get from one device to another?</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-sync-dark.png">
+  <img src="docs/images/arch-sync-light.png" alt="Sequence between device A, the Worker, KV and device B showing an answer being saved and then read by a second device." width="860">
+</picture>
+
+Step by step: create a key, answer, merge on the Worker, then add a second device with a link or QR code.
+
+</details>
+
+<details>
+<summary><b>What does the Worker check before it touches storage?</b></summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arch-worker-dark.png">
+  <img src="docs/images/arch-worker-light.png" alt="Checks in order: preflight, path, KV binding, bearer key and store id, then GET and PUT branches with their rejection codes." width="860">
+</picture>
+
+Authentication runs before any storage call; rejected requests are shown in red.
+
+</details>
+
+The figures are Astro components drawn with the site's own figure kit (`src/components/mdx/Arch*.astro`: inline SVG, `DiagramIcon` icons, colour tokens, English and Vietnamese text). GitHub cannot run Astro, so the images above are exported from those components with `scripts/figures/readme-figs.mjs`; see [`scripts/figures/README.md`](scripts/figures/README.md).
 
 ## Tech stack
 
@@ -132,7 +197,7 @@ Before opening a pull request, run `npm run build` and `node --test`; both must 
 ├── demo/                running FastAPI demo used by the backend series
 ├── scripts/             quiz mix and validation checks, figure helpers
 ├── cv/                  LaTeX CV
-├── docs/                architecture diagrams, design specs, plans and setup guides
+├── docs/                design specs, plans, setup guides and the exported architecture figures
 ├── public/              static assets (favicons, OG image, CV PDF, project media)
 ├── .github/workflows/   GitHub Pages deploy
 ├── AGENTS.md            working rules for contributors and AI agents
