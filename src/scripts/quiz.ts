@@ -3,7 +3,7 @@
 
 import { gradeAnswer, loadProgress, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
 import { createPushQueue, fetchAll, loadTimes, saveTimes, type Api } from '../utils/progress-client';
-import { forgetSecret, keyFromFragment, loadSecret, saveSecret } from '../utils/progress-secret';
+import { forgetSecret, keyFromFragment, loadSecret } from '../utils/progress-secret';
 import { fromLegacy, winners, type PostProgress } from '../utils/progress-sync';
 import { API_BASE } from './progress-config';
 import { mountSyncPanel } from './sync-panel';
@@ -56,14 +56,8 @@ if (root) {
     const mine: Api = {
       base: API_BASE,
       secret,
-      // the Worker answers 401 only for a badly formatted key, which this page never sends; if it happens, start over
-      onUnauthorized: () => {
-        if (api !== mine) return; // a newer connection replaced this one: do not erase its key
-        forgetSecret(store);
-        api = null;
-        push = async () => null;
-        panel.render('none', 'format');
-      },
+      // no onUnauthorized: a 401 (old Worker still deployed, something in front of it) must never delete the key,
+      // it is the only way back to the data; the request just counts as failed and the status says Offline
     };
     api = mine;
     push = createPushQueue(mine, slug);
@@ -329,9 +323,11 @@ if (root) {
   if (questions.every(isAnswered)) { show(0, false); showSummary(); }
   else show(firstUnanswered(), false);
   if (API_BASE) {
-    // a link from "Add another device": keep the key it carries and clean the address bar
+    // a link from "Add another device" carries a key in the fragment: always clean the address bar, but only use the
+    // key after the person confirms (a link from someone else would otherwise silently swap this device's key)
     const fromLink = keyFromFragment(location.hash);
-    if (fromLink && saveSecret(store, fromLink)) history.replaceState(null, '', location.pathname + location.search);
+    if (location.hash.startsWith('#sync=')) history.replaceState(null, '', location.pathname + location.search);
     if (connect()) void sync();
+    if (fromLink && fromLink !== loadSecret(store)) panel.offer(fromLink, loadSecret(store) !== null);
   }
 }

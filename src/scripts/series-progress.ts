@@ -2,7 +2,7 @@
 // Without JS, without an API address, without a stored secret or without a server nothing is shown (the counts stay hidden).
 
 import { fetchAll } from '../utils/progress-client';
-import { forgetSecret, loadSecret } from '../utils/progress-secret';
+import { loadSecret } from '../utils/progress-secret';
 import { doneCount } from '../utils/progress-sync';
 import { API_BASE } from './progress-config';
 
@@ -13,7 +13,7 @@ try { store = window.localStorage; } catch { store = null; }
 const secret = API_BASE && boxes.length ? loadSecret(store) : null;
 
 if (secret) {
-  void fetchAll({ base: API_BASE, secret, onUnauthorized: () => forgetSecret(store) }).then((all) => {
+  void fetchAll({ base: API_BASE, secret }).then((all) => {
     if (!all) return;
     for (const box of boxes) {
       const done = doneCount(all[box.dataset.post ?? ''] ?? {});

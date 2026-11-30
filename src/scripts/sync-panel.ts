@@ -31,12 +31,17 @@ const bilingual = (en: string, vi: string) => {
   return frag;
 };
 
-export function mountSyncPanel(root: HTMLElement, ctl: PanelControl): { render(state: SyncState, error?: PanelError): void } {
+export function mountSyncPanel(root: HTMLElement, ctl: PanelControl): {
+  render(state: SyncState, error?: PanelError): void;
+  /** ask before using the key a link carried; `replaces` is true when this device already holds a different key */
+  offer(key: string, replaces: boolean): void;
+} {
   const box = root.querySelector<HTMLElement>('[data-sync]');
   const q = <T extends HTMLElement = HTMLElement>(name: string) => root.querySelector<T>(`[data-sync-${name}]`);
   let setupOpen = false;
   let state: SyncState = 'none';
   let error: PanelError = null;
+  let offered: string | null = null;
 
   function paint() {
     if (!box || !ctl.store) return; // no storage on this device: sync can never be set up, so show nothing
@@ -47,6 +52,10 @@ export function mountSyncPanel(root: HTMLElement, ctl: PanelControl): { render(s
     q('share-open')!.hidden = state === 'none';
     q('forget')!.hidden = state === 'none';
     q('setup')!.hidden = !setupOpen;
+    // one key per device: once there is a key, creating or pasting another needs "Forget on this device" first
+    q('create-row')!.hidden = state !== 'none';
+    q('form')!.hidden = state !== 'none';
+    q('adopt')!.hidden = offered === null;
     q('error-format')!.hidden = error !== 'format';
     q('error-save')!.hidden = error !== 'save';
   }
@@ -57,6 +66,21 @@ export function mountSyncPanel(root: HTMLElement, ctl: PanelControl): { render(s
     if (err) setupOpen = true;
     paint();
   }
+
+  function offer(key: string, replaces: boolean) {
+    if (!ctl.store) return;
+    offered = key;
+    q('adopt-new')!.hidden = replaces;
+    q('adopt-replace')!.hidden = !replaces;
+    paint();
+    q('adopt-no')?.focus();
+  }
+  q('adopt-yes')?.addEventListener('click', () => {
+    const key = offered;
+    offered = null;
+    if (key && saveSecret(ctl.store, key)) { paint(); ctl.onKey(key); } else { error = 'save'; setupOpen = true; paint(); }
+  });
+  q('adopt-no')?.addEventListener('click', () => { offered = null; paint(); });
 
   const closeSetup = () => { setupOpen = false; q('created')!.hidden = true; error = null; paint(); };
   const closeShare = () => { q('share')!.hidden = true; q('qr')!.replaceChildren(); };
@@ -124,5 +148,5 @@ export function mountSyncPanel(root: HTMLElement, ctl: PanelControl): { render(s
 
   q('forget')?.addEventListener('click', () => { closeShare(); closeSetup(); ctl.onForget(); });
 
-  return { render };
+  return { render, offer };
 }
