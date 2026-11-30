@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-11-30 — Viết README.md cho repo
+
+- **Đã làm:** nhánh `docs/readme`. Repo chưa có `README.md` ở thư mục gốc, nên viết mới bằng tiếng Anh (kèm một đoạn tóm tắt tiếng Việt ở đầu): giới thiệu, bảng các phần của repo, 6 series và số liệu (91 bài, 87 quiz, 644 bộ, 3.220 câu, đếm ngày 2026-11-30), tech stack, cách chạy local, cấu trúc thư mục, cách viết bài/series/quiz, đồng bộ tiến độ, deploy, quy ước làm việc. Mọi con số và đường dẫn đối chiếu với repo; bỏ hai chỗ viết sai khi đối chiếu (không có `@media print`, series Stock Market Basics dành cho người mới). Dựng thử bằng API markdown của GitHub: các anchor mục lục đều đúng.
+- **Ai quyết:** user yêu cầu viết README chuyên nghiệp. AI chọn tiếng Anh vì repo công khai cho nhà tuyển dụng và người đọc quốc tế, không dán sách vào repo, và ghi mục License là "không cấp giấy phép mã nguồn mở, bảo lưu mọi quyền" vì repo chưa có file LICENSE.
+- **Chưa chốt:** user có thể đổi mục License (ví dụ MIT cho code, giữ bản quyền cho nội dung); số liệu bài/quiz sẽ lệch khi thêm bài; ảnh banner đang dùng `public/assets/og-image.png` (chưa xem lại bằng mắt).
+
 ## 2026-11-30 — Khóa đồng bộ do chính người dùng tạo (thay mật khẩu cố định của Worker)
 
 - **Đã làm:** nhánh `feat/sync-key`, nối tiếp PR #90. Mỗi người tự tạo một khóa đồng bộ ngay trên trang quiz (nút "Create a new key", trình duyệt sinh 64 ký tự hex), rồi chuyển sang máy khác bằng link `#sync=<khóa>` hoặc mã QR ("Add another device"), hoặc dán khóa vào ô "I already have a key". Có hướng dẫn 3 bước ngay trong panel (EN/VI). Spec: `docs/superpowers/specs/2026-11-30-sync-key-design.md`; plan: `docs/superpowers/plans/2026-11-30-sync-key.md`; hướng dẫn: `docs/progress-sync-setup.md`.
