@@ -11,7 +11,7 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 ![React 19](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 
-<img src="public/assets/og-image.png" alt="Preview card of the portfolio" width="640">
+<img src="docs/images/architecture-overview.png" alt="Architecture overview. Files in Git (posts, quizzes, series, portfolio copy) are built by Astro into static pages, served by GitHub Pages, and opened in the reader's browser, which keeps language, theme and quiz answers in localStorage. An optional Cloudflare Worker with KV syncs quiz progress when a reader creates a sync key." width="860">
 
 </div>
 
@@ -21,6 +21,7 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 
 - [What is in here](#what-is-in-here)
 - [Highlights](#highlights)
+- [Architecture](#architecture)
 - [Tech stack](#tech-stack)
 - [Getting started](#getting-started)
 - [Project structure](#project-structure)
@@ -63,6 +64,22 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 **Progress that follows the reader.** Quiz answers are saved in the browser first, and can optionally be synced between devices with a key the reader creates, moved by link or QR code, with no account (see [Quiz progress sync](#quiz-progress-sync)).
 
 **Built to degrade well.** Pages work without JavaScript (a quiz still shows every question and answer), motion respects the reader's reduced-motion setting, and colour tokens hold up in both light and dark themes.
+
+## Architecture
+
+The site is fully static: everything is built from files in Git, and GitHub Pages serves finished HTML. The only live backend is the optional sync Worker. The picture at the top shows the whole flow; [`docs/architecture.md`](docs/architecture.md) goes deeper with seven diagrams, each answering one question:
+
+| Diagram | Question it answers |
+|---|---|
+| The big picture | What are the moving parts, and which run when a reader opens a page? |
+| From change to live site | What happens between "merge to main" and "readers see it"? |
+| Content to pages | Which file produces which URL? |
+| In the browser | Which scripts load on which page? |
+| Quiz data model | What does a quiz file contain? |
+| Sync, step by step | How does progress get from one device to another without accounts? |
+| Inside the Worker | What does the Worker check before it touches storage? |
+
+The editable source of the picture is [`docs/images/architecture-overview.excalidraw`](docs/images/architecture-overview.excalidraw) (open it at [excalidraw.com](https://excalidraw.com)).
 
 ## Tech stack
 
@@ -115,7 +132,7 @@ Before opening a pull request, run `npm run build` and `node --test`; both must 
 ├── demo/                running FastAPI demo used by the backend series
 ├── scripts/             quiz mix and validation checks, figure helpers
 ├── cv/                  LaTeX CV
-├── docs/                design specs, plans and setup guides
+├── docs/                architecture diagrams, design specs, plans and setup guides
 ├── public/              static assets (favicons, OG image, CV PDF, project media)
 ├── .github/workflows/   GitHub Pages deploy
 ├── AGENTS.md            working rules for contributors and AI agents
