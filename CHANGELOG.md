@@ -3,6 +3,15 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-11-30 — Đồng bộ tiến độ quiz giữa các thiết bị (Worker + mật khẩu đồng bộ)
+
+- **Đã làm:** nhánh `feat/quiz-progress-sync`. Làm theo tính năng đã có ở repo private `kmm-study` (nơi chạy sau Cloudflare Access), nhưng blog này công khai trên GitHub Pages nên phần server là một Cloudflare Worker + KV riêng trong `worker/`, định danh bằng một mật khẩu đồng bộ dùng chung (Bearer token) thay cho Access. Spec: `docs/superpowers/specs/2026-11-30-quiz-progress-sync-design.md`; plan: `docs/superpowers/plans/2026-11-30-quiz-progress-sync.md`; cài đặt: `docs/progress-sync-setup.md`.
+  - Worker: `GET`/`PUT /api/progress`, gộp theo từng câu (`at` mới hơn thắng, câu đã xóa là `chosen: []`), CORS chỉ cho origin trong danh sách, so mật khẩu bằng SHA-256 và so sánh thời gian cố định.
+  - Trình duyệt: `src/utils/progress-sync.ts` (copy từ kmm-study), `progress-client.ts`, `progress-secret.ts`; `src/scripts/quiz.ts` gộp bài đang xem khi mở trang rồi gửi từng câu trả lời; trang series hiện `done / total` từ server. Không có mật khẩu hoặc không đặt `PUBLIC_PROGRESS_API` thì quiz chạy y như trước và không có request nào.
+  - Kiểm: `node --test` 226/226 (23 test Worker, 18 test client), build 155 trang; thử bằng Chrome headless với Worker local: máy mới thấy đáp án của máy cũ, mật khẩu sai tự bị xóa, Worker tắt thì hiện "Offline" và đáp án vẫn lưu trong máy.
+- **Ai quyết:** user chọn giữ blog công khai và chỉ cần đồng bộ cho riêng mình (cách 1: Worker + mật khẩu, bỏ GitHub OAuth và Cloudflare Access). AI chọn tên Worker `fluteintherain-progress`, chỉ gộp bài đang xem khi mở trang, và đặt khối đồng bộ thành một dòng riêng dưới thanh quiz.
+- **Chưa chốt:** Worker chưa deploy ở thời điểm ghi mục này (cần KV, `SYNC_SECRET`, biến repo `PUBLIC_PROGRESS_API`); chỉ hỗ trợ một người dùng; chưa xem giao diện dòng đồng bộ ở chế độ tối và 360px bằng ảnh chụp.
+
 ## 2026-11-27 — Làm sạch quiz Go: sửa lỗi trong bài, đọc lại tiếng Việt 600 câu, sửa hình
 
 - **Đã làm:** nhánh `fix/go-quiz-polish`, theo yêu cầu "làm 2 cái đầu" (kiểm hình tối/360px + đọc tiếng Việt; sửa lỗi trong bài).
