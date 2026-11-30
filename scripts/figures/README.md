@@ -7,8 +7,9 @@ These scripts check blog figures cheaply. Run each one from the repo root, or fr
 | `visual-audit.py <post.mdx>` | How visual is the post? It reports words per visual, the longest run of prose with no visual, and the sections that have no picture. | Before work: to find where pictures are missing. After work: to confirm the targets are met. |
 | `post-check.sh <slug> <base-ref> <port>` | Does the post still work? It checks for leftover "chapter N" framing, hex colours added since `<base-ref>`, HTTP 200, an error overlay, and island URLs. | After every edit. It exits non-zero on failure. |
 | `figshot.sh <port> <out-dir> <Comp> [...]` | What do these figures look like in light EN, light VI and dark VI? | After drawing or editing a figure. Read the PNGs. |
+| `readme-figs.mjs <port> <out-dir> <Comp> [...]` | The same figures as PNG files for the README: one cropped image per figure, English, light and dark. | After editing an `Arch*` figure: run it with `<out-dir>` = `docs/images`, then read the PNGs and commit them. |
 
-`post-check.sh` and `figshot.sh` both need `npx astro dev --port <port>` running in the same folder. In a git worktree, copy `node_modules` (`cp -cR ../<main>/node_modules .`) instead of symlinking it. With a symlink, Vite refuses to serve the React renderer, so the demos never hydrate.
+`post-check.sh`, `figshot.sh` and `readme-figs.mjs` all need `npx astro dev --port <port>` running in the same folder. In a git worktree, copy `node_modules` (`cp -cR ../<main>/node_modules .`) instead of symlinking it. With a symlink, Vite refuses to serve the React renderer, so the demos never hydrate.
 
 ## Rules that keep multi-agent figure work cheap
 

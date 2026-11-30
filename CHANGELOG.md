@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-11-30 — Vẽ lại sơ đồ kiến trúc bằng bộ figure của site (bỏ Mermaid và Excalidraw)
+
+- **Đã làm:** nhánh `docs/architecture-figures`. User bảo đừng vẽ bằng Mermaid mà vẽ bằng bộ vẽ hình dùng trong repo kmm-study, rồi chọn "để lên trên README". Bộ đó chính là hệ thống figure mà repo này cũng có (component SVG Astro, `DiagramIcon` + `src/data/diagram-icons.ts`, `src/styles/fig-motion.css`, token màu đỏ = lỗi / vàng = đường an toàn, chữ `{ en, vi }`, `scripts/figures/`). Vẽ 7 figure `src/components/mdx/Arch*.astro` (tổng quan, từ thay đổi đến site live, nội dung thành trang, script trong trình duyệt, mô hình quiz, đồng bộ từng bước, bên trong Worker). GitHub không chạy được Astro nên thêm `scripts/figures/readme-figs.mjs`: dựng từng figure trên trang tạm của dev server, chụp bằng Chrome ở 2x (tiếng Anh, sáng và tối), cắt đúng hình, ghi `docs/images/arch-*-{light,dark}.png`. README dùng `<picture>` để đổi theo chế độ sáng/tối: hình tổng quan làm banner, sáu hình còn lại nằm trong các mục `<details>`. Xóa `docs/architecture.md` (Mermaid), `docs/images/architecture-overview.excalidraw` và `.png`.
+  - Kiểm: xem từng PNG ở cả hai chế độ (chữ không bị cắt; hai chỗ chữ chạm nhau ở hình Worker và hình trình duyệt đã sửa; thanh công cụ dev của Astro lọt vào ảnh chụp nên script giờ ẩn nó); nhãn đối chiếu với code (tên hàm, mã trạng thái, giới hạn 64 KB và 200 bài).
+- **Ai quyết:** user chọn bộ figure của site và đặt hình lên README. AI chọn xuất PNG bằng script riêng (figshot.sh chụp cả trang và chỉ có bản tối tiếng Việt), đưa figure vào `src/components/mdx/` để dùng chung công cụ của kit, và gói sáu hình sau vào `<details>` cho README gọn.
+- **Chưa chốt:** các figure `Arch*` chưa được trang nào của site dùng (chỉ dùng để xuất ảnh); nếu muốn có trang `/architecture/` hoặc một bài blog dùng chúng thì cần việc riêng. PNG nặng khoảng 2,2 MB tổng cộng. Số liệu (91 bài, 3.220 câu quiz) trong hình tổng quan sẽ lệch khi thêm nội dung, cần xuất lại.
+
 ## 2026-11-30 — Sơ đồ kiến trúc, gỡ ảnh cá nhân khỏi trang README
 
 - **Đã làm:** nhánh `docs/architecture`. Thêm `docs/architecture.md` với 7 sơ đồ Mermaid (bức tranh tổng thể, từ thay đổi đến site live, nội dung thành trang, script chạy trong trình duyệt, mô hình dữ liệu quiz, đồng bộ từng bước, bên trong Worker), mỗi sơ đồ trả lời một câu hỏi; và `docs/images/architecture-overview.excalidraw` (+ `.png` xuất ra) vẽ bằng skill Excalidraw, có ví dụ request và khóa KV thật. README thay banner (trước đây là `og-image.png`, có ảnh chân dung của user) bằng sơ đồ tổng quan, thêm mục Architecture.
