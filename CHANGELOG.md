@@ -3,6 +3,15 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-11-30 — Khóa đồng bộ do chính người dùng tạo (thay mật khẩu cố định của Worker)
+
+- **Đã làm:** nhánh `feat/sync-key`, nối tiếp PR #90. Mỗi người tự tạo một khóa đồng bộ ngay trên trang quiz (nút "Create a new key", trình duyệt sinh 64 ký tự hex), rồi chuyển sang máy khác bằng link `#sync=<khóa>` hoặc mã QR ("Add another device"), hoặc dán khóa vào ô "I already have a key". Có hướng dẫn 3 bước ngay trong panel (EN/VI). Spec: `docs/superpowers/specs/2026-11-30-sync-key-design.md`; plan: `docs/superpowers/plans/2026-11-30-sync-key.md`; hướng dẫn: `docs/progress-sync-setup.md`.
+  - Worker: không còn `SYNC_SECRET` và không có bước đăng ký; khóa gửi qua `Authorization: Bearer`, Worker chỉ dùng SHA-256 của khóa làm tiền tố lưu (`k:<hash>:<bài>`), nên mỗi khóa là một kho riêng và khóa gốc không nằm trên server. Thêm `GET ?post=<slug>` (trang quiz không cần `list`) và giới hạn 200 bài mỗi khóa.
+  - Trình duyệt: `progress-secret.ts` (tạo, kiểm, lấy khóa từ `#sync=`, tạo link), `sync-panel.ts` + `QuizSync.astro` (panel), `qr.ts` (vẽ QR bằng thư viện mới `uqr`, nạp khi mở panel "Add another device"). Mật khẩu 64 hex cũ của PR #90 vẫn dùng được như một khóa.
+  - Kiểm: `node --test` 285/285, build 193 trang; Chrome headless với Worker local: tạo khóa, mở link ở máy thứ hai (khóa được giữ, fragment bị xóa khỏi thanh địa chỉ), dán khóa sai dạng thì báo lỗi, dán khóa đúng thì thấy tiến độ, `#sync=` hỏng bị bỏ qua, Worker tắt thì hiện Offline mà đáp án vẫn lưu; mã QR giải mã bằng bộ quét của macOS ra đúng link; đo DOM ở 360px sáng/tối không tràn ngang.
+- **Ai quyết:** user chọn cách khóa tự tạo trên trình duyệt, ai cũng tạo được (không cần mã mời), và có hướng dẫn ngắn ở chỗ tạo khóa. AI chọn `uqr` cho QR (không phụ thuộc gói nào khác, khoảng 79 KB), chỉ nạp khi mở panel, và để mã QR luôn đen trên nền trắng cả ở chế độ tối vì nhiều bộ quét không đọc được mã sáng trên nền tối.
+- **Chưa chốt:** vì ai cũng tạo được khóa nên người lạ có thể dùng hết quota KV miễn phí của cả tài khoản (khoảng 1.000 lượt ghi mỗi ngày); khi đó sync báo Offline cho mọi người đến hôm sau, quiz vẫn chạy local. Hướng xử lý nếu xảy ra: rule giới hạn tần suất của Cloudflare, gói trả phí, hoặc D1. Mất khóa là mất quyền vào tiến độ cũ, không có cách khôi phục. Chưa có kiểm kiểu bằng `tsc` (repo chưa cài TypeScript).
+
 ## 2026-11-30 — Đồng bộ tiến độ quiz giữa các thiết bị (Worker + mật khẩu đồng bộ)
 
 - **Đã làm:** nhánh `feat/quiz-progress-sync`. Làm theo tính năng đã có ở repo private `kmm-study` (nơi chạy sau Cloudflare Access), nhưng blog này công khai trên GitHub Pages nên phần server là một Cloudflare Worker + KV riêng trong `worker/`, định danh bằng một mật khẩu đồng bộ dùng chung (Bearer token) thay cho Access. Spec: `docs/superpowers/specs/2026-11-30-quiz-progress-sync-design.md`; plan: `docs/superpowers/plans/2026-11-30-quiz-progress-sync.md`; cài đặt: `docs/progress-sync-setup.md`.
