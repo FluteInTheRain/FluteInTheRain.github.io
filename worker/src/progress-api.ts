@@ -1,8 +1,9 @@
-// Request handler for /api/progress: Khang's quiz answers in KV, guarded by one shared secret (Bearer token).
+// Request handler for /api/progress: quiz answers in KV, one private store per sync key (Bearer token).
+// A key that was never used is simply an empty store, so there is no sign-up step.
 // Merge and validation come from the same pure module the browser uses.
 
 import { mergeProgress, sanitizePostProgress, type PostProgress } from '../../src/utils/progress-sync.ts';
-import { secretMatches } from './auth.ts';
+import { isValidKey, storeId } from './auth.ts';
 
 export type KV = {
   get(k: string): Promise<string | null>;
@@ -10,11 +11,12 @@ export type KV = {
   list(o: { prefix: string }): Promise<{ keys: { name: string }[] }>;
 };
 
-export type Env = { PROGRESS?: KV; SYNC_SECRET?: string; ALLOWED_ORIGINS?: string };
+export type Env = { PROGRESS?: KV; ALLOWED_ORIGINS?: string };
 
 const MAX_BODY_BYTES = 65_536;
 const SLUG_PATTERN = /^[a-z0-9-]{1,100}$/;
-const PREFIX = 'p:';
+/** a key may hold this many posts; a PUT for a new post is refused beyond it, updates to existing posts still work */
+export const MAX_POSTS_PER_KEY = 200;
 
 /** CORS headers for an allow-listed origin, none for anyone else */
 function corsFor(origin: string | null, allowed: string | undefined): Record<string, string> {
@@ -54,16 +56,23 @@ export async function handleProgress(req: Request, env: Env): Promise<Response> 
     }
     if (url.pathname !== '/api/progress') return json(404, { error: 'not found' });
 
-    const { PROGRESS: kv, SYNC_SECRET: secret } = env;
-    if (!kv || !secret) return json(503, { error: 'not configured' });
+    const kv = env.PROGRESS;
+    if (!kv) return json(503, { error: 'not configured' });
 
     const bearer = /^Bearer (.+)$/.exec(req.headers.get('Authorization') ?? '')?.[1] ?? null;
-    if (!(await secretMatches(bearer, secret))) return json(401, { error: 'unauthorized', reason: bearer ? 'secret' : 'no-token' });
+    if (!isValidKey(bearer)) return json(401, { error: 'unauthorized', reason: bearer ? 'format' : 'no-token' });
+    const prefix = `k:${await storeId(bearer)}:`;
 
     if (req.method === 'GET') {
+      const slug = url.searchParams.get('post');
+      if (slug !== null) {
+        if (!SLUG_PATTERN.test(slug)) return json(400, { error: 'bad post' });
+        const post = await readPost(kv, `${prefix}${slug}`);
+        return json(200, Object.keys(post).length ? { [slug]: post } : {});
+      }
       const out: Record<string, PostProgress> = {};
-      for (const { name } of (await kv.list({ prefix: PREFIX })).keys) {
-        out[name.slice(PREFIX.length)] = await readPost(kv, name);
+      for (const { name } of (await kv.list({ prefix })).keys) {
+        out[name.slice(prefix.length)] = await readPost(kv, name);
       }
       return json(200, out);
     }
@@ -82,7 +91,9 @@ export async function handleProgress(req: Request, env: Env): Promise<Response> 
       }
       const incoming = sanitizePostProgress(body);
       if (!incoming) return json(400, { error: 'bad shape' });
-      const key = `${PREFIX}${slug}`;
+      const key = `${prefix}${slug}`;
+      const stored = await kv.get(key);
+      if (stored === null && (await kv.list({ prefix })).keys.length >= MAX_POSTS_PER_KEY) return json(400, { error: 'too many posts' });
       const merged = mergeProgress(await readPost(kv, key), incoming);
       await kv.put(key, JSON.stringify(merged));
       return json(200, merged);
