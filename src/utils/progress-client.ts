@@ -41,10 +41,10 @@ async function request(api: Api, path: string, init: RequestInit, f: typeof fetc
   return res.json();
 }
 
-/** every post's progress, or null when the server cannot be used */
-export async function fetchAll(api: Api, f: typeof fetch = fetch): Promise<Record<string, PostProgress> | null> {
+/** every post's progress (or only `post` when given), or null when the server cannot be used */
+export async function fetchAll(api: Api, f: typeof fetch = fetch, post?: string): Promise<Record<string, PostProgress> | null> {
   try {
-    const data = await request(api, '/api/progress', {}, f);
+    const data = await request(api, post === undefined ? '/api/progress' : `/api/progress?post=${encodeURIComponent(post)}`, {}, f);
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
     const out: Record<string, PostProgress> = {};
     for (const [slug, p] of Object.entries(data)) {

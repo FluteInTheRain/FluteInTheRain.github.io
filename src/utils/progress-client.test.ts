@@ -28,6 +28,12 @@ test('fetchAll sends the bearer header and omits credentials', async () => {
   assert.equal((seen!.init?.headers as Record<string, string>).Authorization, 'Bearer sek');
   assert.equal(seen!.init?.credentials, 'omit');
 });
+test('fetchAll with a post asks for ?post=<slug>', async () => {
+  let seen = '';
+  const f = (async (url: string) => { seen = url; return res('{}'); }) as unknown as typeof fetch;
+  await fetchAll(api, f, 'my post');
+  assert.equal(seen, 'https://w.test/api/progress?post=my%20post');
+});
 test('a 401 calls onUnauthorized and returns null', async () => {
   let called = 0;
   const out = await fetchAll({ ...api, onUnauthorized: () => { called++; } }, fakeFetch(res('{}', { status: 401 })));
