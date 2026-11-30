@@ -3,9 +3,10 @@
 
 import { gradeAnswer, loadProgress, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
 import { createPushQueue, fetchAll, loadTimes, saveTimes, type Api } from '../utils/progress-client';
-import { forgetSecret, loadSecret, saveSecret } from '../utils/progress-secret';
+import { forgetSecret, keyFromFragment, loadSecret } from '../utils/progress-secret';
 import { fromLegacy, winners, type PostProgress } from '../utils/progress-sync';
 import { API_BASE } from './progress-config';
+import { mountSyncPanel } from './sync-panel';
 import type { Level } from '../data/quiz/types';
 
 const root = document.querySelector<HTMLElement>('[data-quiz]');
@@ -37,57 +38,35 @@ if (root) {
   const times = loadTimes(store, timesKey);
   const save = () => { saveProgress(store, key, progress); saveTimes(store, timesKey, times); };
 
-  // ---- sync with the progress Worker: only when the build has an API address and this device has the secret
-  type SyncState = 'none' | 'ok' | 'off';
+  // ---- sync with the progress Worker: only when the build has an API address and this device has a key
   let api: Api | null = null;
   let push: (entries: PostProgress) => Promise<PostProgress | null> = async () => null;
-  const syncBox = root.querySelector<HTMLElement>('[data-sync]');
-  const syncForm = root.querySelector<HTMLFormElement>('[data-sync-form]');
-  const syncInput = root.querySelector<HTMLInputElement>('[data-sync-input]');
-  const part = (name: string) => root.querySelector<HTMLElement>(`[data-sync-${name}]`);
 
-  type SyncError = 'wrong' | 'save' | null;
-  function renderSync(state: SyncState, error: SyncError = null) {
-    if (!syncBox || !store) return; // no storage on this device: sync can never be set up, so show nothing
-    syncBox.hidden = false;
-    part('error-wrong')!.hidden = error !== 'wrong';
-    part('error-save')!.hidden = error !== 'save';
-    part('setup')!.hidden = state !== 'none' || Boolean(syncForm && !syncForm.hidden);
-    part('ok')!.hidden = state !== 'ok';
-    part('off')!.hidden = state !== 'off';
-    part('forget')!.hidden = state === 'none';
-    if (state !== 'none' && syncForm) syncForm.hidden = true;
-  }
+  const panel = mountSyncPanel(root, {
+    store,
+    getKey: () => (API_BASE ? loadSecret(store) : null),
+    onKey: () => { if (connect()) void sync(); },
+    onForget: () => { forgetSecret(store); connect(); },
+    pageUrl: () => location.href,
+  });
 
   function connect() {
     const secret = API_BASE ? loadSecret(store) : null;
-    if (!secret) { api = null; push = async () => null; renderSync('none'); return null; }
+    if (!secret) { api = null; push = async () => null; panel.render('none'); return null; }
     const mine: Api = {
       base: API_BASE,
       secret,
-      onUnauthorized: () => {
-        if (api !== mine) return; // a newer connection replaced this one: do not erase its secret
-        forgetSecret(store);
-        api = null;
-        push = async () => null;
-        renderSync('none', 'wrong');
-        openForm();
-      },
+      // no onUnauthorized: a 401 (old Worker still deployed, something in front of it) must never delete the key,
+      // it is the only way back to the data; the request just counts as failed and the status says Offline
     };
     api = mine;
     push = createPushQueue(mine, slug);
+    panel.render('wait');
     return mine;
   }
 
-  function openForm() {
-    if (!syncForm) return;
-    syncForm.hidden = false;
-    part('setup')!.hidden = true;
-    syncInput?.focus();
-  }
-
   /** show the result of a push, unless the connection it belonged to has been replaced since */
-  const afterPush = (mine: Api | null) => (r: PostProgress | null) => { if (api && api === mine) renderSync(r !== null ? 'ok' : 'off'); };
+  const afterPush = (mine: Api | null) => (r: PostProgress | null) => { if (api && api === mine) panel.render(r !== null ? 'ok' : 'off'); };
 
   /** stamp these questions as changed now, save locally, and send them; a removed answer goes as chosen [] */
   function touch(ids: string[]) {
@@ -317,9 +296,9 @@ if (root) {
   /** merge with the server after the first render: newer server answers come in, newer local ones go out */
   async function sync() {
     if (!api) return;
-    const all = await fetchAll(api);
-    if (!api) return; // the secret was rejected meanwhile
-    renderSync(all !== null ? 'ok' : 'off');
+    const all = await fetchAll(api, undefined, slug);
+    if (!api) return; // the key was dropped meanwhile
+    panel.render(all !== null ? 'ok' : 'off');
     if (!all) return;
     const server = all[slug] ?? {};
     const incoming = winners(server, fromLegacy(progress, times));
@@ -339,21 +318,16 @@ if (root) {
     if (Object.keys(outgoing).length) void push(outgoing).then(afterPush(api));
   }
 
-  syncBox?.querySelector('[data-sync-setup]')?.addEventListener('click', openForm);
-  syncForm?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (!syncInput || !saveSecret(store, syncInput.value)) { renderSync('none', 'save'); syncInput?.focus(); return; }
-    syncInput.value = '';
-    if (connect()) void sync();
-  });
-  syncBox?.querySelector('[data-sync-forget]')?.addEventListener('click', () => {
-    forgetSecret(store);
-    connect();
-  });
-
   renderAll();
   updateProgress();
   if (questions.every(isAnswered)) { show(0, false); showSummary(); }
   else show(firstUnanswered(), false);
-  if (API_BASE) { connect(); void sync(); }
+  if (API_BASE) {
+    // a link from "Add another device" carries a key in the fragment: always clean the address bar, but only use the
+    // key after the person confirms (a link from someone else would otherwise silently swap this device's key)
+    const fromLink = keyFromFragment(location.hash);
+    if (location.hash.startsWith('#sync=')) history.replaceState(null, '', location.pathname + location.search);
+    if (connect()) void sync();
+    if (fromLink && fromLink !== loadSecret(store)) panel.offer(fromLink, loadSecret(store) !== null);
+  }
 }
