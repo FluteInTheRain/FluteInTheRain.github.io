@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-11-30 — Sơ đồ kiến trúc, gỡ ảnh cá nhân khỏi trang README
+
+- **Đã làm:** nhánh `docs/architecture`. Thêm `docs/architecture.md` với 7 sơ đồ Mermaid (bức tranh tổng thể, từ thay đổi đến site live, nội dung thành trang, script chạy trong trình duyệt, mô hình dữ liệu quiz, đồng bộ từng bước, bên trong Worker), mỗi sơ đồ trả lời một câu hỏi; và `docs/images/architecture-overview.excalidraw` (+ `.png` xuất ra) vẽ bằng skill Excalidraw, có ví dụ request và khóa KV thật. README thay banner (trước đây là `og-image.png`, có ảnh chân dung của user) bằng sơ đồ tổng quan, thêm mục Architecture.
+  - Kiểm: cả 7 khối Mermaid chạy qua Mermaid 11.4.1 trong Chrome headless, chụp ở bề rộng 880px để xem chữ có đọc được (sơ đồ 1 đến 4 ban đầu rộng 1.900–2.460px nên chữ nhỏ, đã vẽ lại theo chiều dọc); lỗi `#` trong sơ đồ tuần tự bị Mermaid nuốt chữ đã sửa bằng `#35;`; PNG Excalidraw xem lại từng nửa, chữ không bị cắt.
+- **Ai quyết:** user yêu cầu gỡ ảnh của mình khỏi repo; chọn mức "chỉ trang repo" (không xóa khỏi site, không viết lại lịch sử Git). AI chọn dùng chính sơ đồ làm banner README và để Mermaid hiển thị trực tiếp trên GitHub.
+- **Chưa chốt:** ảnh chân dung vẫn còn trong `public/assets/avatar.webp` (hero của site, thẻ meta) và trong `public/assets/og-image.png` (thẻ chia sẻ mạng xã hội), và vẫn nằm trong lịch sử Git (các commit `73079f6`, `9644de4`); nếu muốn gỡ hẳn thì cần đổi hero/OG image và viết lại lịch sử bằng `git filter-repo` rồi force-push. Số liệu (3.220 câu quiz, 91 bài) trong sơ đồ sẽ lệch khi thêm nội dung.
+
 ## 2026-11-30 — Viết README.md cho repo
 
 - **Đã làm:** nhánh `docs/readme`. Repo chưa có `README.md` ở thư mục gốc, nên viết mới bằng tiếng Anh (kèm một đoạn tóm tắt tiếng Việt ở đầu): giới thiệu, bảng các phần của repo, 6 series và số liệu (91 bài, 87 quiz, 644 bộ, 3.220 câu, đếm ngày 2026-11-30), tech stack, cách chạy local, cấu trúc thư mục, cách viết bài/series/quiz, đồng bộ tiến độ, deploy, quy ước làm việc. Mọi con số và đường dẫn đối chiếu với repo; bỏ hai chỗ viết sai khi đối chiếu (không có `@media print`, series Stock Market Basics dành cho người mới). Dựng thử bằng API markdown của GitHub: các anchor mục lục đều đúng.
