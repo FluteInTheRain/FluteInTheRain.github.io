@@ -15,8 +15,12 @@ Each key is its own private store. Two keys never see each other's progress. "Fo
 Run from the repo. `npx wrangler login` is needed once on this machine (personal Cloudflare account).
 
 1. **KV namespace.** From `worker/`: `npx wrangler kv namespace create FLUTEINTHERAIN_PROGRESS` (a namespace called `PROGRESS` already exists on this account from another project). Put the printed `id` in the `[[kv_namespaces]]` block of `worker/wrangler.toml`; the binding name stays `PROGRESS`.
-2. **Deploy the Worker.** From `worker/`: `npx wrangler deploy`. It prints the URL (`https://fluteintherain-progress.<account>.workers.dev`). Not part of the Pages workflow; redeploy by hand when `worker/` changes. There is no secret to set (an old `SYNC_SECRET`, if present, can be removed with `npx wrangler secret delete SYNC_SECRET`).
+2. **Deploy the Worker first, then the site.** Order matters: a site that creates keys needs the keyed Worker, and an older Worker answers 401 to new keys (the browser keeps the key and shows Offline, so nothing is lost, but nothing syncs). From `worker/`: `npx wrangler deploy`. It prints the URL (`https://fluteintherain-progress.<account>.workers.dev`). Not part of the Pages workflow; redeploy by hand when `worker/` changes. There is no secret to set (an old `SYNC_SECRET`, if present, can be removed with `npx wrangler secret delete SYNC_SECRET`).
 3. **Switch the blog on.** Repo variable `PUBLIC_PROGRESS_API` = the Worker URL, no trailing slash: `gh variable set PUBLIC_PROGRESS_API --body <url> --repo FluteInTheRain/FluteInTheRain.github.io`. Push to `main` so the site rebuilds with it. Without the variable the sync panel stays hidden and the site makes no request.
+
+## Moving from the single-password version (done 2026-11-30)
+
+The first version stored data under `p:<post>` for one shared password. That password is a valid key (64 hex characters), but its store is now `k:<sha256(password)>:<post>`, so the old `p:*` entries are no longer read. They were copied once with `wrangler kv key get/put --remote` to the new names (checked identical), and `SYNC_SECRET` was deleted from the Worker. The old `p:*` entries can be deleted at any time. A device that still has its answers in localStorage would also re-upload them on its next visit.
 
 ## Local testing
 
