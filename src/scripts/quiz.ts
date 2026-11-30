@@ -46,9 +46,12 @@ if (root) {
   const syncInput = root.querySelector<HTMLInputElement>('[data-sync-input]');
   const part = (name: string) => root.querySelector<HTMLElement>(`[data-sync-${name}]`);
 
-  function renderSync(state: SyncState) {
-    if (!syncBox) return;
+  type SyncError = 'wrong' | 'save' | null;
+  function renderSync(state: SyncState, error: SyncError = null) {
+    if (!syncBox || !store) return; // no storage on this device: sync can never be set up, so show nothing
     syncBox.hidden = false;
+    part('error-wrong')!.hidden = error !== 'wrong';
+    part('error-save')!.hidden = error !== 'save';
     part('setup')!.hidden = state !== 'none' || Boolean(syncForm && !syncForm.hidden);
     part('ok')!.hidden = state !== 'ok';
     part('off')!.hidden = state !== 'off';
@@ -59,16 +62,32 @@ if (root) {
   function connect() {
     const secret = API_BASE ? loadSecret(store) : null;
     if (!secret) { api = null; push = async () => null; renderSync('none'); return null; }
-    api = {
+    const mine: Api = {
       base: API_BASE,
       secret,
-      onUnauthorized: () => { forgetSecret(store); api = null; push = async () => null; renderSync('none'); },
+      onUnauthorized: () => {
+        if (api !== mine) return; // a newer connection replaced this one: do not erase its secret
+        forgetSecret(store);
+        api = null;
+        push = async () => null;
+        renderSync('none', 'wrong');
+        openForm();
+      },
     };
-    push = createPushQueue(api, slug);
-    return api;
+    api = mine;
+    push = createPushQueue(mine, slug);
+    return mine;
   }
 
-  const afterPush = (r: PostProgress | null) => { if (api) renderSync(r !== null ? 'ok' : 'off'); };
+  function openForm() {
+    if (!syncForm) return;
+    syncForm.hidden = false;
+    part('setup')!.hidden = true;
+    syncInput?.focus();
+  }
+
+  /** show the result of a push, unless the connection it belonged to has been replaced since */
+  const afterPush = (mine: Api | null) => (r: PostProgress | null) => { if (api && api === mine) renderSync(r !== null ? 'ok' : 'off'); };
 
   /** stamp these questions as changed now, save locally, and send them; a removed answer goes as chosen [] */
   function touch(ids: string[]) {
@@ -79,7 +98,7 @@ if (root) {
       entries[id] = { chosen: progress[id] ?? [], at: now };
     }
     save();
-    if (ids.length && api) void push(entries).then(afterPush);
+    if (ids.length && api) void push(entries).then(afterPush(api));
   }
 
   /** "<span en>…</span><span vi>…</span>" built from DOM nodes; the site CSS shows the right one */
@@ -317,18 +336,13 @@ if (root) {
       else if (!questions.every(isAnswered)) show(firstUnanswered(), false);
     }
     const outgoing = winners(fromLegacy(progress, times), server);
-    if (Object.keys(outgoing).length) void push(outgoing).then(afterPush);
+    if (Object.keys(outgoing).length) void push(outgoing).then(afterPush(api));
   }
 
-  syncBox?.querySelector('[data-sync-setup]')?.addEventListener('click', () => {
-    if (!syncForm) return;
-    syncForm.hidden = false;
-    part('setup')!.hidden = true;
-    syncInput?.focus();
-  });
+  syncBox?.querySelector('[data-sync-setup]')?.addEventListener('click', openForm);
   syncForm?.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!syncInput || !saveSecret(store, syncInput.value)) { syncInput?.focus(); return; }
+    if (!syncInput || !saveSecret(store, syncInput.value)) { renderSync('none', 'save'); syncInput?.focus(); return; }
     syncInput.value = '';
     if (connect()) void sync();
   });

@@ -79,7 +79,7 @@ test('push queue runs PUTs one after another, never two at once', async () => {
     log.push(`end ${n}`);
     return res(String(init?.body));
   }) as unknown as typeof fetch;
-  const push = createPushQueue(api, 'p', f);
+  const push = createPushQueue(api, 'p', f, 0);
   const a = push({ q1: { chosen: ['a'], at: 1 } });
   const b = push({ q2: { chosen: ['b'], at: 2 } });
   await new Promise((r) => setTimeout(r, 10));
@@ -90,10 +90,37 @@ test('push queue runs PUTs one after another, never two at once', async () => {
   assert.deepEqual(ra, { q1: { chosen: ['a'], at: 1 } });
   assert.deepEqual(rb, { q2: { chosen: ['b'], at: 2 } });
 });
-test('push queue keeps going after a failed PUT', async () => {
+test('a failed PUT is carried into the next one so no answer is lost', async () => {
+  const bodies: unknown[] = [];
   let n = 0;
-  const f = (async (_u: string, init?: RequestInit) => { if (++n === 1) throw new TypeError('x'); return res(String(init?.body)); }) as unknown as typeof fetch;
-  const push = createPushQueue(api, 'p', f);
+  const f = (async (_u: string, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); if (++n === 1) throw new TypeError('x'); return res(String(init?.body)); }) as unknown as typeof fetch;
+  const push = createPushQueue(api, 'p', f, 0);
   assert.equal(await push({ q1: { chosen: ['a'], at: 1 } }), null);
-  assert.deepEqual(await push({ q2: { chosen: ['b'], at: 2 } }), { q2: { chosen: ['b'], at: 2 } });
+  const second = await push({ q2: { chosen: ['b'], at: 2 } });
+  assert.deepEqual(second, { q1: { chosen: ['a'], at: 1 }, q2: { chosen: ['b'], at: 2 } });
+  assert.deepEqual(bodies[1], second);
+});
+test('after a success nothing is carried: the next PUT holds only its own entries', async () => {
+  const bodies: unknown[] = [];
+  const f = (async (_u: string, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); return res(String(init?.body)); }) as unknown as typeof fetch;
+  const push = createPushQueue(api, 'p', f, 0);
+  await push({ q1: { chosen: ['a'], at: 1 } });
+  await push({ q2: { chosen: ['b'], at: 2 } });
+  assert.deepEqual(bodies, [{ q1: { chosen: ['a'], at: 1 } }, { q2: { chosen: ['b'], at: 2 } }]);
+});
+test('a carried older entry never overrides a newer one for the same question', async () => {
+  let n = 0;
+  const bodies: unknown[] = [];
+  const f = (async (_u: string, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); if (++n === 1) throw new TypeError('x'); return res(String(init?.body)); }) as unknown as typeof fetch;
+  const push = createPushQueue(api, 'p', f, 0);
+  await push({ q1: { chosen: ['a'], at: 1 } });
+  await push({ q1: { chosen: [], at: 5 } });
+  assert.deepEqual(bodies[1], { q1: { chosen: [], at: 5 } });
+});
+test('PUTs are spaced at least gapMs apart (KV allows one write per second per key)', async () => {
+  const starts: number[] = [];
+  const f = (async (_u: string, init?: RequestInit) => { starts.push(Date.now()); return res(String(init?.body)); }) as unknown as typeof fetch;
+  const push = createPushQueue(api, 'p', f, 120);
+  await Promise.all([push({ q1: { chosen: ['a'], at: 1 } }), push({ q2: { chosen: ['b'], at: 2 } })]);
+  assert.ok(starts[1] - starts[0] >= 110, `gap was ${starts[1] - starts[0]}ms`);
 });

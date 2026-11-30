@@ -2,7 +2,7 @@
 // Every function here fails soft: a network error, a wrong secret or a bad body gives null, never an exception,
 // so the quiz keeps working from localStorage.
 
-import { sanitizePostProgress, type PostProgress } from './progress-sync.ts';
+import { mergeProgress, sanitizePostProgress, type PostProgress } from './progress-sync.ts';
 import type { Store } from './quiz.ts';
 
 export type Api = { base: string; secret: string; onUnauthorized?: () => void };
@@ -73,13 +73,25 @@ export async function pushEntries(api: Api, slug: string, entries: PostProgress,
 }
 
 /**
- * PUTs for one post, one at a time. Two writes in flight would each read the same stored copy on the server
- * and the second would drop the first's entries; the queue also keeps KV under its one-write-per-second-per-key limit.
+ * PUTs for one post, one at a time and at least `gapMs` apart. Two writes in flight would each read the same stored copy
+ * on the server and the second would drop the first's entries; KV also allows only one write per second per key.
+ * Entries of a failed PUT are carried into the next one, so an answer that missed the server is sent with the next answer.
+ * A non-null result means everything queued so far is stored.
  */
-export function createPushQueue(api: Api, slug: string, f: typeof fetch = fetch): (entries: PostProgress) => Promise<PostProgress | null> {
+export function createPushQueue(api: Api, slug: string, f: typeof fetch = fetch, gapMs = 1000): (entries: PostProgress) => Promise<PostProgress | null> {
   let tail: Promise<unknown> = Promise.resolve();
+  let carry: PostProgress = {};
+  let lastStart = 0;
   return (entries) => {
-    const run = tail.then(() => pushEntries(api, slug, entries, f));
+    const run = tail.then(async () => {
+      const wait = lastStart + gapMs - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastStart = Date.now();
+      const sent = mergeProgress(carry, entries);
+      const merged = await pushEntries(api, slug, sent, f);
+      carry = merged ? {} : sent;
+      return merged;
+    });
     tail = run;
     return run;
   };

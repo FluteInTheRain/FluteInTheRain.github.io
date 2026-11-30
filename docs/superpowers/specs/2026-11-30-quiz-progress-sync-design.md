@@ -28,7 +28,7 @@ Quiz progress lives only in the browser's `localStorage` (`quiz:<slug>`, `{ ques
 
 - A reader without the secret sees no change, no nag, and the page makes no extra requests (the sync UI is hidden for them except a small "Set up sync" control, see Client).
 - Breaking the page without JavaScript.
-- Committing the secret, KV ids or tokens.
+- Committing the secret, tokens or `.dev.vars`. (The KV namespace id sits in `worker/wrangler.toml`; it is not a credential and wrangler needs it there.)
 - Letting a stranger write to KV or use up its daily free-tier quota.
 
 ## Approaches considered
