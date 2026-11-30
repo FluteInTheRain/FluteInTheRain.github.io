@@ -2,6 +2,10 @@
 // All logic that can be tested lives in src/utils/quiz.ts; this file only wires it to the DOM.
 
 import { gradeAnswer, loadProgress, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
+import { createPushQueue, fetchAll, loadTimes, saveTimes, type Api } from '../utils/progress-client';
+import { forgetSecret, loadSecret, saveSecret } from '../utils/progress-secret';
+import { fromLegacy, winners, type PostProgress } from '../utils/progress-sync';
+import { API_BASE } from './progress-config';
 import type { Level } from '../data/quiz/types';
 
 const root = document.querySelector<HTMLElement>('[data-quiz]');
@@ -29,7 +33,73 @@ if (root) {
   const optionsOf = (q: HTMLElement) => [...q.querySelectorAll<HTMLButtonElement>('.quiz-opt')];
   const isAnswered = (q: HTMLElement) => Boolean(progress[q.dataset.q ?? '']);
   const setOf = (q: HTMLElement) => q.closest<HTMLElement>('.quiz-set')!;
-  const save = () => saveProgress(store, key, progress);
+  const timesKey = `quiz-at:${slug}`;
+  const times = loadTimes(store, timesKey);
+  const save = () => { saveProgress(store, key, progress); saveTimes(store, timesKey, times); };
+
+  // ---- sync with the progress Worker: only when the build has an API address and this device has the secret
+  type SyncState = 'none' | 'ok' | 'off';
+  let api: Api | null = null;
+  let push: (entries: PostProgress) => Promise<PostProgress | null> = async () => null;
+  const syncBox = root.querySelector<HTMLElement>('[data-sync]');
+  const syncForm = root.querySelector<HTMLFormElement>('[data-sync-form]');
+  const syncInput = root.querySelector<HTMLInputElement>('[data-sync-input]');
+  const part = (name: string) => root.querySelector<HTMLElement>(`[data-sync-${name}]`);
+
+  type SyncError = 'wrong' | 'save' | null;
+  function renderSync(state: SyncState, error: SyncError = null) {
+    if (!syncBox || !store) return; // no storage on this device: sync can never be set up, so show nothing
+    syncBox.hidden = false;
+    part('error-wrong')!.hidden = error !== 'wrong';
+    part('error-save')!.hidden = error !== 'save';
+    part('setup')!.hidden = state !== 'none' || Boolean(syncForm && !syncForm.hidden);
+    part('ok')!.hidden = state !== 'ok';
+    part('off')!.hidden = state !== 'off';
+    part('forget')!.hidden = state === 'none';
+    if (state !== 'none' && syncForm) syncForm.hidden = true;
+  }
+
+  function connect() {
+    const secret = API_BASE ? loadSecret(store) : null;
+    if (!secret) { api = null; push = async () => null; renderSync('none'); return null; }
+    const mine: Api = {
+      base: API_BASE,
+      secret,
+      onUnauthorized: () => {
+        if (api !== mine) return; // a newer connection replaced this one: do not erase its secret
+        forgetSecret(store);
+        api = null;
+        push = async () => null;
+        renderSync('none', 'wrong');
+        openForm();
+      },
+    };
+    api = mine;
+    push = createPushQueue(mine, slug);
+    return mine;
+  }
+
+  function openForm() {
+    if (!syncForm) return;
+    syncForm.hidden = false;
+    part('setup')!.hidden = true;
+    syncInput?.focus();
+  }
+
+  /** show the result of a push, unless the connection it belonged to has been replaced since */
+  const afterPush = (mine: Api | null) => (r: PostProgress | null) => { if (api && api === mine) renderSync(r !== null ? 'ok' : 'off'); };
+
+  /** stamp these questions as changed now, save locally, and send them; a removed answer goes as chosen [] */
+  function touch(ids: string[]) {
+    const now = Date.now();
+    const entries: PostProgress = {};
+    for (const id of ids) {
+      times[id] = now;
+      entries[id] = { chosen: progress[id] ?? [], at: now };
+    }
+    save();
+    if (ids.length && api) void push(entries).then(afterPush(api));
+  }
 
   /** "<span en>…</span><span vi>…</span>" built from DOM nodes; the site CSS shows the right one */
   const bilingual = (en: string, vi: string) => {
@@ -149,7 +219,7 @@ if (root) {
 
   function answer(q: HTMLElement, chosen: string[]) {
     progress[q.dataset.q ?? ''] = chosen;
-    save();
+    touch([q.dataset.q ?? '']);
     applyResult(q, chosen);
     updateProgress();
   }
@@ -206,21 +276,24 @@ if (root) {
   root.querySelectorAll('[data-q-next]').forEach((b) => b.addEventListener('click', () => step(1)));
 
   summary.querySelector('[data-retry-wrong]')?.addEventListener('click', () => {
+    const removed: string[] = [];
     questions.forEach((q) => {
       const chosen = progress[q.dataset.q ?? ''];
       if (chosen && !gradeAnswer({ answer: answerOf(q) }, chosen).correct) {
         delete progress[q.dataset.q ?? ''];
+        removed.push(q.dataset.q ?? '');
         resetQuestion(q);
       }
     });
-    save();
+    touch(removed);
     updateProgress();
     show(firstUnanswered(), true);
   });
 
   summary.querySelector('[data-reset]')?.addEventListener('click', () => {
+    const removed = Object.keys(progress);
     progress = {};
-    save();
+    touch(removed);
     questions.forEach(resetQuestion);
     updateProgress();
     show(0, true);
@@ -230,14 +303,57 @@ if (root) {
   root.classList.add('js-quiz');
   progressBox.hidden = false;
   qNavs.forEach((n) => { n.hidden = false; });
-  questions.forEach((q) => {
-    resetQuestion(q);
-    const chosen = progress[q.dataset.q ?? ''];
-    const ids = optionsOf(q).map((o) => o.dataset.opt ?? '');
-    if (chosen && chosen.every((c) => ids.includes(c)) && chosen.length > 0) applyResult(q, chosen);
-    else delete progress[q.dataset.q ?? ''];
+  /** redraw every question from `progress`; an answer that no longer fits the question's options is dropped */
+  function renderAll() {
+    questions.forEach((q) => {
+      resetQuestion(q);
+      const chosen = progress[q.dataset.q ?? ''];
+      const ids = optionsOf(q).map((o) => o.dataset.opt ?? '');
+      if (chosen && chosen.every((c) => ids.includes(c)) && chosen.length > 0) applyResult(q, chosen);
+      else delete progress[q.dataset.q ?? ''];
+    });
+  }
+
+  /** merge with the server after the first render: newer server answers come in, newer local ones go out */
+  async function sync() {
+    if (!api) return;
+    const all = await fetchAll(api);
+    if (!api) return; // the secret was rejected meanwhile
+    renderSync(all !== null ? 'ok' : 'off');
+    if (!all) return;
+    const server = all[slug] ?? {};
+    const incoming = winners(server, fromLegacy(progress, times));
+    if (Object.keys(incoming).length) {
+      for (const [id, e] of Object.entries(incoming)) {
+        times[id] = e.at;
+        if (e.chosen.length) progress[id] = e.chosen;
+        else delete progress[id];
+      }
+      renderAll();
+      save();
+      updateProgress();
+      if (current >= 0) show(current, false);
+      else if (!questions.every(isAnswered)) show(firstUnanswered(), false);
+    }
+    const outgoing = winners(fromLegacy(progress, times), server);
+    if (Object.keys(outgoing).length) void push(outgoing).then(afterPush(api));
+  }
+
+  syncBox?.querySelector('[data-sync-setup]')?.addEventListener('click', openForm);
+  syncForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!syncInput || !saveSecret(store, syncInput.value)) { renderSync('none', 'save'); syncInput?.focus(); return; }
+    syncInput.value = '';
+    if (connect()) void sync();
   });
+  syncBox?.querySelector('[data-sync-forget]')?.addEventListener('click', () => {
+    forgetSecret(store);
+    connect();
+  });
+
+  renderAll();
   updateProgress();
   if (questions.every(isAnswered)) { show(0, false); showSummary(); }
   else show(firstUnanswered(), false);
+  if (API_BASE) { connect(); void sync(); }
 }

@@ -3,6 +3,17 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-11-30 — Đồng bộ tiến độ quiz giữa các thiết bị (Worker + mật khẩu đồng bộ)
+
+- **Đã làm:** nhánh `feat/quiz-progress-sync`. Làm theo tính năng đã có ở repo private `kmm-study` (nơi chạy sau Cloudflare Access), nhưng blog này công khai trên GitHub Pages nên phần server là một Cloudflare Worker + KV riêng trong `worker/`, định danh bằng một mật khẩu đồng bộ dùng chung (Bearer token) thay cho Access. Spec: `docs/superpowers/specs/2026-11-30-quiz-progress-sync-design.md`; plan: `docs/superpowers/plans/2026-11-30-quiz-progress-sync.md`; cài đặt: `docs/progress-sync-setup.md`.
+  - Worker: `GET`/`PUT /api/progress`, gộp theo từng câu (`at` mới hơn thắng, câu đã xóa là `chosen: []`), CORS chỉ cho origin trong danh sách, so mật khẩu bằng SHA-256 và so sánh thời gian cố định.
+  - Trình duyệt: `src/utils/progress-sync.ts` (copy từ kmm-study), `progress-client.ts`, `progress-secret.ts`; `src/scripts/quiz.ts` gộp bài đang xem khi mở trang rồi gửi từng câu trả lời; trang series hiện `done / total` từ server. Không có mật khẩu hoặc không đặt `PUBLIC_PROGRESS_API` thì quiz chạy y như trước và không có request nào.
+  - Đã deploy Worker thật: `https://fluteintherain-progress.khangnguyen.workers.dev` (KV namespace riêng `FLUTEINTHERAIN_PROGRESS`, vì tài khoản đã có sẵn một namespace `PROGRESS` của dự án khác; tắt Preview URLs); biến repo `PUBLIC_PROGRESS_API` đã đặt; thử bản thật bằng curl (401 khi thiếu/sai mật khẩu, PUT/GET/CORS đúng).
+  - Sau review cả nhánh đã sửa: PUT lỗi không còn bị mất (mục lỗi được gộp vào lần PUT kế tiếp) và các PUT cách nhau ít nhất 1 giây (giới hạn ghi của KV); cài đặt mật khẩu sai hoặc không lưu được thì có thông báo `{ en, vi }`; không còn hiện "Set up sync" khi trình duyệt chặn localStorage; kết quả của kết nối cũ không ghi đè kết nối mới.
+  - Kiểm: `node --test` 229/229 (23 test Worker, 21 test client), build 155 trang; thử bằng Chrome headless với Worker local: máy mới thấy đáp án của máy cũ, mật khẩu sai tự bị xóa kèm thông báo, Worker tắt thì hiện "Offline" và đáp án vẫn lưu trong máy. Đo DOM ở 360px, sáng và tối: dòng đồng bộ không làm trang tràn ngang (mép phải xa nhất 344px).
+- **Ai quyết:** user chọn giữ blog công khai và chỉ cần đồng bộ cho riêng mình (cách 1: Worker + mật khẩu, bỏ GitHub OAuth và Cloudflare Access). AI chọn tên Worker `fluteintherain-progress`, chỉ gộp bài đang xem khi mở trang, và đặt khối đồng bộ thành một dòng riêng dưới thanh quiz.
+- **Chưa chốt:** chỉ hỗ trợ một người dùng; chưa xem ảnh chụp thật của dòng đồng bộ (công cụ đọc ảnh bị chặn, chỉ đo bằng DOM); sau khi merge cần kiểm bản build trên Pages có chứa URL của Worker (biến `env` ở cấp step của `withastro/action` chưa được kiểm trong CI); danh sách KV nhất quán muộn nên máy kia có thể thấy đáp án mới sau tối đa khoảng một phút; các việc nhỏ còn lại ghi trong phần review của PR.
+
 ## 2026-11-28 — Xuất bản bài 4–22 series AI trading
 
 - **Đã làm (nhánh `content/publish-ai-trading-4-22`):** `draft: true` → `false` cho 19 bài `ai-trading-statistics` … `ai-trading-investment-os`. Series AI trading giờ 22/22 bài đã xuất bản, mỗi bài có quiz 40 câu.
