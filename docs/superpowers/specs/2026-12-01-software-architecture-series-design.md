@@ -73,6 +73,8 @@ Series id `software-architecture`, cover title "Software **Architecture**" in th
 | 19 | Practice | Architectural intersections and the laws, revisited | 26, 27 | all three | Generative AI in architecture work | |
 | 20 | Wrap-up | **Summary: everything in one picture** (each kata redesigned end to end with what the series taught, a style-picking cheat sheet) | all | all three | | |
 
+**Numbering in reader-facing text is 1-based** (fixed 2026-12-01 after review): the site's series UI shows "Part 1 of 21" for the intro, so posts and figures say "post N" with N = the table's # + 1 (intro = post 1, ADRs = post 16, summary = post 21). The # column above stays 0-based as an index only.
+
 Acts (map columns): `start` (post 0), `foundations` (1–6), `styles` (7–14), `practice` (15–19), `wrap-up` (post 20). Go already uses five acts, so the map handles it.
 
 `builds` (the "builds on" hints) follow the book's order within an act; styles posts build on 7 (monolith vs distributed); post 14 builds on 7–13; post 20 builds on 14, 15, 19. The exact lists are the builder's call.

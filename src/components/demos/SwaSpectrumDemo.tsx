@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { countClose, spectrumFeedback } from './swa-demo-model';
 
 // Place decisions on the spectrum from design to architecture (Richards & Ford: ch. 1 "guide,
 // don't specify" and the Third Law; ch. 2 the three questions: strategic or tactical, effort to
@@ -83,12 +84,17 @@ const DECISIONS: Decision[] = [
 export default function SwaSpectrumDemo() {
   const [mounted, setMounted] = useState(false);
   const [picks, setPicks] = useState<(number | null)[]>(() => DECISIONS.map(() => null));
+  // the score uses each decision's first pick: the answer shows after it, so later picks would be free points
+  const [firstPicks, setFirstPicks] = useState<(number | null)[]>(() => DECISIONS.map(() => null));
   useEffect(() => setMounted(true), []);
 
   const placed = picks.filter((p) => p !== null).length;
-  const close = picks.filter((p, i) => p !== null && Math.abs(p - DECISIONS[i].answer) <= 1).length;
+  const close = countClose(firstPicks, DECISIONS.map((d) => d.answer));
 
-  const pick = (i: number, v: number) => setPicks((prev) => prev.map((p, j) => (j === i ? v : p)));
+  const pick = (i: number, v: number) => {
+    setPicks((prev) => prev.map((p, j) => (j === i ? v : p)));
+    setFirstPicks((prev) => prev.map((p, j) => (j === i && p === null ? v : p)));
+  };
 
   return (
     <div className="swasp">
@@ -104,14 +110,14 @@ export default function SwaSpectrumDemo() {
       </p>
       {mounted && (
         <p className="swasp-score" aria-live="polite">
-          <span data-lang-en>Placed {placed} of {DECISIONS.length}. Close to the book's reasoning: {close}.</span>
-          <span data-lang-vi>Đã đặt {placed}/{DECISIONS.length}. Gần với lập luận của sách: {close}.</span>
+          <span data-lang-en>Placed {placed} of {DECISIONS.length}. Close to the book's reasoning on the first try: {close}.</span>
+          <span data-lang-vi>Đã đặt {placed}/{DECISIONS.length}. Gần với lập luận của sách ngay lần đầu: {close}.</span>
         </p>
       )}
       <ol className="swasp-list">
         {DECISIONS.map((d, i) => {
           const p = picks[i];
-          const diff = p === null ? null : p - d.answer;
+          const fb = p === null ? null : spectrumFeedback(p, d.answer);
           return (
             <li key={i} className="swasp-item">
               <p className="swasp-q">
@@ -133,18 +139,18 @@ export default function SwaSpectrumDemo() {
                       );
                     })}
                   </div>
-                  {p !== null && diff !== null && (
-                    <p className={Math.abs(diff) <= 1 ? 'swasp-fb' : 'swasp-fb is-off'}>
+                  {p !== null && fb !== null && (
+                    <p className={fb === 'close' ? 'swasp-fb' : 'swasp-fb is-off'}>
                       <b>
-                        {Math.abs(diff) <= 1 ? (
+                        {fb === 'close' ? (
                           <>
                             <span data-lang-en>Close. The book's reasoning puts it at "{SCALE[d.answer].en}".</span>
                             <span data-lang-vi>Gần đúng. Theo lập luận của sách, nó nằm ở "{SCALE[d.answer].vi}".</span>
                           </>
                         ) : (
                           <>
-                            <span data-lang-en>The book's reasoning puts it further {diff > 0 ? 'toward design' : 'toward architecture'}: "{SCALE[d.answer].en}".</span>
-                            <span data-lang-vi>Theo lập luận của sách, nó nằm xa hơn về phía {diff > 0 ? 'design' : 'architecture'}: "{SCALE[d.answer].vi}".</span>
+                            <span data-lang-en>The book's reasoning puts it further {fb === 'toward-design' ? 'toward design' : 'toward architecture'}: "{SCALE[d.answer].en}".</span>
+                            <span data-lang-vi>Theo lập luận của sách, nó nằm xa hơn về phía {fb === 'toward-design' ? 'design' : 'architecture'}: "{SCALE[d.answer].vi}".</span>
                           </>
                         )}
                       </b>{' '}

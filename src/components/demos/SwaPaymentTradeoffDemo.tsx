@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import { SERVICE_S, simulate, type Mode } from './swa-demo-model';
 
 // The Auction -> Payment example from Richards & Ford, ch. 7: Payment handles one payment
 // every 500 ms. When many auctions end at the same moment, a synchronous call binds Auction to
@@ -7,30 +8,10 @@ import React, { useId, useState } from 'react';
 // Sync: the Auction service waits up to TIMEOUT for each answer, then gives up (call fails).
 // Async: every payment goes on a queue and is processed in order; none fail.
 // Fully deterministic, so server and client render the same first frame.
+// The model itself lives in swa-demo-model.ts (tested in src/utils/swa-demo-model.test.ts).
 
-const SERVICE_S = 0.5;
 const MAX_N = 40;
 const TIMEOUTS = [0.5, 1, 2];
-
-type Mode = 'sync' | 'async';
-type Row = { start: number; end: number; ok: boolean };
-
-function simulate(n: number, mode: Mode, timeout: number): Row[] {
-  const rows: Row[] = [];
-  let free = 0; // when Payment is next free
-  for (let i = 0; i < n; i++) {
-    const start = free;
-    const end = start + SERVICE_S;
-    if (mode === 'async' || end <= timeout + 1e-9) {
-      rows.push({ start, end, ok: true });
-      free = end;
-    } else {
-      // the caller gave up at `timeout`; Payment never works on it
-      rows.push({ start: timeout, end: timeout, ok: false });
-    }
-  }
-  return rows;
-}
 
 const fmt = (s: number, lang: 'en' | 'vi') =>
   `${s.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 1 })} s`;
@@ -147,7 +128,13 @@ export default function SwaPaymentTradeoffDemo() {
           {mode === 'sync' && (
             <g>
               <line x1={x(timeout)} x2={x(timeout)} y1={PAD.t - 14} y2={CH - PAD.b} className="swapay-limit" />
-              <text x={x(timeout) + 6} y={PAD.t - 10} className="swapay-limit-label">
+              {/* near the right edge the label would run past the viewBox, so it flips to the line's left */}
+              <text
+                x={x(timeout) > CW * 0.7 ? x(timeout) - 6 : x(timeout) + 6}
+                y={PAD.t - 10}
+                textAnchor={x(timeout) > CW * 0.7 ? 'end' : 'start'}
+                className="swapay-limit-label"
+              >
                 <tspan data-lang-en>Auction stops waiting</tspan>
                 <tspan data-lang-vi>Auction thôi chờ</tspan>
               </text>
