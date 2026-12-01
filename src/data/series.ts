@@ -10,6 +10,7 @@ import coverGo from '../assets/series/cover-go-stones.jpg';
 import coverStocks from '../assets/series/cover-stocks-nyse-floor.jpg';
 import coverBackend from '../assets/series/cover-backend-rack.jpg';
 import coverAi from '../assets/series/cover-ai-robonaut.jpg';
+import coverArch from '../assets/series/cover-arch-empire-state-workman.jpg';
 
 export interface L10n { en: string; vi: string }
 
@@ -1783,6 +1784,366 @@ const aiTrading: Series = {
   ],
 };
 
+const A = {
+  intro: 'arch-big-picture',
+  thinking: 'arch-thinking-like-an-architect',
+  modularity: 'arch-modularity-cohesion-coupling-connascence',
+  characteristics: 'arch-characteristics-defining-and-finding',
+  governance: 'arch-fitness-functions-governance',
+  quantum: 'arch-quantum-scope',
+  components: 'arch-component-based-thinking',
+  distributed: 'arch-monolith-or-distributed',
+  layered: 'arch-layered-and-modular-monolith',
+  pipeline: 'arch-pipeline-and-microkernel',
+  serviceBased: 'arch-service-based',
+  eventDriven: 'arch-event-driven-broker-mediator',
+  spaceBased: 'arch-space-based-load-spikes',
+  microservices: 'arch-soa-and-microservices',
+  choosing: 'arch-choosing-a-style-and-patterns',
+  decisions: 'arch-decisions-and-adrs',
+  risk: 'arch-risk-matrix-and-risk-storming',
+  diagramming: 'arch-diagramming-c4',
+  teams: 'arch-teams-negotiation-leadership',
+  laws: 'arch-intersections-and-laws',
+  summary: 'arch-summary',
+};
+
+const softwareArchitecture: Series = {
+  id: 'software-architecture',
+  title: {
+    en: 'Software architecture, one trade-off at a time',
+    vi: 'Kiến trúc phần mềm và những lần đánh đổi',
+  },
+  kicker: { en: 'A 21-part series', vi: 'Series 21 bài' },
+  tagline: {
+    en: 'Stop asking which architecture is best. Learn to name what each one costs, then pick on purpose.',
+    vi: 'Không có kiến trúc tốt nhất, chỉ có kiến trúc phù hợp. Hiểu cái giá của từng kiểu rồi hãy chọn.',
+  },
+  pitch: [
+    {
+      en: 'Every architecture question has the same honest answer: it depends. This series is about what it depends on, and how to say so with reasons instead of a shrug.',
+      vi: 'Hỏi về kiến trúc, câu trả lời trung thực nhất thường là "còn tùy". Series này giúp bạn hiểu tùy vào điều gì, để giải thích được lựa chọn của mình.',
+    },
+    {
+      en: 'Three made-up companies carry the whole series: a sandwich chain going online, an electronics recycler, and a live auction site. Each post takes one idea, applies it to one of them, checks it against a real system, and lets you push the trade-off yourself in an interactive demo.',
+      vi: 'Xuyên suốt series là ba công ty giả định: một chuỗi sandwich bán hàng online, một công ty thu mua đồ điện tử cũ và một sàn đấu giá trực tiếp. Mỗi bài áp một ý vào một công ty, đối chiếu với hệ thống thật, kèm demo để bạn tự thử trade-off.',
+    },
+  ],
+  credit: {
+    en: 'Built on Fundamentals of Software Architecture (2nd edition) by Mark Richards and Neal Ford and its three architecture katas, extended with real-world cases, drawn diagrams and interactive demos.',
+    vi: 'Dựa trên Fundamentals of Software Architecture (bản 2) của Mark Richards và Neal Ford cùng ba bài kata trong sách, bổ sung case thực tế, sơ đồ và demo tương tác.',
+  },
+  cover: {
+    title: { lead: 'Software ', accent: 'Architecture' },
+    tagline: 'Trade-offs you can name, defend and draw',
+    hue: 180,
+    image: coverArch,
+    alt: 'A construction worker bolting a beam high on the steel frame of the Empire State Building, with Manhattan far below, photographed by Lewis Hine in 1930.',
+    position: '50% 50%',
+    credit: {
+      title: 'Photograph of a Workman on the Framework of the Empire State Building (NARA 518290)',
+      author: 'Lewis Hine',
+      url: 'https://commons.wikimedia.org/wiki/File:Photograph_of_a_Workman_on_the_Framework_of_the_Empire_State_Building_-_NARA_-_518290.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Turn vague requirements into the architecture characteristics that actually drive a design.',
+      vi: 'Từ yêu cầu còn mơ hồ, xác định các characteristic quyết định thiết kế.',
+    },
+    {
+      en: 'Compare nine architecture styles by what they cost, not by what is fashionable.',
+      vi: 'So sánh chín style dựa trên cái giá phải trả, không chạy theo xu hướng.',
+    },
+    {
+      en: 'Find where one system needs to split, using quanta, coupling and components.',
+      vi: 'Biết nên tách hệ thống ở đâu, dựa vào quantum, coupling và component.',
+    },
+    {
+      en: 'Write decisions down as ADRs, find risks with your team, and draw diagrams people can read.',
+      vi: 'Ghi quyết định bằng ADR, cùng team đánh giá rủi ro và vẽ sơ đồ dễ hiểu.',
+    },
+  ],
+  acts: [
+    {
+      id: 'start',
+      label: { en: 'Start here', vi: 'Bắt đầu' },
+      blurb: { en: 'The map and the three katas', vi: 'Bản đồ và ba kata' },
+    },
+    {
+      id: 'foundations',
+      label: { en: 'Foundations', vi: 'Nền tảng' },
+      blurb: { en: 'Characteristics, modularity, components', vi: 'Characteristic, modularity, component' },
+    },
+    {
+      id: 'styles',
+      label: { en: 'Styles', vi: 'Style kiến trúc' },
+      blurb: { en: 'Nine named topologies and how to choose', vi: 'Chín kiểu kiến trúc và cách chọn' },
+    },
+    {
+      id: 'practice',
+      label: { en: 'Practice', vi: 'Thực hành' },
+      blurb: { en: 'Decisions, risk, diagrams, people', vi: 'Quyết định, rủi ro, sơ đồ và con người' },
+    },
+    {
+      id: 'wrap-up',
+      label: { en: 'Wrap-up', vi: 'Tổng kết' },
+      blurb: { en: 'Everything in one picture', vi: 'Toàn bộ trong một bức tranh' },
+    },
+  ],
+  parts: [
+    {
+      slug: A.intro,
+      topic: { en: 'The big picture', vi: 'Bức tranh tổng thể' },
+      hook: {
+        en: 'What an architect decides, why the answer is always "it depends", and the three katas we will design.',
+        vi: 'Công việc của một architect, vì sao mọi lựa chọn kiến trúc đều là đánh đổi, và ba bài kata dùng xuyên suốt series.',
+      },
+      act: 'start',
+      builds: [],
+    },
+    {
+      slug: A.thinking,
+      topic: { en: 'Thinking like an architect', vi: 'Tư duy như architect' },
+      hook: {
+        en: 'Architecture vs design, breadth over depth, and trade-off analysis as a daily habit.',
+        vi: 'Kiến trúc khác thiết kế ở đâu, vì sao cần hiểu rộng hơn hiểu sâu, và thói quen cân nhắc trade-off.',
+      },
+      act: 'foundations',
+      builds: [A.intro],
+    },
+    {
+      slug: A.modularity,
+      topic: { en: 'Modularity', vi: 'Modularity' },
+      hook: {
+        en: 'Cohesion, coupling and connascence: measuring how tangled your code really is.',
+        vi: 'Đo mức độ phụ thuộc giữa các phần trong code qua cohesion, coupling và connascence.',
+      },
+      act: 'foundations',
+      builds: [A.thinking],
+    },
+    {
+      slug: A.characteristics,
+      topic: { en: 'Architecture characteristics', vi: 'Architecture characteristic' },
+      hook: {
+        en: 'Read the "-ilities" hidden in requirements, and pick the few that matter most.',
+        vi: 'Tìm ra các "-ility" ẩn trong yêu cầu và chọn vài cái quan trọng nhất.',
+      },
+      act: 'foundations',
+      builds: [A.modularity],
+    },
+    {
+      slug: A.governance,
+      topic: { en: 'Fitness functions', vi: 'Fitness function' },
+      hook: {
+        en: 'Measure characteristics and guard them with automated checks, not wiki pages.',
+        vi: 'Đo characteristic và giữ chúng bằng kiểm tra tự động, không chỉ ghi trên wiki.',
+      },
+      act: 'foundations',
+      builds: [A.characteristics],
+    },
+    {
+      slug: A.quantum,
+      topic: { en: 'Architecture quantum', vi: 'Architecture quantum' },
+      hook: {
+        en: 'When one set of characteristics cannot fit the whole system, and where the seams go.',
+        vi: 'Khi một bộ characteristic không hợp cho cả hệ thống, và nên đặt ranh giới ở đâu.',
+      },
+      act: 'foundations',
+      builds: [A.governance],
+    },
+    {
+      slug: A.components,
+      topic: { en: 'Component thinking', vi: 'Tư duy theo component' },
+      hook: {
+        en: 'Find logical components from actors and actions, then split them by characteristics.',
+        vi: 'Xác định logical component từ actor và action, rồi tách tiếp theo characteristic.',
+      },
+      act: 'foundations',
+      builds: [A.quantum],
+    },
+    {
+      slug: A.distributed,
+      topic: { en: 'Monolith or distributed?', vi: 'Monolith hay phân tán?' },
+      hook: {
+        en: 'Technical vs domain partitioning, and the fallacies you sign up for when you distribute.',
+        vi: 'Chia theo tầng kỹ thuật hay theo domain, và những ngộ nhận khi chuyển sang hệ phân tán.',
+      },
+      act: 'styles',
+      builds: [A.components],
+    },
+    {
+      slug: A.layered,
+      topic: { en: 'Layered & modular monolith', vi: 'Layered & modular monolith' },
+      hook: {
+        en: 'The cheapest styles to start with, and the point where each one starts to hurt.',
+        vi: 'Hai kiểu rẻ nhất để bắt đầu, và khi nào chúng chạm giới hạn.',
+      },
+      act: 'styles',
+      builds: [A.distributed],
+    },
+    {
+      slug: A.pipeline,
+      topic: { en: 'Pipeline & microkernel', vi: 'Pipeline & microkernel' },
+      hook: {
+        en: 'Filters in a row and plug-ins around a core: small styles that solve specific problems well.',
+        vi: 'Pipeline xử lý dữ liệu qua từng bước nối tiếp, microkernel mở rộng một lõi gọn bằng plug-in.',
+      },
+      act: 'styles',
+      builds: [A.distributed],
+    },
+    {
+      slug: A.serviceBased,
+      topic: { en: 'Service-based', vi: 'Service-based' },
+      hook: {
+        en: 'A few coarse services and a shared database: the pragmatic first step out of a monolith.',
+        vi: 'Vài service lớn dùng chung database: bước đầu thực tế khi tách khỏi monolith.',
+      },
+      act: 'styles',
+      builds: [A.distributed],
+    },
+    {
+      slug: A.eventDriven,
+      topic: { en: 'Event-driven', vi: 'Event-driven' },
+      hook: {
+        en: 'Choreography vs mediator, events vs messages, and what to do when a step fails.',
+        vi: 'Choreography hay mediator, event khác message thế nào, và xử lý ra sao khi một bước lỗi.',
+      },
+      act: 'styles',
+      builds: [A.distributed],
+    },
+    {
+      slug: A.spaceBased,
+      topic: { en: 'Space-based', vi: 'Space-based' },
+      hook: {
+        en: 'Take the database out of the hot path to survive sudden spikes of users.',
+        vi: 'Đưa database ra khỏi luồng xử lý chính để chịu được lượng truy cập tăng đột biến.',
+      },
+      act: 'styles',
+      builds: [A.distributed],
+    },
+    {
+      slug: A.microservices,
+      topic: { en: 'SOA & microservices', vi: 'SOA & microservices' },
+      hook: {
+        en: 'Why orchestrated SOA failed, and what microservices changed: bounded contexts and real independence.',
+        vi: 'Vì sao SOA điều phối tập trung thất bại, và microservices khắc phục bằng bounded context, triển khai độc lập.',
+      },
+      act: 'styles',
+      builds: [A.distributed],
+    },
+    {
+      slug: A.choosing,
+      topic: { en: 'Choosing a style', vi: 'Chọn style' },
+      hook: {
+        en: 'All nine styles side by side, the questions that decide between them, and patterns like hexagonal.',
+        vi: 'Đặt chín style cạnh nhau, các câu hỏi để chốt lựa chọn, và pattern như hexagonal.',
+      },
+      act: 'styles',
+      builds: [A.layered, A.pipeline, A.serviceBased, A.eventDriven, A.spaceBased, A.microservices],
+    },
+    {
+      slug: A.decisions,
+      topic: { en: 'Decisions & ADRs', vi: 'Quyết định & ADR' },
+      hook: {
+        en: 'Which decisions are architectural, the anti-patterns around them, and ADRs that people read.',
+        vi: 'Quyết định nào là quyết định kiến trúc, các anti-pattern thường gặp, và cách viết ADR dễ đọc.',
+      },
+      act: 'practice',
+      builds: [A.choosing],
+    },
+    {
+      slug: A.risk,
+      topic: { en: 'Risk storming', vi: 'Risk storming' },
+      hook: {
+        en: 'A risk matrix you can fill in, and how a team finds risks together before production does.',
+        vi: 'Đánh giá rủi ro bằng risk matrix, và cách cả team phát hiện vấn đề trước khi lên production.',
+      },
+      act: 'practice',
+      builds: [A.decisions],
+    },
+    {
+      slug: A.diagramming,
+      topic: { en: 'Diagramming & C4', vi: 'Vẽ sơ đồ & C4' },
+      hook: {
+        en: 'Diagrams that stay consistent from the big picture down to a component, with C4.',
+        vi: 'Vẽ sơ đồ nhất quán từ tổng thể đến từng component với mô hình C4.',
+      },
+      act: 'practice',
+      builds: [A.risk],
+    },
+    {
+      slug: A.teams,
+      topic: { en: 'Teams & negotiation', vi: 'Team & đàm phán' },
+      hook: {
+        en: 'How much control an architect should take, and how to win an argument without making enemies.',
+        vi: 'Architect nên can thiệp vào team đến đâu, và cách thuyết phục mà không mất lòng.',
+      },
+      act: 'practice',
+      builds: [A.diagramming],
+    },
+    {
+      slug: A.laws,
+      topic: { en: 'Intersections & laws', vi: 'Giao điểm & ba định luật' },
+      hook: {
+        en: 'Where architecture meets data, infrastructure, teams and AI, and the three laws revisited.',
+        vi: 'Kiến trúc giao thoa với dữ liệu, hạ tầng, team và AI, rồi nhìn lại ba định luật.',
+      },
+      act: 'practice',
+      builds: [A.teams],
+    },
+    {
+      slug: A.summary,
+      topic: { en: 'Summary', vi: 'Tổng kết' },
+      hook: {
+        en: 'Each kata redesigned end to end with everything from the series, plus a one-page cheat sheet.',
+        vi: 'Thiết kế lại từng kata với những gì đã học, kèm cheat sheet một trang.',
+      },
+      act: 'wrap-up',
+      builds: [A.choosing, A.decisions, A.laws],
+    },
+  ],
+  paths: [
+    {
+      id: 'full',
+      label: { en: 'Read it all', vi: 'Đọc cả 21 bài' },
+      order: [
+        A.intro, A.thinking, A.modularity, A.characteristics, A.governance, A.quantum, A.components,
+        A.distributed, A.layered, A.pipeline, A.serviceBased, A.eventDriven, A.spaceBased, A.microservices, A.choosing,
+        A.decisions, A.risk, A.diagramming, A.teams, A.laws, A.summary,
+      ],
+    },
+    {
+      id: 'pick-a-style',
+      label: { en: 'Picking a style for a new system', vi: 'Chọn style cho hệ thống mới' },
+      who: {
+        en: 'Starting something new? From requirements to a style you can defend in a review.',
+        vi: 'Sắp xây hệ thống mới? Đi từ yêu cầu đến một style bạn giải thích được vì sao chọn.',
+      },
+      order: [A.intro, A.characteristics, A.quantum, A.distributed, A.choosing, A.decisions],
+    },
+    {
+      id: 'dev-to-architect',
+      label: { en: 'From developer to architect', vi: 'Từ developer lên architect' },
+      who: {
+        en: 'The thinking and people skills the job adds on top of code.',
+        vi: 'Cách tư duy và kỹ năng làm việc với người mà vai trò này cần, ngoài viết code.',
+      },
+      order: [A.thinking, A.modularity, A.decisions, A.risk, A.diagramming, A.teams],
+    },
+    {
+      id: 'interview',
+      label: { en: 'Quick review before an interview', vi: 'Ôn nhanh trước buổi phỏng vấn' },
+      who: {
+        en: 'The core vocabulary and the style trade-offs interviewers ask about.',
+        vi: 'Khái niệm cốt lõi và các trade-off giữa style hay gặp khi phỏng vấn.',
+      },
+      order: [A.intro, A.characteristics, A.distributed, A.choosing, A.summary],
+    },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -1790,6 +2151,7 @@ export const SERIES: Record<string, Series> = {
   [aiTrading.id]: aiTrading,
   [backend.id]: backend,
   [stocksBasics.id]: stocksBasics,
+  [softwareArchitecture.id]: softwareArchitecture,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 
