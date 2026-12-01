@@ -1,0 +1,590 @@
+---
+title: "Fitness functions: turning 'it must be fast and never drop' into checks that run every day"
+title_vi: "Fitness function: biến 'phải nhanh, không được sập' thành phép kiểm chạy mỗi ngày"
+description: "\"Fast\" and \"reliable\" mean nothing until you measure them. How to measure them, and how fitness functions keep an auction site's rules true in the build and in production."
+description_vi: "Ghi \"phải nhanh, không được sập\" lên wiki thì vài tháng sau chẳng ai nhớ. Cách đo characteristic và dùng fitness function để build tự báo đỏ khi luật kiến trúc bị phá, và vì sao Netflix vẫn chạy khi AWS sập năm 2015."
+date: 2026-12-01
+category: "system-design"
+tags: ["software-architecture", "fitness-functions", "architecture-governance", "chaos-engineering", "architecture-katas"]
+cover: "../../assets/blog/arch-fitness-functions-governance/boulton-watt-centrifugal-governor.jpg"
+cover_alt: "A cast-iron centrifugal governor beside an old beam engine: two iron balls on hinged arms around a vertical spindle, in front of a brick wall"
+draft: true
+sources:
+  - { title: "Fundamentals of Software Architecture (2nd ed.)", author: "Mark Richards, Neal Ford", chapters: "Ch. 6, 8, 19", url: "https://www.oreilly.com/library/view/fundamentals-of-software/9781098175504/" }
+  - { title: "Building Evolutionary Architectures (2nd ed.)", author: "Neal Ford, Rebecca Parsons, Patrick Kua, Pramod Sadalage", chapters: "fitness function categories, read through Will Larson's notes" }
+  - { title: "Building Evolutionary Architectures (notes)", author: "Will Larson", url: "https://lethain.com/building-evolutionary-architectures/" }
+  - { title: "AWS outage: How Netflix weathered the storm by preparing for the worst", author: "Nick Heath, TechRepublic", url: "https://www.techrepublic.com/article/aws-outage-how-netflix-weathered-the-storm-by-preparing-for-the-worst/" }
+  - { title: "ArchUnit User Guide", url: "https://www.archunit.org/userguide/html/000_Index.html" }
+  - { title: "Principles of Chaos Engineering", url: "https://principlesofchaos.org/" }
+  - { title: "Netflix/chaosmonkey (README)", author: "Netflix", url: "https://github.com/Netflix/chaosmonkey" }
+  - { title: "Site Reliability Engineering, Service Level Objectives", author: "Google", url: "https://sre.google/sre-book/service-level-objectives/" }
+  - { title: "Cyclomatic complexity", author: "Wikipedia", url: "https://en.wikipedia.org/wiki/Cyclomatic_complexity" }
+  - { title: "Boulton and Watt centrifugal governor (Photo: Andy Dingley / CC BY 3.0)", author: "Andy Dingley", url: "https://commons.wikimedia.org/wiki/File:Boulton_and_Watt_centrifugal_governor.jpg" }
+  - { title: "Preflight checklist, 2014 (US Air Force, public domain)", url: "https://commons.wikimedia.org/wiki/File:Preflight_checklist_(14443492762).jpg" }
+---
+
+import En from '../../components/mdx/En.astro';
+import Vi from '../../components/mdx/Vi.astro';
+import Callout from '../../components/mdx/Callout.astro';
+import Concepts from '../../components/mdx/Concepts.astro';
+import DemoFrame from '../../components/mdx/DemoFrame.astro';
+import Figure from '../../components/mdx/Figure.astro';
+import SwaFitnessVagueToMeasurable from '../../components/mdx/SwaFitnessVagueToMeasurable.astro';
+import SwaFitnessBidPaths from '../../components/mdx/SwaFitnessBidPaths.astro';
+import SwaFitnessWhenCaught from '../../components/mdx/SwaFitnessWhenCaught.astro';
+import SwaFitnessRules from '../../components/mdx/SwaFitnessRules.astro';
+import SwaFitnessClosingMinute from '../../components/mdx/SwaFitnessClosingMinute.astro';
+import SwaFitnessCheckGrid from '../../components/mdx/SwaFitnessCheckGrid.astro';
+import SwaFitnessOutage2015 from '../../components/mdx/SwaFitnessOutage2015.astro';
+import heroGovernor from '../../assets/blog/arch-fitness-functions-governance/boulton-watt-centrifugal-governor.jpg';
+import archunitFreeze from '../../assets/blog/arch-fitness-functions-governance/archunit-freezing-arch-rules.png';
+import chaosMonkeyReadme from '../../assets/blog/arch-fitness-functions-governance/chaosmonkey-readme.png';
+import preflightChecklist from '../../assets/blog/arch-fitness-functions-governance/preflight-checklist-2014.jpg';
+
+<En>
+
+<Figure src={heroGovernor} alt="A cast-iron centrifugal governor beside an old beam engine, in front of a brick wall: two heavy iron balls hang from hinged arms around a vertical spindle, with a pulley wheel on top" caption="A governor holds an engine's speed in bounds with nobody watching. Spin too fast and the balls swing out, which closes the steam valve. Fitness functions do the same job for an architecture's rules." sourceTitle="Photo: Andy Dingley / Wikimedia Commons / CC BY 3.0" sourceUrl="https://commons.wikimedia.org/wiki/File:Boulton_and_Watt_centrifugal_governor.jpg" />
+
+> "It's not a question of if something will eventually break, but when."
+> &mdash; *Mark Richards and Neal Ford*, on chaos engineering, chapter 6
+
+On Sunday 20 September 2015, at about 3 a.m. Pacific time, DynamoDB, Amazon's database service, started returning errors in AWS's US-EAST-1 region in Virginia. Errors and slow responses spread to about 22 other AWS services. The trouble lasted six to eight hours.
+
+Netflix ran on AWS, yet a spokesman said it avoided any "significant impact". TechRepublic credited two habits: Netflix broke its own systems on purpose to see what failed, and it copied its data across regions so it could move viewers off the broken one. Both habits tested, over and over, whether Netflix could survive losing a region.
+
+Going, Going, Gone, the auction site from [post 1](/blog/arch-big-picture/), has promises too: the auctioneer's connection must never drop, and bids must show up fast while an auction closes. How do we know those still hold next month? This post answers four questions:
+
+1. Why are words like "fast" hard to check?
+2. What can you actually measure?
+3. How do you turn a rule into a check that runs by itself?
+4. How do you keep those checks from becoming red tape?
+
+<Callout type="note" title="TL;DR">
+"Fast" or "reliable" can't be checked until you split it into numbers everyone reads the same way. Some numbers describe the running system, some the shape of the code, some how the team works. A fitness function is any automatic check that one of those numbers is still where you decided: a test in the build, an alert in production, a failure caused on purpose. Explain each check before you add it, and it keeps decisions alive without anyone policing pull requests.
+</Callout>
+
+<Concepts>
+
+- **Governance**: steering how a system gets built so it stays close to the decisions made about it. The book traces the word to the Greek *kubernan*, to steer; "governor" comes from the same root.
+- **Region**: a separate group of a cloud provider's data centres in one part of the world, such as AWS's US-EAST-1 in Virginia.
+
+</Concepts>
+
+## Vague words
+
+Why can't anyone check "the auction must be wicked fast"?
+
+Ask three Going, Going, Gone teams what "fast" means and you get three answers: a page that loads quickly, a low average on the operations dashboard, a bid that appears on every screen at once. All are fair; none can be tested as written.
+
+Richards and Ford give three reasons. These words are not physics, so "wicked fast" has no unit. Teams in one company define the same word differently. And many are composites, like agility in [post 4](/blog/arch-characteristics-defining-and-finding/). The fix: break each word into measurable parts, agree on what each means, and write it as a number.
+
+<SwaFitnessVagueToMeasurable />
+
+The last line is the promise this post keeps checking. A sentence like that can fail a test; "fast" can't.
+
+<Concepts>
+
+- **Ubiquitous language**: one agreed meaning for each word, used by every team, so "fast" means the same thing in a meeting, a ticket and a dashboard.
+- **Objective measure**: a number two people would read the same way, like "99 of 100 bids within 1 s".
+
+</Concepts>
+
+## Three kinds of measure
+
+What can you measure, and where do the numbers mislead you?
+
+The book sorts measures into three kinds, each with its own trap.
+
+| Kind | What it measures | Going, Going, Gone example | The trap |
+|---|---|---|---|
+| Operational | The running system: speed, load, uptime | How long a bid takes to reach bidders | An average hides the slow few |
+| Structural | The shape of the code | Does any component depend on itself through a loop? | No single number says "good architecture" |
+| Process | How the team builds and ships | Test coverage, share of deploys that succeed, deploy time | Coverage can be faked |
+
+Say 1 bid in 100 takes ten times longer than the rest. On a busy site those slow bids barely move the average, so it looks fine while some bidders wait. The book says to watch the maximum too, or better, learn what normal looks like and alert when the numbers leave it. A common way to see the slow few is the **p99**, which Google's SRE book prefers to the average; the [DDIA post on tail latency](/blog/reliable-scalable-maintainable-data-systems/#why-averages-hide-tail-latency) goes deeper.
+
+Structural measures are narrow: no score for "good architecture", only small checks like the next section's path count and the coupling numbers from [post 3](/blog/arch-modularity-cohesion-coupling-connascence/).
+
+<Callout type="warning" title="100% coverage, zero checks">
+Coverage counts which lines a test ran, not whether it checked anything. A test that calls `placeBid()` and asserts nothing still marks those lines as covered.
+</Callout>
+
+<Concepts>
+
+- **Operational measure**: a number about the system while it runs, like bid latency or how many requests fail.
+- **Percentile (p99)**: sort every request by how long it took; the p99 is the time 99 of 100 requests beat, so it shows how bad the slowest 1% gets.
+
+</Concepts>
+
+## Counting paths
+
+Can you put one number on how tangled a function is?
+
+Think of a function as a map of roads where each `if` is a fork. More forks mean more routes to test and more to read. Cyclomatic complexity, or CC, from Thomas McCabe in 1976, counts the routes. Here is a function of our own for the auction site:
+
+```ts
+function acceptBid(bid: Bid, auction: Auction): Result {
+  if (auction.closed) return reject('closed');
+  if (bid.amount <= auction.highBid) return reject('too low');
+  if (auction.blocked.has(bid.bidderId)) return reject('blocked');
+  return accept(bid);
+}
+```
+
+The quick count: each yes/no decision adds a route to the one you start with, so three decisions give 4. The formal count draws boxes (nodes) joined by arrows (edges) and computes edges − nodes + 2.
+
+<SwaFitnessBidPaths />
+
+What counts as too high? McCabe suggested splitting a module once CC passes 10, and NIST's testing method allows up to 15 with a written reason. The book calls 10 "very high" and prefers under 5.
+
+The number has a blind spot: it cannot tell a hard problem from badly written code. A pricing rule with many real cases scores high and deserves it. Treat a high CC as a reason to read the function, then judge it yourself.
+
+<Concepts>
+
+- **Cyclomatic complexity (CC)**: the number of separate routes through a function, which comes out as decisions + 1.
+- **Accidental complexity**: complexity that comes from how the code is written, not from the problem. Its opposite, essential complexity, comes from the problem itself.
+
+</Concepts>
+
+## From rule to check
+
+Who makes sure the team follows a rule when the deadline is tomorrow?
+
+If checkout breaks, everyone knows by lunch. Keeping components apart is different: important but not urgent. Nobody gets paged when one module quietly imports another, so under deadline pressure such rules wear away.
+
+Software keeps handing jobs like this to machines: Extreme Programming led to continuous integration, CI to DevOps, and the book sees architecture governance as the next link. *Building Evolutionary Architectures* by Neal Ford and colleagues names the tool, borrowed from genetic algorithms, where a fitness function scores each candidate answer (say, a salesperson's route by its length) so the program keeps the best.
+
+An architectural fitness function scores the system instead: "any mechanism that provides an objective integrity assessment of some architecture characteristic", in the book's words. There is no framework to download. A unit test, a metric with a threshold, a monitor or a chaos experiment becomes one when it checks an architecture decision. The book's steps, paraphrased:
+
+1. Pick a characteristic and give it a number.
+2. Pick the mechanism that measures it.
+3. Explain to the developers what it checks and why.
+4. Wire it into the build or into production.
+5. Tune the threshold for this project.
+
+Why the build and not code review? In the book's example, a team adds imports freely all week; by review time the damage is done.
+
+<SwaFitnessWhenCaught />
+
+<Concepts>
+
+- **Fitness function**: any automatic check that an architecture characteristic is still where you decided, from a unit test to a production alert. Post 1 met it as a test that fails the build; that is one kind.
+- **Continuous integration (CI)**: every change is merged and built often, usually on every push, with the tests run automatically.
+
+</Concepts>
+
+## Guarding the structure
+
+How do you stop a dependency rule from wearing away?
+
+Java and .NET editors offer to add a missing import, and most programmers click yes without looking. Each click can add an arrow between components that nobody planned. The worst closes a loop: if `Payment` imports `AuctionSession` and `AuctionSession` imports `Payment`, neither can be reused or changed alone. Enough loops, the book warns, and you get a Big Ball of Mud.
+
+The auction site's components come from the book's chapter 8: `BidCapture` and `AuctioneerCapture` take bids in, `BidTracker` keeps the record, two streamers show the auction, `AuctionSession` runs each sale and `Payment` charges the winner. Three rules for them, in the style of ArchUnit, a Java library that turns structure rules into unit tests:
+
+```java
+// 1. No loops between components
+slices().matching("com.ggg.(*)..").should().beFreeOfCycles();
+
+// 2. Streamers only read: they never import the components that take bids in
+noClasses().that().resideInAnyPackage("..bidstreamer..", "..videostreamer..")
+    .should().dependOnClassesThat()
+    .resideInAnyPackage("..bidcapture..", "..auctioneercapture..");
+
+// 3. Payment never calls back into the auction
+classes().that().resideInAPackage("..payment..")
+    .should().onlyDependOnClassesThat()
+    .resideInAnyPackage("..payment..", "java..");
+```
+
+What about an old codebase that already breaks a rule in a hundred places? ArchUnit's `FreezingArchRule` records today's violations in a file; later runs fail only on new ones, and a fixed one leaves the file for good.
+
+<Figure src={archunitFreeze} alt="Screenshot of section 8.6, Freezing Arch Rules, in the ArchUnit User Guide, with the usage line that wraps a rule in FreezingArchRule.freeze" caption="Freezing lets a team switch a rule on today without first fixing years of old violations. The rule then only blocks new ones." sourceTitle="ArchUnit User Guide, 8.6 Freezing Arch Rules" sourceUrl="https://www.archunit.org/userguide/html/000_Index.html#_freezing_arch_rules" />
+
+**Try this:** accept the auto-imports one at a time and watch which rules turn red. Then accept one, freeze, and accept another.
+
+<DemoFrame title="Accept the auto-import, watch the build" titleVi="Đồng ý auto-import, xem build phản ứng">
+  <SwaFitnessRules />
+</DemoFrame>
+
+**What it shows:** `Payment` calling back breaks two rules at once; the video overlay breaks none. After freezing, only new violations fail. Undo a frozen import and add it back: it fails, because the baseline only shrinks.
+
+<Concepts>
+
+- **Cyclic dependency**: two or more components that import each other in a loop, so none can be used or changed alone.
+- **Baseline (frozen violations)**: a recorded list of today's rule violations. The build tolerates those and fails only on new ones.
+
+</Concepts>
+
+## Guarding it while it runs
+
+Some rules can only be checked in production. How?
+
+Whether bids arrive within a second depends on real traffic and real failures, which no unit test sees. For the auctioneer, the simple check is a heartbeat: `AuctioneerCapture` answers a ping every few seconds, or an alert fires. For bids, it is a latency alert during the closing rush. But which number should it watch?
+
+**Try this:** keep "kill one BidCapture" on and switch the alert between average, p99 and slowest bid. Then move the bidders slider.
+
+<DemoFrame title="Alert on the right number" titleVi="Đặt alert vào đúng con số">
+  <SwaFitnessClosingMinute />
+</DemoFrame>
+
+**What it shows:** with 3,000 bidders and one instance killed, the promise breaks in the last seconds, yet an average-above-500 ms alert never fires. A p99-above-1 s alert fires in exactly those seconds. The slowest-bid alert goes off often while bidders are fine.
+
+Netflix also caused trouble on purpose. On AWS it no longer controlled the machines, so it built Chaos Monkey, which "randomly terminates virtual machine instances and containers that run inside of your production environment", per its README. Of the Simian Army that followed, the book singles out Conformity, Security and Janitor Monkeys as governance: checking services against the architects' rules, looking for open ports, removing services nothing calls.
+
+<Figure src={chaosMonkeyReadme} alt="Screenshot of the Netflix chaosmonkey repository README on GitHub: the Chaos Monkey logo, a line saying it randomly terminates instances and containers in production, and a Requirements section saying it needs Spinnaker" caption="Chaos Monkey is open source, but it is built around Netflix's own delivery tool. The idea travels further than the tool." sourceTitle="GitHub: Netflix/chaosmonkey" sourceUrl="https://github.com/Netflix/chaosmonkey" />
+
+The Principles of Chaos Engineering make it an experiment: define a measurable normal state, guess it will hold, break something real, look for a difference, and start with a small blast radius. Here, that means killing one `BidCapture` instance in a quiet auction's closing minute before trying a busy one.
+
+<Concepts>
+
+- **Chaos engineering**: breaking parts of a production system on purpose, in a controlled way, to learn whether it copes.
+- **Blast radius**: how much of the system, and how many users, an experiment or a failure can affect.
+
+</Concepts>
+
+## Four ways to sort checks
+
+Which checks run when, and how much does each one cover?
+
+*Building Evolutionary Architectures* sorts fitness functions along several axes; two help most when planning (as summarised in Will Larson's notes). An atomic check looks at one aspect alone, like the cycle rule; a holistic one looks at several together. A triggered check runs when something happens, such as a push; a continual one runs all the time.
+
+<SwaFitnessCheckGrid />
+
+Teams usually start top left, where checks are cheap and failures point straight at a cause. The bottom right finds what the others miss, but costs the most, and a mistake there touches real users.
+
+<Concepts>
+
+- **Atomic vs holistic**: one aspect checked on its own, versus several checked together because they affect each other.
+- **Triggered vs continual**: runs when an event happens (a push, a release), versus runs constantly in production.
+
+</Concepts>
+
+## The 2015 outage
+
+What does a continual check buy you, and what does it cost?
+
+Back to that Sunday. TechRepublic named Chaos Monkey, Latency Monkey (added delays) and Chaos Gorilla (simulated losing an availability zone, a data-centre group inside a region), plus active-active replication across regions, which let Netflix move viewers off US-EAST-1.
+
+<SwaFitnessOutage2015 />
+
+It isn't free. Adrian Cockcroft, a former Netflix chief architect, put the extra cost at "about 25 percent", mostly a full copy of storage on both sides, and called it an "insurance policy". That is the First Law again.
+
+So where does the insurance pay for the auction site? The auctioneer path, since a dropped auctioneer stops the sale. A page replaying old auctions probably not. Different parts need different protection, which is where post 6 picks up.
+
+<Concepts>
+
+- **Active-active**: running a full copy of a system in two or more places at once, all serving users, so one can take over the other's traffic.
+- **Failover**: moving users from a failing copy of a system to a healthy one.
+
+</Concepts>
+
+## Checklists, not bureaucracy
+
+How do you keep fitness functions from becoming red tape, or a game?
+
+Atul Gawande's *The Checklist Manifesto* explains why pilots and surgeons use checklists: they know their jobs, but small steps slip when the same detailed work is done over and over. Richards and Ford want fitness functions to feel the same, a quick automatic reminder of principles the team already agreed on.
+
+<Figure src={preflightChecklist} alt="A US Air Force pilot in a cockpit types on a flight computer keypad, with a bound paper checklist open beside the instruments" caption="Experienced pilots still run the checklist. It is there for the step that slips on the hundredth flight, not for the one they never learned." sourceTitle="Wikimedia Commons: Preflight checklist, US Air Force, 2014 (public domain)" sourceUrl="https://commons.wikimedia.org/wiki/File:Preflight_checklist_(14443492762).jpg" />
+
+Two things spoil them. The first is gaming: once people know the number, some chase it instead of the goal, like the assertion-free tests above. A counter-check ("every test asserts something") stops the accidental lapses, if not the determined rule-breaker.
+
+The second is checks nobody understands. The book's tip: "Architects must ensure that developers understand the purpose of a fitness function before imposing it on them." A rule that fails the build without saying why gets switched off the first time it blocks a release. So put the why in the failure message and the decision record (post 16), and tune thresholds per project.
+
+<Concepts>
+
+- **Gaming the metric**: changing the work to hit a number rather than the goal behind it, like writing tests with no assertions.
+- **Ivory-tower architect**: an architect who hands down rules from a distance without explaining them to the people who must follow them.
+
+</Concepts>
+
+## Key takeaways
+
+- Turn every vague characteristic into a number two people would read the same way before you try to check it.
+- Watch percentiles or the maximum as well as the average, because the average hides the slowest users.
+- Put important-but-not-urgent rules, like "no cycles", into the build, where they fail in minutes instead of a week later in review.
+- Some promises can only be checked in production. Alert on the right number, and break things on purpose with a small blast radius.
+- Explain each check before you add it, and watch for people gaming it.
+
+## Review questions
+
+1. Say operations reports bid latency as fine because the average is 150 ms. Why might bidders still be unhappy, and what would you alert on instead? (Three kinds of measure, Guarding it while it runs)
+2. `acceptBid` gets a fourth check, for the bidder's credit limit. What is its CC now, and why might that be essential rather than accidental complexity? (Counting paths)
+3. Why does a dependency rule belong in the build rather than only in code review? (From rule to check)
+4. Your team adopts the no-cycle rule on a three-year-old codebase that already has dozens of cycles. What happens if you switch it on as it is, and how does freezing help? (Guarding the structure)
+5. Active-active added about a quarter to Netflix's costs. Which Going, Going, Gone part would you protect that way, and which not? (The 2015 outage)
+
+</En>
+
+<Vi>
+
+<Figure src={heroGovernor} alt="Bộ điều tốc ly tâm bằng gang đặt cạnh một động cơ hơi nước cũ, phía sau là tường gạch: hai quả cầu sắt nặng treo trên các cánh tay có khớp quanh một trục đứng, trên cùng là bánh puli" caption="Bộ điều tốc tự giữ tốc độ động cơ trong giới hạn mà không cần ai đứng canh. Máy quay quá nhanh thì hai quả cầu văng ra, kéo van hơi đóng bớt lại. Fitness function làm đúng việc đó cho các quy tắc kiến trúc." sourceTitle="Photo: Andy Dingley / Wikimedia Commons / CC BY 3.0" sourceUrl="https://commons.wikimedia.org/wiki/File:Boulton_and_Watt_centrifugal_governor.jpg" />
+
+> "It's not a question of if something will eventually break, but when." (Vấn đề không phải là có hỏng hay không, mà là bao giờ hỏng.)
+> &mdash; *Mark Richards và Neal Ford*, khi nói về chaos engineering, chương 6
+
+Chủ nhật 20/9/2015, khoảng 3 giờ sáng giờ miền Tây nước Mỹ, DynamoDB, dịch vụ database của Amazon, bắt đầu báo lỗi ở region US-EAST-1 của AWS tại Virginia. Lỗi và tình trạng chậm lan sang khoảng 22 dịch vụ AWS khác. Sự cố kéo dài sáu đến tám tiếng.
+
+Netflix cũng chạy trên AWS, vậy mà người phát ngôn của họ nói công ty không chịu "significant impact" (ảnh hưởng đáng kể) nào. TechRepublic chỉ ra hai thói quen: Netflix thường xuyên tự làm hỏng hệ thống của mình để xem chỗ nào không chịu nổi, và sao chép dữ liệu sang nhiều region để có thể chuyển người xem khỏi region đang hỏng. Cả hai thói quen đều liên tục thử xem Netflix có chịu nổi việc mất trọn một region hay không.
+
+Going, Going, Gone, trang đấu giá ở [bài 1](/blog/arch-big-picture/), cũng có lời hứa của mình: kết nối của người điều khiển đấu giá (auctioneer) không được rớt, và giá đặt phải hiện ra nhanh khi phiên sắp kết thúc. Làm sao biết tháng sau những điều đó vẫn đúng? Bài này trả lời bốn câu hỏi:
+
+1. Vì sao những chữ như "nhanh" lại khó kiểm tra?
+2. Thực sự đo được những gì?
+3. Làm sao biến một quy tắc thành phép kiểm tự chạy?
+4. Làm sao để các phép kiểm đó không biến thành thủ tục rườm rà?
+
+<Callout type="note" title="TL;DR">
+"Nhanh" hay "ổn định" chỉ kiểm tra được khi đã tách thành những con số mà ai đọc cũng hiểu giống nhau. Có con số mô tả hệ thống lúc chạy, có con số mô tả cấu trúc code, có con số mô tả cách team làm việc. Fitness function là bất kỳ phép kiểm tự động nào xác nhận một con số như vậy vẫn nằm đúng chỗ đã thống nhất: một bài test trong build, một alert trên production, hay một lần cố ý gây lỗi. Giải thích rõ từng phép kiểm trước khi áp dụng, và nó sẽ giữ các quyết định kiến trúc mà không cần ai soi từng pull request.
+</Callout>
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Governance (quản trị kiến trúc)**: lái việc xây dựng hệ thống để nó bám sát các quyết định đã đưa ra. Sách cho biết chữ này gốc từ tiếng Hy Lạp *kubernan*, nghĩa là cầm lái; chữ "governor" (bộ điều tốc) cũng cùng gốc.
+- **Region**: một cụm data center riêng của nhà cung cấp cloud ở một khu vực địa lý, ví dụ US-EAST-1 của AWS ở Virginia.
+
+</Concepts>
+
+## Những chữ mơ hồ
+
+Vì sao không ai kiểm tra được câu "đấu giá phải nhanh khủng khiếp"?
+
+Hỏi ba team của Going, Going, Gone "nhanh" là gì, bạn nhận ba câu trả lời: trang mở nhanh, số trung bình thấp trên dashboard vận hành, giá vừa nhập hiện ngay trên mọi màn hình. Cách hiểu nào cũng hợp lý, nhưng viết như vậy thì không đem đi kiểm tra được.
+
+Richards và Ford nêu ba lý do. Những chữ này không phải vật lý, nên "nhanh khủng khiếp" không có đơn vị đo. Các team trong cùng công ty hiểu một chữ theo nhiều cách. Và nhiều chữ là characteristic tổng hợp, như agility ở [bài 4](/blog/arch-characteristics-defining-and-finding/). Cách xử lý: tách mỗi chữ thành những phần đo được, thống nhất mỗi phần nghĩa là gì, rồi viết thành con số.
+
+<SwaFitnessVagueToMeasurable />
+
+Dòng cuối là lời hứa mà bài này sẽ kiểm tra suốt các phần sau. Một câu như vậy có thể làm bài test thất bại; chữ "nhanh" thì không.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Ubiquitous language (ngôn ngữ chung)**: mỗi chữ có một nghĩa đã thống nhất và mọi team đều dùng nghĩa đó, để "nhanh" trong cuộc họp, trong ticket và trên dashboard là cùng một thứ.
+- **Objective measure (thước đo khách quan)**: con số mà hai người đọc sẽ hiểu giống nhau, ví dụ "99 trên 100 lượt đặt giá trong 1 s".
+
+</Concepts>
+
+## Ba kiểu đo
+
+Đo được những gì, và con số đánh lừa mình ở chỗ nào?
+
+Sách chia thước đo thành ba kiểu, kiểu nào cũng có bẫy riêng.
+
+| Kiểu | Đo cái gì | Ví dụ ở Going, Going, Gone | Cái bẫy |
+|---|---|---|---|
+| Operational (vận hành) | Hệ thống lúc đang chạy: tốc độ, tải, thời gian hoạt động | Một lượt đặt giá mất bao lâu để tới người xem | Số trung bình che mất số ít lượt chậm |
+| Structural (cấu trúc) | Hình dạng của code | Có component nào vòng qua các component khác rồi phụ thuộc lại chính nó không? | Không có một con số duy nhất nào nói "kiến trúc tốt" |
+| Process (quy trình) | Cách team xây và phát hành | Test coverage, tỉ lệ deploy thành công, thời gian deploy | Coverage có thể làm giả |
+
+Giả sử cứ 100 lượt đặt giá có 1 lượt chậm gấp mười lần. Trên một trang đông người, mấy lượt đó gần như không kéo số trung bình lên, nên trung bình vẫn đẹp trong khi vài người đang phải chờ. Sách khuyên theo dõi cả giá trị lớn nhất, hoặc tốt hơn là học xem lúc bình thường các con số trông thế nào rồi báo động khi chúng lệch đi. Cách phổ biến để nhìn thấy nhóm chậm là **p99**, và sách SRE của Google cũng chuộng percentile hơn số trung bình; [bài DDIA về độ trễ đuôi](/blog/reliable-scalable-maintainable-data-systems/#why-averages-hide-tail-latency) nói kỹ hơn.
+
+Thước đo cấu trúc thì hẹp: không có điểm số cho "kiến trúc tốt", chỉ có những phép kiểm nhỏ như đếm số nhánh ở phần sau và các chỉ số coupling ở [bài 3](/blog/arch-modularity-cohesion-coupling-connascence/).
+
+<Callout type="warning" title="Coverage 100%, không kiểm tra gì">
+Coverage đếm những dòng test đã chạy qua, không đếm test có kiểm tra gì không. Một bài test gọi `placeBid()` mà không assert gì vẫn khiến các dòng đó được tính là đã phủ.
+</Callout>
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Operational measure (thước đo vận hành)**: con số về hệ thống khi đang chạy, như độ trễ của lượt đặt giá hay số request bị lỗi.
+- **Percentile (p99)**: xếp mọi request theo thời gian xử lý; p99 là mốc mà 99 trên 100 request nhanh hơn, nên nó cho thấy 1% chậm nhất tệ tới mức nào.
+
+</Concepts>
+
+## Đếm số nhánh trong code
+
+Có thể dùng một con số để nói một hàm rối tới mức nào không?
+
+Hãy coi một hàm như bản đồ đường sá, mỗi câu `if` là một ngã rẽ. Càng nhiều ngã rẽ thì càng nhiều tuyến phải test và càng khó đọc. Cyclomatic complexity, gọi tắt là CC, do Thomas McCabe đưa ra năm 1976, đếm số tuyến đó. Đây là một hàm bài này tự viết cho trang đấu giá:
+
+```ts
+function acceptBid(bid: Bid, auction: Auction): Result {
+  if (auction.closed) return reject('closed');
+  if (bid.amount <= auction.highBid) return reject('too low');
+  if (auction.blocked.has(bid.bidderId)) return reject('blocked');
+  return accept(bid);
+}
+```
+
+Cách đếm nhanh: mỗi quyết định có/không thêm một tuyến vào tuyến có sẵn ban đầu, nên ba quyết định cho ra 4. Cách đếm chính thức vẽ hàm thành các ô (node) nối bằng mũi tên (edge), rồi tính số cạnh − số nút + 2.
+
+<SwaFitnessBidPaths />
+
+Bao nhiêu thì là quá cao? McCabe khuyên tách module khi CC vượt 10, còn phương pháp kiểm thử của NIST cho phép tới 15 nếu có lý do ghi rõ. Sách thì cho rằng 10 là "very high" (rất cao) và muốn giữ dưới 5.
+
+Con số này có một điểm mù: nó không phân biệt được bài toán khó với code viết kém. Một quy tắc tính giá có nhiều trường hợp thật sẽ có CC cao, và cao là đúng. CC cao là tín hiệu để mở hàm ra đọc, còn hàm đó có ổn hay không thì bạn tự đánh giá.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Cyclomatic complexity (CC, độ phức tạp chu trình)**: số tuyến đi riêng biệt qua một hàm, tính ra bằng số quyết định + 1.
+- **Accidental complexity (độ phức tạp do cách làm)**: phần phức tạp sinh ra từ cách viết code chứ không phải từ bài toán. Ngược lại là essential complexity, phần phức tạp vốn có của bài toán.
+
+</Concepts>
+
+## Từ quy tắc thành phép kiểm
+
+Ai đảm bảo team theo đúng quy tắc khi mai là deadline?
+
+Checkout hỏng thì tới trưa ai cũng biết. Giữ các component tách bạch thì khác: quan trọng nhưng không gấp. Một module lặng lẽ import module khác thì chẳng ai bị gọi dậy giữa đêm, nên mỗi lần gấp deadline, những quy tắc kiểu này lại mòn đi một chút.
+
+Ngành phần mềm vẫn hay giao kiểu việc này cho máy: Extreme Programming dẫn tới continuous integration, CI dẫn tới DevOps, và sách coi quản trị kiến trúc là mắt xích tiếp theo. Cuốn *Building Evolutionary Architectures* của Neal Ford và các đồng tác giả đặt tên cho công cụ, mượn từ thuật toán di truyền (genetic algorithm). Ở đó, fitness function chấm điểm từng phương án (ví dụ chấm lộ trình của người bán hàng theo độ dài) để chương trình giữ lại phương án tốt nhất.
+
+Fitness function trong kiến trúc thì chấm điểm hệ thống. Sách định nghĩa nó là "any mechanism that provides an objective integrity assessment of some architecture characteristic" (bất kỳ cơ chế nào đánh giá một cách khách quan xem một architecture characteristic còn được giữ nguyên hay không). Không có framework nào để tải về. Unit test, chỉ số có ngưỡng, công cụ giám sát hay thí nghiệm chaos đều trở thành fitness function khi được dùng để kiểm một quyết định kiến trúc. Các bước sách đưa ra, viết lại cho gọn:
+
+1. Chọn một characteristic và gán cho nó một con số.
+2. Chọn cơ chế để đo con số đó.
+3. Giải thích cho developer phép kiểm này kiểm cái gì và vì sao.
+4. Gắn nó vào build hoặc vào production.
+5. Chỉnh ngưỡng cho hợp với dự án.
+
+Vì sao là build mà không phải review code? Trong ví dụ của sách, một team thoải mái thêm import suốt cả tuần; tới lúc review thì thiệt hại đã xảy ra.
+
+<SwaFitnessWhenCaught />
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Fitness function**: bất kỳ phép kiểm tự động nào xác nhận một architecture characteristic vẫn nằm đúng chỗ đã quyết, từ unit test tới alert trên production. Ở bài 1 nó xuất hiện dưới dạng bài test làm build thất bại; đó chỉ là một loại.
+- **Continuous integration (CI, tích hợp liên tục)**: mọi thay đổi được merge và build thường xuyên, thường là sau mỗi lần push, và test chạy tự động.
+
+</Concepts>
+
+## Giữ cấu trúc của hệ thống đấu giá
+
+Làm sao để một quy tắc về phụ thuộc không bị mòn dần?
+
+Editor Java và .NET thường hỏi có muốn thêm import còn thiếu không, và đa số lập trình viên bấm đồng ý mà chẳng nhìn. Mỗi lần bấm có thể thêm một mũi tên giữa các component mà không ai lên kế hoạch. Tệ nhất là mũi tên khép thành vòng: nếu `Payment` import `AuctionSession` và `AuctionSession` import `Payment`, không bên nào còn dùng lại hay sửa riêng được. Sách cảnh báo nhiều vòng như vậy sẽ biến codebase thành một Big Ball of Mud (cục bùn lớn).
+
+Các component của trang đấu giá lấy từ chương 8 của sách: `BidCapture` và `AuctioneerCapture` nhận giá vào, `BidTracker` giữ sổ ghi chép, hai streamer hiển thị phiên đấu giá, `AuctionSession` điều hành từng phiên và `Payment` thu tiền người thắng. Ba quy tắc cho chúng, viết theo kiểu ArchUnit, một thư viện Java biến quy tắc cấu trúc thành unit test:
+
+```java
+// 1. No loops between components
+slices().matching("com.ggg.(*)..").should().beFreeOfCycles();
+
+// 2. Streamers only read: they never import the components that take bids in
+noClasses().that().resideInAnyPackage("..bidstreamer..", "..videostreamer..")
+    .should().dependOnClassesThat()
+    .resideInAnyPackage("..bidcapture..", "..auctioneercapture..");
+
+// 3. Payment never calls back into the auction
+classes().that().resideInAPackage("..payment..")
+    .should().onlyDependOnClassesThat()
+    .resideInAnyPackage("..payment..", "java..");
+```
+
+Còn codebase cũ đã vi phạm quy tắc ở cả trăm chỗ thì sao? `FreezingArchRule` của ArchUnit ghi các vi phạm hiện có vào một file; những lần chạy sau chỉ lỗi khi có vi phạm mới, và vi phạm nào đã sửa thì rời khỏi file luôn.
+
+<Figure src={archunitFreeze} alt="Ảnh chụp mục 8.6 Freezing Arch Rules trong ArchUnit User Guide, có dòng code bọc một quy tắc bằng FreezingArchRule.freeze" caption="Đóng băng giúp team bật quy tắc ngay hôm nay mà không phải sửa hết vi phạm tồn đọng nhiều năm. Từ đó quy tắc chỉ chặn vi phạm mới." sourceTitle="ArchUnit User Guide, 8.6 Freezing Arch Rules" sourceUrl="https://www.archunit.org/userguide/html/000_Index.html#_freezing_arch_rules" />
+
+**Thử xem:** đồng ý từng auto-import một và xem quy tắc nào chuyển đỏ. Sau đó đồng ý một cái, bấm đóng băng, rồi đồng ý thêm cái khác.
+
+<DemoFrame title="Accept the auto-import, watch the build" titleVi="Đồng ý auto-import, xem build phản ứng">
+  <SwaFitnessRules />
+</DemoFrame>
+
+**Bạn sẽ thấy:** `Payment` gọi ngược lại làm hỏng hai quy tắc cùng lúc, còn import để hiện giá trên video thì không hỏng quy tắc nào. Sau khi đóng băng, chỉ vi phạm mới làm build lỗi. Bỏ một import đã đóng băng rồi thêm lại: build lỗi, vì danh sách đóng băng chỉ có thể ngắn đi.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Cyclic dependency (phụ thuộc vòng)**: hai hay nhiều component import lẫn nhau thành một vòng, nên không cái nào dùng hay sửa riêng được.
+- **Baseline (danh sách vi phạm đã đóng băng)**: danh sách vi phạm hiện có được ghi lại. Build bỏ qua những vi phạm đó và chỉ lỗi khi có vi phạm mới.
+
+</Concepts>
+
+## Canh hệ thống khi đang chạy
+
+Có những quy tắc chỉ kiểm tra được trên production. Làm thế nào?
+
+Lượt đặt giá có tới nơi trong một giây hay không tùy vào lưu lượng thật và lỗi thật, những thứ unit test không thấy. Với auctioneer, phép kiểm đơn giản là heartbeat (nhịp tim): `AuctioneerCapture` trả lời ping mỗi vài giây, không trả lời thì alert kêu. Với lượt đặt giá, đó là alert về độ trễ trong lúc chốt phiên. Nhưng alert nên theo dõi con số nào?
+
+**Thử xem:** giữ "tắt một BidCapture", rồi chuyển alert qua lại giữa trung bình, p99 và lượt chậm nhất. Sau đó kéo thanh số người đặt giá.
+
+<DemoFrame title="Alert on the right number" titleVi="Đặt alert vào đúng con số">
+  <SwaFitnessClosingMinute />
+</DemoFrame>
+
+**Bạn sẽ thấy:** với 3.000 người đặt giá và một instance bị tắt, lời hứa bị phá ở mấy giây cuối, vậy mà alert theo dõi số trung bình vượt 500 ms không kêu lần nào. Alert theo dõi p99 vượt 1 s kêu đúng những giây đó. Alert theo dõi lượt chậm nhất thì kêu liên tục cả khi người dùng vẫn ổn.
+
+Netflix còn cố tình gây ra sự cố. Lên AWS rồi, họ không còn kiểm soát máy chủ, nên họ làm ra Chaos Monkey, công cụ mà README mô tả là "randomly terminates virtual machine instances and containers that run inside of your production environment" (tắt ngẫu nhiên máy ảo và container đang chạy trên production). Trong cả Simian Army ra đời sau đó, sách chọn ra Conformity, Security và Janitor Monkey làm ví dụ về quản trị: kiểm service theo quy tắc của architect, tìm cổng đang mở, dọn service không còn ai gọi.
+
+<Figure src={chaosMonkeyReadme} alt="Ảnh chụp README của repo Netflix chaosmonkey trên GitHub: logo Chaos Monkey, một dòng cho biết công cụ tắt ngẫu nhiên các instance và container trên production, và mục Requirements nói cần có Spinnaker" caption="Chaos Monkey là mã nguồn mở nhưng được xây quanh công cụ triển khai riêng của Netflix. Ý tưởng thì dùng được ở nhiều nơi hơn chính công cụ." sourceTitle="GitHub: Netflix/chaosmonkey" sourceUrl="https://github.com/Netflix/chaosmonkey" />
+
+Principles of Chaos Engineering biến việc này thành thí nghiệm: xác định một trạng thái bình thường đo được, đoán rằng nó sẽ giữ nguyên, làm hỏng một thứ có thật, tìm xem có gì khác đi, và bắt đầu với blast radius nhỏ. Ở đây, tức là tắt một instance `BidCapture` trong phút chốt của một phiên vắng trước khi thử với phiên đông.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Chaos engineering**: cố ý làm hỏng một phần hệ thống production theo cách có kiểm soát, để biết hệ thống có chịu được không.
+- **Blast radius (vùng ảnh hưởng)**: một thí nghiệm hay một sự cố có thể ảnh hưởng tới bao nhiêu phần của hệ thống và bao nhiêu người dùng.
+
+</Concepts>
+
+## Bốn cách phân loại phép kiểm
+
+Phép kiểm nào chạy lúc nào, và mỗi phép kiểm bao quát được bao nhiêu?
+
+*Building Evolutionary Architectures* phân loại fitness function theo nhiều trục; hai trục hữu ích nhất khi lên kế hoạch (theo bản ghi chú của Will Larson). Phép kiểm atomic nhìn riêng một khía cạnh, như quy tắc không vòng; holistic nhìn nhiều khía cạnh cùng lúc. Phép kiểm triggered chạy khi có sự kiện, như một lần push; continual thì chạy liên tục.
+
+<SwaFitnessCheckGrid />
+
+Team thường bắt đầu từ góc trên bên trái, nơi phép kiểm rẻ và khi lỗi thì chỉ thẳng vào nguyên nhân. Góc dưới bên phải bắt được những thứ các góc khác bỏ sót, nhưng tốn nhất, và làm sai ở đó thì người dùng thật chịu ảnh hưởng.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Atomic và holistic**: kiểm riêng một khía cạnh, so với kiểm nhiều khía cạnh cùng lúc vì chúng ảnh hưởng lẫn nhau.
+- **Triggered và continual**: chạy khi có sự kiện (một lần push, một lần release), so với chạy liên tục trên production.
+
+</Concepts>
+
+## Ngày AWS sập năm 2015
+
+Một phép kiểm chạy liên tục mang lại gì, và tốn những gì?
+
+Quay lại ngày Chủ nhật đó. TechRepublic kể tên Chaos Monkey, Latency Monkey (chèn độ trễ) và Chaos Gorilla (giả lập mất một availability zone, tức một cụm data center bên trong region), cùng với cách sao chép active-active giữa các region, nhờ đó Netflix chuyển được người xem khỏi US-EAST-1.
+
+<SwaFitnessOutage2015 />
+
+Cách dựng đó không miễn phí. Adrian Cockcroft, từng là chief architect của Netflix, ước tính chi phí tăng "about 25 percent" (khoảng 25%), chủ yếu do luôn phải chạy một bản sao đầy đủ của tầng lưu trữ ở cả hai phía, và gọi nó là "insurance policy" (hợp đồng bảo hiểm). Đây vẫn là định luật thứ nhất ở bài 1: lựa chọn nào cũng có giá.
+
+Vậy với trang đấu giá, bảo hiểm này đáng tiền ở đâu? Ở luồng của auctioneer, vì auctioneer rớt kết nối là phiên dừng lại. Trang phát lại các phiên cũ thì có lẽ không. Mỗi phần cần một mức bảo vệ khác nhau, và bài 6 sẽ đi tiếp từ đây.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Active-active**: chạy cùng lúc một bản đầy đủ của hệ thống ở hai nơi trở lên, nơi nào cũng phục vụ người dùng, để nơi này có thể gánh lưu lượng của nơi kia.
+- **Failover (chuyển dự phòng)**: chuyển người dùng từ bản hệ thống đang lỗi sang một bản còn khỏe.
+
+</Concepts>
+
+## Checklist, không phải thủ tục
+
+Làm sao để fitness function không thành thủ tục rườm rà, hay thành trò lách luật?
+
+Cuốn *The Checklist Manifesto* của Atul Gawande giải thích vì sao phi công và bác sĩ phẫu thuật dùng checklist: họ giỏi nghề, nhưng làm đi làm lại một việc nhiều chi tiết thì bước nhỏ rất dễ bị sót. Richards và Ford muốn fitness function cũng như vậy: một lời nhắc tự động, gọn nhẹ về những nguyên tắc cả team đã thống nhất.
+
+<Figure src={preflightChecklist} alt="Một phi công Không quân Mỹ trong buồng lái đang gõ trên bàn phím máy tính bay, bên cạnh là cuốn checklist giấy đóng gáy để mở" caption="Phi công nhiều kinh nghiệm vẫn dò checklist. Nó có mặt để bắt bước bị sót ở chuyến bay thứ một trăm, chứ không phải bước họ chưa từng học." sourceTitle="Wikimedia Commons: Preflight checklist, US Air Force, 2014 (public domain)" sourceUrl="https://commons.wikimedia.org/wiki/File:Preflight_checklist_(14443492762).jpg" />
+
+Có hai thứ làm hỏng chúng. Thứ nhất là lách chỉ số: biết mình bị đo bằng gì, sẽ có người chạy theo con số thay vì mục tiêu, như mấy bài test không assert ở trên. Thêm một phép kiểm ("test nào cũng phải assert ít nhất một điều") chặn được những lần sơ suất, dù người cố tình phá luật vẫn tìm ra cách.
+
+Thứ hai là phép kiểm không ai hiểu. Lời khuyên của sách: "Architects must ensure that developers understand the purpose of a fitness function before imposing it on them." (Architect phải đảm bảo developer hiểu mục đích của một fitness function trước khi áp nó lên họ.) Quy tắc làm build lỗi mà không nói lý do sẽ bị tắt ngay lần đầu nó chặn một bản release. Vì vậy hãy ghi lý do vào thông báo lỗi và vào bản ghi quyết định (bài 16), và chỉnh ngưỡng theo từng dự án.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Gaming the metric (lách chỉ số)**: thay đổi cách làm để đạt con số thay vì đạt mục tiêu đằng sau nó, như viết test không có assert.
+- **Ivory-tower architect (architect tháp ngà)**: architect ra quy tắc từ xa mà không giải thích cho những người phải làm theo.
+
+</Concepts>
+
+## Điểm rút ra
+
+- Trước khi muốn kiểm tra một characteristic mơ hồ, hãy biến nó thành con số mà hai người đọc sẽ hiểu giống nhau.
+- Theo dõi thêm percentile hoặc giá trị lớn nhất bên cạnh số trung bình, vì số trung bình che mất những người dùng chậm nhất.
+- Đưa các quy tắc quan trọng nhưng không gấp, như "không có vòng phụ thuộc", vào build, để chúng báo lỗi sau vài phút thay vì một tuần sau lúc review.
+- Có những lời hứa chỉ kiểm tra được trên production. Đặt alert vào đúng con số, và cố ý gây lỗi với blast radius nhỏ.
+- Giải thích từng phép kiểm trước khi áp dụng, và để ý chuyện có người lách chỉ số.
+
+## Câu hỏi ôn tập
+
+1. Giả sử team vận hành báo độ trễ đặt giá vẫn ổn vì trung bình là 150 ms. Vì sao người đặt giá vẫn có thể không hài lòng, và bạn sẽ đặt alert vào con số nào? (Ba kiểu đo, Canh hệ thống khi đang chạy)
+2. `acceptBid` có thêm phép kiểm thứ tư, về hạn mức tín dụng của người đặt. CC bây giờ là bao nhiêu, và vì sao phần tăng thêm có thể là độ phức tạp vốn có của bài toán chứ không phải do cách viết? (Đếm số nhánh trong code)
+3. Vì sao quy tắc về phụ thuộc nên nằm trong build chứ không chỉ trông vào review code? (Từ quy tắc thành phép kiểm)
+4. Team bạn áp dụng quy tắc không vòng cho một codebase ba năm tuổi đã có hàng chục vòng phụ thuộc. Bật quy tắc lên ngay thì chuyện gì xảy ra, và đóng băng giúp gì? (Giữ cấu trúc của hệ thống đấu giá)
+5. Active-active làm chi phí của Netflix tăng khoảng một phần tư. Phần nào của Going, Going, Gone bạn sẽ bảo vệ theo cách đó, và phần nào thì không? (Ngày AWS sập năm 2015)
+
+</Vi>
