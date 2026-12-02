@@ -10,6 +10,13 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** user duyệt 3 case. AI giữ cả 3 bài ở `draft: true`.
 - **Chưa chốt:** đổi `draft: false` cho bài 13–15; chưa ai nhìn ảnh bìa (bài 14 tỉ lệ 1,40 sẽ bị cắt theo chiều dọc; bài 15 EXIF ghi "DAMIANEVANS" trong khi bài ghi nguồn "Norfolks disused railways, CC BY-SA 4.0", cần đối chiếu trang Commons); các component hình quiz `Saq14*` chưa được review nội dung. Bài 16–21 chưa viết.
 
+## 2026-12-02 — Series Software Architecture: bài 16–18 (bản nháp)
+
+- **Đã làm:** nhánh `feat/arch-posts-16-18` (cắt từ `main`, chưa có bài 13–15 vì PR #102 chưa merge). Proposal duyệt trong `docs/superpowers/specs/2026-12-02-arch-post-{16,17,18}-proposal.md`. Viết 3 bài `arch-decisions-and-adrs` (case Backstage ADR013 → ADR014, ngày lấy từ git history), `arch-risk-matrix-and-risk-storming` (case postmortem Cloudflare 11/2023, viết theo hướng "ma trận sẽ chấm thế nào", không nói Cloudflare bỏ qua đánh giá rủi ro), `arch-diagramming-c4` (case sơ đồ C4 của Hackney, gọi là "đóng băng" chứ không nói "lỗi thời", không chụp trang vì repo không có license). Mỗi bài 3 demo, 7 SVG, 3 ảnh thật, test model và quiz 40 câu (`human`, v2, 8 câu hình). Mỗi agent tự quét Playwright trên dev server; đáp án đúng dài nhất 0–6/36 câu, chữ cái a–d chia đều.
+  - Kiểm: `node --test` 587/587, `npm run build` 218 trang (bài nháp bị bỏ qua; 6 trang bài + quiz trả 200 trên dev server).
+- **Ai quyết:** user duyệt 3 case theo khuyến nghị (bài 18 quiz 40 câu). AI giữ cả 3 bài ở `draft: true`.
+- **Chưa chốt:** chưa ai nhìn 9 ảnh (bìa bài 16, 17 đã cắt giữa về 16:10); tiếng Việt chưa chạy humanizer; mỗi bài khoảng 2.850–3.000 từ tiếng Anh (trên mức 2.500); bài 17 link bài 16 và 18 nên phải xuất bản cùng nhau; khi PR #102 merge phải rebase nhánh này (xung đột ở `src/data/quiz/domains.ts`); bài 18 chỉ quét trang bài ở chế độ sáng. Bài 19–21 chưa viết.
+
 ## 2026-12-02 — Viết lại CV và portfolio cho vai trò FinTech/Trading
 
 - **Đã làm:** nhánh `content/portfolio-refresh`. CV (`cv/Khang-Nguyen-CV.tex`, PDF ở `cv/` và `public/assets/`) viết lại còn 1 trang: thêm GitHub và portfolio vào header, bỏ Facebook, Skills thành các dòng chữ thường (không bảng) theo hướng trading, Kafi còn 4 bullet theo chủ đề (có phần cùng phát triển với đồng nghiệp), JourneyHorizon 4 bullet, Projects chỉ giữ AI Grading. Portfolio (`content.json` + `content-vi.json`): hero bio/focus, subheading Experience, bullet Kafi và JourneyHorizon khớp CV, 7 nhóm Skills, Boldly đưa bullet pricing lên đầu, bỏ icon Facebook ở hero, CTA nói rõ đang tìm vị trí FinTech, bỏ link `#` của bằng thạc sĩ. Kèm theo: `ProjectCard.astro` hỗ trợ nhiều ảnh (`images`) và 2 ảnh dự án Grading, đã có sẵn trong working tree. Build 218 trang.
