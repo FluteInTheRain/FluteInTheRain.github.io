@@ -19,7 +19,7 @@ import {
 // candidates show as a static list.
 
 const byId = new Map(CANDIDATES.map((c) => [c.id, c]));
-const maxEffort = effort(CANDIDATES.map((c) => c.id).slice(0, MAX_SLOTS)) + 2;
+const maxEffort = effort(CANDIDATES.map((c) => c.id).slice(0, MAX_SLOTS));
 
 export default function SwaCharacteristicsTopThreeDemo() {
   const [mounted, setMounted] = useState(false);

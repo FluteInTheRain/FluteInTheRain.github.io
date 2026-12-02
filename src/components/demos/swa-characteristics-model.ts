@@ -67,7 +67,7 @@ export const CARDS: Card[] = [
   {
     id: 'elasticity',
     kata: true,
-    text: { en: 'Orders pile up around lunch and dinner', vi: 'Đơn dồn dập vào giờ trưa và giờ tối' },
+    text: { en: 'Orders pile up around lunch and dinner (unwritten in the brief)', vi: 'Đơn dồn dập vào giờ trưa và giờ tối (brief không ghi)' },
     reading: { capability: true, structural: true, critical: true },
     bin: 'architecture',
     why: {
@@ -78,7 +78,7 @@ export const CARDS: Card[] = [
   {
     id: 'payment-security',
     kata: true,
-    text: { en: 'Customers can pay online', vi: 'Khách có thể thanh toán online' },
+    text: { en: 'Payments stay safe', vi: 'Thanh toán luôn an toàn' },
     reading: { capability: true, structural: false, critical: true },
     bin: 'design',
     why: {
@@ -89,7 +89,7 @@ export const CARDS: Card[] = [
   {
     id: 'i18n',
     kata: true,
-    text: { en: 'The company plans to open shops overseas soon', vi: 'Công ty sắp mở cửa hàng ở nước ngoài' },
+    text: { en: 'Works in other languages', vi: 'Dùng được bằng ngôn ngữ khác' },
     reading: { capability: true, structural: false, critical: true },
     bin: 'design',
     why: {
@@ -100,7 +100,7 @@ export const CARDS: Card[] = [
   {
     id: 'usability',
     kata: true,
-    text: { en: 'The chain wants to hire low-cost staff', vi: 'Chuỗi muốn tuyển nhân viên chi phí thấp' },
+    text: { en: 'Screens easy for new staff', vi: 'Màn hình dễ dùng với nhân viên mới' },
     reading: { capability: true, structural: false, critical: true },
     bin: 'design',
     why: {
@@ -143,9 +143,20 @@ export const CARDS: Card[] = [
   },
 ];
 
-/** which of the three answers differ from the post's reading of the card */
+/** the questions that can change the result on the card's own reading path (see classify) */
+function decisiveKeys(r: Answers): TestKey[] {
+  if (!r.capability) return ['capability'];
+  if (!r.critical) return ['capability', 'critical'];
+  if (!r.structural) return ['capability', 'critical', 'structural'];
+  return ['capability', 'critical', 'structural'];
+}
+
+/** which decisive answers differ from the post's reading of the card; empty when the reader
+ *  lands in the same bin anyway, since the other differences cannot change the result */
 export function cardMismatches(card: Card, a: Answers): TestKey[] {
-  return TEST_KEYS.filter((k) => card.reading[k] !== a[k]);
+  if (classify(a).bin === card.bin) return [];
+  const decisive = decisiveKeys(card.reading);
+  return TEST_KEYS.filter((k) => decisive.includes(k) && card.reading[k] !== a[k]);
 }
 
 // ---- Demo 2: seven slots, keep three ----
@@ -179,11 +190,14 @@ export function addCandidate(b: Board, id: string): Board {
 }
 
 export function removeCandidate(b: Board, id: string): Board {
-  return {
-    slots: b.slots.filter((x) => x !== id),
-    others: b.others.filter((x) => x !== id),
-    top: b.top.filter((x) => x !== id),
-  };
+  const slots = b.slots.filter((x) => x !== id);
+  let others = b.others.filter((x) => x !== id);
+  // a freed slot is refilled from "others considered", oldest first
+  if (slots.length < MAX_SLOTS && others.length > 0 && b.slots.includes(id)) {
+    slots.push(others[0]);
+    others = others.slice(1);
+  }
+  return { slots, others, top: b.top.filter((x) => x !== id) };
 }
 
 /** tick or untick a slotted candidate; a fourth tick is ignored */

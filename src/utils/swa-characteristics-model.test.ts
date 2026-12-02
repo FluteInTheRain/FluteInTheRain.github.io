@@ -14,6 +14,7 @@ import {
   removeCandidate,
   toggleTop,
   tensionsAmong,
+  TENSIONS,
   effort,
   dropFirstHints,
   emptyBoard,
@@ -91,6 +92,35 @@ test('top three: at most three ticks, only on slotted candidates, and a tick tog
   assert.deepEqual(toggleTop(b, 'security').top, b.top);
 });
 
+test('three tests: a question that cannot change the result is not flagged', () => {
+  const pickup = CARDS.find((c) => c.id === 'order-pickup')!;
+  assert.deepEqual(cardMismatches(pickup, { capability: false, structural: true, critical: true }), []);
+  const zd = CARDS.find((c) => c.id === 'internal-zero-downtime')!;
+  assert.deepEqual(cardMismatches(zd, { capability: true, structural: false, critical: false }), []);
+  // a different bin still names the decisive question only
+  assert.deepEqual(cardMismatches(pickup, { capability: true, structural: true, critical: true }), ['capability']);
+});
+
+test('three tests: kata cards the brief never wrote say so', () => {
+  const e = CARDS.find((c) => c.id === 'elasticity')!;
+  assert.match(e.text.en, /unwritten/);
+});
+
+test('top three: removing a slot promotes the oldest other into it', () => {
+  let b = emptyBoard();
+  const ids = CANDIDATES.map((c) => c.id);
+  for (const id of ids.slice(0, 9)) b = addCandidate(b, id);
+  assert.deepEqual(b.others, [ids[7], ids[8]]);
+  b = removeCandidate(b, ids[0]);
+  assert.equal(b.slots.length, MAX_SLOTS);
+  assert.ok(b.slots.includes(ids[7]));
+  assert.deepEqual(b.others, [ids[8]]);
+  // removing an "other" leaves the slots alone
+  const c = removeCandidate(b, ids[8]);
+  assert.deepEqual(c.slots, b.slots);
+  assert.deepEqual(c.others, []);
+});
+
 test('top three: tensions appear only when both sides are slotted', () => {
   let b = addCandidate(emptyBoard(), 'security');
   assert.equal(tensionsAmong(b.slots).length, 0);
@@ -116,5 +146,6 @@ test('top three: the drop-first hint names customizability and performance when 
 
 test('top three: every tension refers to real candidates', () => {
   const ids = new Set(CANDIDATES.map((c) => c.id));
-  for (const t of tensionsAmong([...ids])) for (const id of t.pair) assert.ok(ids.has(id), id);
+  assert.ok(TENSIONS.length > 0);
+  for (const t of TENSIONS) for (const id of t.pair) assert.ok(ids.has(id), id);
 });
