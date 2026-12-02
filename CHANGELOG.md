@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Xuất bản bài 10–12 series Software Architecture
+
+- **Đã làm:** `draft: true` → `false` cho `arch-pipeline-and-microkernel`, `arch-service-based`, `arch-event-driven-broker-mediator`. Series giờ 12/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Chữ "Post 11" ở bài 9 và bài 6 đã thành link `/blog/arch-service-based/`. Build 218 trang, `node --test` 507/507.
+- **Ai quyết:** user bảo xuất bản ("xuất bản luôn") dù chưa xem 3 ảnh bìa.
+- **Chưa chốt:** như mục 10–12 bên dưới (ảnh bìa chưa ai nhìn bằng mắt, aria-label tiếng Anh). Bài 13–21 chưa viết.
+
 ## 2026-12-02 — Series Software Architecture: bài 10–12 (bản nháp)
 
 - **Đã làm:** nhánh `feat/arch-posts-10-12`. Proposal duyệt trong `docs/superpowers/specs/2026-12-02-arch-post-{10,11,12}-proposal.md`. Viết 3 bài `arch-pipeline-and-microkernel` (case Unix pipes, Jenkins kiểm ngắn), `arch-service-based` (case Datadog "unwinding a shared database", vẽ lại Going Green như bài 6 đã hứa), `arch-event-driven-broker-mediator` (case Slack job queue), mỗi bài có 2–3 demo, test model và quiz 40 câu (`human`, v2, 8 câu hình). Reviewer quét bằng Playwright trên dev server, rồi sửa từng bài (16 tổ hợp mỗi bài sạch sau khi sửa). Lỗi đáng nhớ: mô tả bài 12 vượt 180 ký tự làm hỏng build; bài 10 thiếu `cover` nên test ảnh bìa hỏng (đã thêm ảnh đường ống khí gas, CC BY-SA 4.0); hình quiz bị cắt chữ; ví dụ mediator ở bài 12 tự mâu thuẫn với demo; Datadog bị nói quá ("kết thúc bằng database riêng", bài gốc nói không phải lúc nào cũng đúng); đáp án đúng vẫn thường là lựa chọn dài nhất ở bản VI (đã cân lại, đếm bằng script); ảnh bìa bài 11 là ảnh dọc nên đã cắt ngang 16:10; lời hứa của bài 2 và bài 10 về bài 12 đã được giao.
