@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Series Software Architecture: bài 13–15 (bản nháp)
+
+- **Đã làm:** nhánh `feat/arch-posts-13-15`. Proposal duyệt trong `docs/superpowers/specs/2026-12-02-arch-post-{13,14,15}-proposal.md`. Viết 3 bài `arch-space-based-load-spikes` (case China Railway 12306 + Pokémon GO), `arch-soa-and-microservices` (case Uber DOMA), `arch-choosing-a-style-and-patterns` (case Basecamp "majestic monolith"), mỗi bài có demo, test model và quiz 40 câu (`human`, v2). 3 reviewer Sonnet quét Playwright (post và quiz, EN/VI, sáng/tối, 1280/360px) trên dev server có sẵn ở cổng 5173, đối chiếu số liệu với nguồn gốc rồi sửa. Sửa được: nhãn trục bị cắt ở demo bơm (bài 13), câu Pokémon GO lẫn Datastore với cluster container (bài 13), Uber "still young and still evolving" nói quá so với bài gốc (bài 14). Cân đáp án quiz: đáp án đúng là lựa chọn dài nhất ở 0–2/36 câu, chữ cái a–d chia đều.
+  - Kiểm: `node --test` 566/566, `npm run build` 218 trang (bỏ qua bài `draft: true`, nên kiểm bài nháp bằng dev server).
+- **Ai quyết:** user duyệt 3 case. AI giữ cả 3 bài ở `draft: true`.
+- **Chưa chốt:** đổi `draft: false` cho bài 13–15; chưa ai nhìn ảnh bìa (bài 14 tỉ lệ 1,40 sẽ bị cắt theo chiều dọc; bài 15 EXIF ghi "DAMIANEVANS" trong khi bài ghi nguồn "Norfolks disused railways, CC BY-SA 4.0", cần đối chiếu trang Commons); các component hình quiz `Saq14*` chưa được review nội dung. Bài 16–21 chưa viết.
+
 ## 2026-12-02 — Xuất bản bài 10–12 series Software Architecture
 
 - **Đã làm:** `draft: true` → `false` cho `arch-pipeline-and-microkernel`, `arch-service-based`, `arch-event-driven-broker-mediator`. Series giờ 12/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Chữ "Post 11" ở bài 9 và bài 6 đã thành link `/blog/arch-service-based/`. Build 218 trang, `node --test` 507/507.
