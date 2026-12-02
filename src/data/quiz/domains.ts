@@ -25,6 +25,9 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'arch-pipeline-and-microkernel': 'human',
   'arch-service-based': 'human',
   'arch-event-driven-broker-mediator': 'human',
+  'arch-space-based-load-spikes': 'human',
+  'arch-soa-and-microservices': 'human',
+  'arch-choosing-a-style-and-patterns': 'human',
   // Backend series (Python FastAPI): the reader writes and reviews service code
   'backend-http-request-lifecycle': 'code',
   'backend-rest-api-design': 'code',
@@ -135,6 +138,9 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-pipeline-and-microkernel': 'v2', // 40 questions
   'arch-service-based': 'v2', // 40 questions
   'arch-event-driven-broker-mediator': 'v2', // 40 questions
+  'arch-space-based-load-spikes': 'v2', // 40 questions
+  'arch-soa-and-microservices': 'v2', // 40 questions
+  'arch-choosing-a-style-and-patterns': 'v2', // 40 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions

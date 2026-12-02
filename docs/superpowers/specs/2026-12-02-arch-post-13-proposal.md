@@ -112,3 +112,7 @@ Build-in rules: EN+VI `aria-label` through sr-only `data-lang` spans; unique svg
 - Pokemon GO as a one-sentence contrast (scale out the database instead): keep or cut?
 - Three demos here; merge pump and collision if the post runs long?
 - Images need a human look before use (title and description only).
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).

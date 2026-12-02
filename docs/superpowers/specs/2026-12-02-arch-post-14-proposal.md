@@ -106,3 +106,7 @@ Prefix `Swa*`. Demo logic only in `src/components/swa-microservices-model.ts` (p
 - Use Going, Going, Gone (not Going Green) with the bid-step scene. OK?
 - Three demos (ripple, granularity, saga) fine, or merge ripple into granularity?
 - Images (cover, hero) need Khang's eyes; Monzo aside keep or drop?
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).

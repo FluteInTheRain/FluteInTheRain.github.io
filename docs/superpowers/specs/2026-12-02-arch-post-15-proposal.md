@@ -108,3 +108,7 @@ Prefix `Swa*`; all demo logic in `src/components/swa-choosing-model.ts` (plain T
 - Patterns take about a third of the post (hexagonal, CQRS, one paragraph on orchestration): split it into its own post, or keep it here as proposed?
 - Going, Going, Gone as the main thread: post 14 may also use it for microservices; confirm which post owns the full auction diagram.
 - Cover must be eyeballed (title-only verification); event sourcing gets only a link, no section.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).
