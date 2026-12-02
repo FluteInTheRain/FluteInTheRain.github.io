@@ -162,3 +162,7 @@ Build-in rules: EN+VI `aria-label` through sr-only `data-lang` spans; unique svg
 - Knight Capital as a one-sentence contrast in the engineering-practices paragraph (SEC source), or cut? Recommend cut, to keep one case and stay under length.
 - Three demos here; drop `SwaLawsAlignmentDemo` (the eight-intersection checker) if the draft runs long, keeping the memory and drift demos?
 - Images need a human look before use (title and description only); the server-rack photo is Wikimedia's, so the caption must not say GitHub.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (GitHub Oct 2018 as proposed; keep the ~60-word generative-AI paragraph (a system calling a model: swappable model, guardrails, evaluation), no demo, figure or quiz question on it; cut Knight Capital; other open points follow the recommendation).

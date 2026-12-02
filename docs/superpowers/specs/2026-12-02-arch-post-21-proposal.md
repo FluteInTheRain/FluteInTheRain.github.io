@@ -182,3 +182,7 @@ Sizing by the 5 criteria: breadth yes (about 2,500 words and it spans the whole 
 5. The cheat sheet is a one-page figure with our own wording and no ratings. Do you also want a printable PDF later, or is printing the page enough?
 6. Links to posts 19 and 20 inside this post: fine as real links since all three ship in one PR, or keep them plain text until 19 and 20 are merged?
 7. Images need a human look before use (title and description only); the hero especially, to make sure the city model is in frame.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (SoundCloud as proposed; team stage one paragraph linking post 19; two demos, no second style picker; quiz 40 questions; posts 19-21 link each other with real links (they ship together); other open points follow the recommendation).

@@ -162,3 +162,7 @@ Build-in rules: EN+VI `aria-label` through sr-only `data-lang` spans; unique svg
 - Links to posts 16-18: they are drafts on `feat/arch-posts-16-18`; link if they are merged before this post is written, plain text otherwise?
 - Dropped on purpose: the book's handshake/hug advice and the "turn a request into a favour" dialogue get one line at most. OK?
 - Images need a human look before use (title and description only). The hero's 1.27 ratio needs a check that the boat survives the 16:10 crop.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (Google SRE error budgets as proposed; Team Topologies for team size only; demo may add a middle value 0; keep a short checklist section linking post 5; drop the handshake/hug advice and favour dialogue; other open points follow the recommendation).
