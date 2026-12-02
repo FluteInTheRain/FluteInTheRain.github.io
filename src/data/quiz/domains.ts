@@ -14,6 +14,11 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   // Software Architecture series (Fundamentals of Software Architecture): architecture is human judgement on trade-offs,
   // so the second track is `case` (real cases and the book's katas), not AI-output questions (Khang, 2026-12-01)
   'arch-big-picture': 'human',
+  'arch-thinking-like-an-architect': 'human',
+  'arch-modularity-cohesion-coupling-connascence': 'human',
+  'arch-characteristics-defining-and-finding': 'human',
+  'arch-fitness-functions-governance': 'human',
+  'arch-quantum-scope': 'human',
   // Backend series (Python FastAPI): the reader writes and reviews service code
   'backend-http-request-lifecycle': 'code',
   'backend-rest-api-design': 'code',
@@ -113,6 +118,11 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-big-picture': 'v2', // 40 questions
+  'arch-thinking-like-an-architect': 'v2', // 40 questions
+  'arch-modularity-cohesion-coupling-connascence': 'v2', // 40 questions
+  'arch-characteristics-defining-and-finding': 'v2', // 40 questions
+  'arch-fitness-functions-governance': 'v2', // 40 questions
+  'arch-quantum-scope': 'v2', // 40 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions
