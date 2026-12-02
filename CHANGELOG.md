@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Viết lại CV và portfolio cho vai trò FinTech/Trading
+
+- **Đã làm:** nhánh `content/portfolio-refresh`. CV (`cv/Khang-Nguyen-CV.tex`, PDF ở `cv/` và `public/assets/`) viết lại còn 1 trang: thêm GitHub và portfolio vào header, bỏ Facebook, Skills thành các dòng chữ thường (không bảng) theo hướng trading, Kafi còn 4 bullet theo chủ đề (có phần cùng phát triển với đồng nghiệp), JourneyHorizon 4 bullet, Projects chỉ giữ AI Grading. Portfolio (`content.json` + `content-vi.json`): hero bio/focus, subheading Experience, bullet Kafi và JourneyHorizon khớp CV, 7 nhóm Skills, Boldly đưa bullet pricing lên đầu, bỏ icon Facebook ở hero, CTA nói rõ đang tìm vị trí FinTech, bỏ link `#` của bằng thạc sĩ. Kèm theo: `ProjectCard.astro` hỗ trợ nhiều ảnh (`images`) và 2 ảnh dự án Grading, đã có sẵn trong working tree. Build 218 trang.
+- **Ai quyết:** user duyệt CV, giữ "Delivered 10+" ở bullet đầu JourneyHorizon, yêu cầu mở PR và merge. Nội dung và số liệu Kafi lấy từ work-log và git log; phần "co-developed" do user xác nhận mình có làm.
+- **Chưa chốt:** link bằng cử nhân và TOEIC (đang trỏ folder Google Drive, cần kiểm tra quyền chia sẻ), demo cho 3 dự án cá nhân cuối, chưa có số đo benchmark cho bullet hiệu năng Kafi, Vennu/Boldly vẫn bullet dài, chưa có case study Kafi ẩn danh.
+
 ## 2026-12-02 — Xuất bản bài 10–12 series Software Architecture
 
 - **Đã làm:** `draft: true` → `false` cho `arch-pipeline-and-microkernel`, `arch-service-based`, `arch-event-driven-broker-mediator`. Series giờ 12/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Chữ "Post 11" ở bài 9 và bài 6 đã thành link `/blog/arch-service-based/`. Build 218 trang, `node --test` 507/507.
