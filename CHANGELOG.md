@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Xuất bản bài 7–9 series Software Architecture
+
+- **Đã làm:** `draft: true` → `false` cho `arch-component-based-thinking`, `arch-monolith-or-distributed`, `arch-layered-and-modular-monolith` (PR #98). Series giờ 9/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Build 212 trang (lần đầu build biên dịch cả 3 bài), `node --test` 447/447.
+- **Ai quyết:** user bảo xuất bản sau khi xem bản dev.
+- **Chưa chốt:** như mục 7–9 bên dưới (ảnh bìa chưa ai nhìn bằng mắt ngoài user, aria-label quiz chỉ tiếng Anh). Bài 10–21 chưa viết.
+
 ## 2026-12-02 — Series Software Architecture: bài 7–9 (bản nháp)
 
 - **Đã làm:** nhánh `feat/arch-posts-7-9`. Proposal duyệt trong `docs/superpowers/specs/2026-12-02-arch-post-{7,8,9}-proposal.md`. Viết 3 bài `arch-component-based-thinking` (case GitLab ADR 002), `arch-monolith-or-distributed` (case Segment 2018), `arch-layered-and-modular-monolith` (case Shopify 2020), mỗi bài có 2 demo, test model và quiz 40 câu (`human`, v2, 8 câu hình). Reviewer kiểm bằng Playwright trên dev server (post và quiz, EN/VI, sáng/tối, 1280/360px: 16 tổ hợp mỗi bài sạch sau khi sửa), rồi sửa từng bài. Lỗi đáng nhớ: tên biến có dấu gạch ngang làm hỏng build (bài 7); alt của hình quiz in ra làm caption và lộ đáp án (bài 7, 8); đáp án đúng thường là lựa chọn dài nhất (53% bài 8, 65% bài 9, đã cân lại); hình tràn khỏi viewBox; link tới bài chưa có; bài 6 hứa "Post 7 goes deeper" nên đã sửa câu đó.
