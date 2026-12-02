@@ -48,8 +48,23 @@ const y = (v: number) => {
   return PAD.t + PH - ((Math.log(c) - Math.log(Y_MIN)) / (Math.log(Y_MAX) - Math.log(Y_MIN))) * PH;
 };
 
+/** screen-reader label in both languages (aria-label alone cannot be translated by the lang switch) */
+function Sr({ id, en, vi }: { id: string; en: string; vi: string }) {
+  return (
+    <span id={id} className="sr-only">
+      <span data-lang-en>{en}</span>
+      <span data-lang-vi>{vi}</span>
+    </span>
+  );
+}
+
 export default function SwaFitnessClosingMinuteDemo() {
   const sliderId = useId();
+  const uid = useId();
+  const killLabel = `${uid}-kill`;
+  const statLabel = `${uid}-stat`;
+  const thrLabel = `${uid}-thr`;
+  const chartLabel = `${uid}-chart`;
   const [bidders, setBidders] = useState(3000);
   const [kill, setKill] = useState(true);
   const [stat, setStat] = useState<Stat>('avg');
@@ -80,7 +95,8 @@ export default function SwaFitnessClosingMinuteDemo() {
             <span data-lang-vi>{num(bidders, 'vi')}</span>
           </b>
         </div>
-        <div className="sd-group" role="group" aria-label="Kill one BidCapture instance at 40 s">
+        <Sr id={killLabel} en="Kill one BidCapture instance at 40 s" vi="Tắt một instance BidCapture ở giây 40" />
+        <div className="sd-group" role="group" aria-labelledby={killLabel}>
           <span>
             <span data-lang-en>At 40 s</span>
             <span data-lang-vi>Ở giây 40</span>
@@ -96,7 +112,8 @@ export default function SwaFitnessClosingMinuteDemo() {
         </div>
       </div>
       <div className="sd-controls">
-        <div className="sd-group" role="group" aria-label="What the alert watches">
+        <Sr id={statLabel} en="What the alert watches" vi="Alert theo dõi con số nào" />
+        <div className="sd-group" role="group" aria-labelledby={statLabel}>
           <span>
             <span data-lang-en>Alert watches the</span>
             <span data-lang-vi>Alert theo dõi</span>
@@ -108,7 +125,8 @@ export default function SwaFitnessClosingMinuteDemo() {
             </button>
           ))}
         </div>
-        <div className="sd-group" role="group" aria-label="Alert threshold">
+        <Sr id={thrLabel} en="Alert threshold" vi="Ngưỡng của alert" />
+        <div className="sd-group" role="group" aria-labelledby={thrLabel}>
           <span>
             <span data-lang-en>above</span>
             <span data-lang-vi>vượt</span>
@@ -157,7 +175,12 @@ export default function SwaFitnessClosingMinuteDemo() {
       </div>
 
       <div className="swfc-chart-wrap">
-        <svg viewBox={`0 0 ${CW} ${CH}`} className="swfc-chart" role="img" aria-label={`Bid latency per second over the auction's last minute. The promise broke in ${broken} seconds; an alert on the ${statName.en} above ${threshold} ms caught ${a.caught} and fired ${a.falseAlarms} times while bidders were fine.`}>
+        <Sr
+          id={chartLabel}
+          en={`Bid latency per second over the auction's last minute. The promise broke in ${broken} seconds; an alert on the ${statName.en} above ${threshold} ms caught ${a.caught} and fired ${a.falseAlarms} times while bidders were fine.`}
+          vi={`Độ trễ của lượt đặt giá theo từng giây trong phút cuối của phiên đấu giá. Lời hứa bị phá trong ${broken} giây; alert theo ${statName.vi} vượt ${threshold} ms bắt được ${a.caught} giây và kêu ${a.falseAlarms} lần khi người đặt giá vẫn ổn.`}
+        />
+        <svg viewBox={`0 0 ${CW} ${CH}`} className="swfc-chart" role="img" aria-labelledby={chartLabel}>
           {secs.filter(promiseBroken).map((s) => (
             <rect key={`b${s.t}`} x={cell(s.t).x} y={PAD.t} width={cell(s.t).w} height={PH} className="swfc-broken-band" />
           ))}

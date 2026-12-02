@@ -118,7 +118,15 @@ export function freeze(edges: Edge[]): string[] {
 /** drop baseline entries that are no longer violated: once fixed, a violation cannot come back quietly */
 export function ratchet(baseline: string[], edges: Edge[]): string[] {
   const now = new Set(violations(edges).map((v) => v.key));
-  return baseline.filter((k) => now.has(k));
+  const loops = findCycles(edges);
+  // a frozen loop stays frozen while its members still sit inside one loop, even if the loop grew
+  const CYCLE = 'no-cycles:';
+  return baseline.filter((k) => {
+    if (now.has(k)) return true;
+    if (!k.startsWith(CYCLE)) return false;
+    const members = k.slice(CYCLE.length).split(',');
+    return loops.some((g) => members.every((m) => (g as string[]).includes(m)));
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -171,7 +179,8 @@ export function closingMinute(bidders: number, killOne: boolean): Second[] {
     const s = BASE_MS / (1 - Math.min(load, MAX_LOAD));
     const avg = wait + s;
     const p99 = wait + s * Math.log(100);
-    const max = wait + s * (Math.log(Math.max(bids, 1)) + EULER);
+    // expected slowest of this second's bids; never drawn below p99 (with few bids the formula dips under it)
+    const max = Math.max(p99, wait + s * (Math.log(Math.max(bids, 1)) + EULER));
     const overShare = wait >= PROMISE_MS ? 1 : Math.exp(-(PROMISE_MS - wait) / s);
     out.push({ t, bids, instances, load, backlog, avg, p99, max, slowBids: bids * overShare });
   }

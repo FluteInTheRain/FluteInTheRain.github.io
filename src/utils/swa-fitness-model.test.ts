@@ -186,3 +186,34 @@ test('closing: the slow-bid count matches the fraction over one second', () => {
   const heavy = closingMinute(5000, true);
   assert.ok(heavy.reduce((n, s) => n + s.slowBids, 0) > secs.reduce((n, s) => n + s.slowBids, 0));
 });
+
+// ------------------------------------------------------------------ review fixes (post 5)
+
+test('rules: a frozen cycle stays frozen when it grows and the growth is undone (freeze, grow, undo)', () => {
+  const start = edgesFor(['payment-receipt']);
+  let baseline = freeze(start);
+  const grown = edgesFor(['payment-receipt', 'tracker-closed']);
+  baseline = ratchet(baseline, grown);
+  assert.ok(baseline.includes('no-cycles:AuctionSession,Payment'), 'frozen cycle key survives growth');
+  const undone = edgesFor(['payment-receipt']);
+  baseline = ratchet(baseline, undone);
+  const r = checkRules(undone, baseline);
+  assert.equal(r.buildPasses, true);
+});
+
+test('rules: a frozen cycle is dropped once its members no longer form a loop', () => {
+  const baseline = freeze(edgesFor(['payment-receipt']));
+  assert.ok(!ratchet(baseline, edgesFor([])).some((k) => k.startsWith('no-cycles:')));
+});
+
+test('closing: 3000 bidders and a kill, p99 at 1 s catches 3 with no false alarms; max at 500 ms is noisy', () => {
+  const secs = closingMinute(3000, true);
+  const p99 = alertFires(secs, 'p99', 1000);
+  assert.equal(p99.caught, 3);
+  assert.equal(p99.falseAlarms, 0);
+  assert.ok(alertFires(secs, 'max', 500).falseAlarms > 0);
+});
+
+test('closing: the slowest bid is never drawn below p99', () => {
+  for (const bidders of [500, 3000]) for (const s of closingMinute(bidders, true)) assert.ok(s.max >= s.p99);
+});

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   BASE_EDGES,
   IMPORTS,
@@ -108,6 +108,7 @@ const involves = (v: Violation, e: Edge) =>
   v.rule === 'no-cycles' ? v.comps.includes(e.from) && v.comps.includes(e.to) : v.comps[0] === e.from && v.comps[1] === e.to;
 
 export default function SwaFitnessRulesDemo() {
+  const graphLabel = `${useId()}-graph`;
   const [accepted, setAccepted] = useState<ImportId[]>([]);
   const [baseline, setBaseline] = useState<string[] | null>(null);
 
@@ -166,7 +167,11 @@ export default function SwaFitnessRulesDemo() {
       </div>
 
       <div className="swfr-graph-wrap">
-        <svg viewBox={`0 0 ${W} ${H}`} className="swfr-graph" role="img" aria-label={`Seven auction components with ${edges.length} import arrows. ${fresh.length} rule violations fail the build, ${known.length} are frozen.`}>
+        <span id={graphLabel} className="sr-only">
+          <span data-lang-en>{`Seven auction components with ${edges.length} import arrows. ${fresh.length} rule violations fail the build, ${known.length} are frozen.`}</span>
+          <span data-lang-vi>{`Bảy component của phiên đấu giá với ${edges.length} mũi tên import. ${fresh.length} vi phạm quy tắc làm build hỏng, ${known.length} vi phạm đã bị đóng băng.`}</span>
+        </span>
+        <svg viewBox={`0 0 ${W} ${H}`} className="swfr-graph" role="img" aria-labelledby={graphLabel}>
           {edges.map((e) => {
             const g = geometry(e, hasReverse(e) ? 6 : 0);
             return (
