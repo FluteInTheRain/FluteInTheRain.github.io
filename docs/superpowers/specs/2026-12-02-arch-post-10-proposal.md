@@ -106,3 +106,7 @@ Prefix `Swa*`; demo logic in `src/components/swa-pipeline-model.ts` (plain TS, n
 - Post 9 is not yet merged on this branch's base in the series text; cite it as post 9 by name.
 - Step 3 (Khang's own experience with pipelines or plug-ins) not collected; no personal story assumed.
 - Open for Khang: (a) main case Unix pipes with Jenkins only as a short check, or Jenkins as the main case? (b) include the optional Firefox Add-ons screenshot? (c) keep 2 demos or cut the plug-in one to hit 2,500 words?
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).

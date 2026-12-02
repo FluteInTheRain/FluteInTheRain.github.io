@@ -116,3 +116,7 @@ Build-in rules from posts 7-9: EN+VI `aria-label` through sr-only `data-lang` sp
 - Four demos is heavy; keep all four or merge repair and wiring?
 - Step 3 (your own experience with queues/events) not collected; no personal story assumed.
 - Images must be eyeballed before use (title-only verification).
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).

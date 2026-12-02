@@ -94,3 +94,7 @@ Build lessons from posts 7-9: sr-only EN+VI aria-label spans (`data-lang-en/vi`)
 - Overlap with post 9 (modules) and post 6 (Going Green quanta): one short recap line each, then new content only.
 - "Up to about 12 services" is the authors' rule of thumb, not a study; say so.
 - Step 3 (Khang's own experience with services sharing a database) not collected; no personal story assumed.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).
