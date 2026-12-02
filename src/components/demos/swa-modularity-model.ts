@@ -97,6 +97,21 @@ export function moduleMetrics(arrows: Arrow[], withDiscountPolicy: boolean): Met
   });
 }
 
+/** Label slot per plotted dot: dots closer than 0.2 in I and 0.1 in A share a cluster, and each
+ *  later one in the cluster moves up one slot so their labels do not draw on top of each other. */
+export function labelSlots(points: { id: string; i: number; a: number }[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  const placed: { i: number; a: number; slot: number }[] = [];
+  for (const p of points) {
+    const taken = new Set(placed.filter((q) => Math.abs(q.i - p.i) < 0.2 && Math.abs(q.a - p.a) < 0.1).map((q) => q.slot));
+    let slot = 0;
+    while (taken.has(slot)) slot++;
+    placed.push({ i: p.i, a: p.a, slot });
+    out[p.id] = slot;
+  }
+  return out;
+}
+
 /** module pairs that call each other in both directions */
 export function twoWayPairs(arrows: Arrow[]): [ModuleId, ModuleId][] {
   const order = MODULES.map((m) => m.id);

@@ -1,5 +1,5 @@
-import React, { useId, useState } from 'react';
-import { ARROWS, DEFAULT_ON, MODULES, ZONE_CUTOFF, moduleMetrics, twoWayPairs, type ModuleId, type Zone } from './swa-modularity-model';
+import React, { useEffect, useId, useState } from 'react';
+import { ARROWS, DEFAULT_ON, MODULES, ZONE_CUTOFF, labelSlots, moduleMetrics, twoWayPairs, type ModuleId, type Zone } from './swa-modularity-model';
 
 // Move the arrows, watch the numbers: the Silicon Sandwiches modules from the post. The reader
 // switches arrows on and off and adds a DiscountPolicy interface to Promotions; a table recomputes
@@ -30,10 +30,15 @@ export default function SwaModularityMetricsDemo() {
   const uid = useId();
   const [on, setOn] = useState<string[]>(DEFAULT_ON);
   const [policy, setPolicy] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  // without JS the controls cannot change anything, so they stay disabled
 
   const arrows = ARROWS.filter((a) => on.includes(a.id));
   const rows = moduleMetrics(arrows, policy);
   const loops = twoWayPairs(arrows);
+  const plotted = rows.filter((r) => r.i !== null);
+  const slots = labelSlots(plotted.map((r) => ({ id: r.module, i: r.i!, a: r.a })));
   const toggle = (id: string) => setOn((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   // zones: the triangles where D > cutoff
@@ -51,7 +56,7 @@ export default function SwaModularityMetricsDemo() {
           </legend>
           {ARROWS.map((a) => (
             <label key={a.id} className="swamm-check" htmlFor={`${uid}-${a.id}`}>
-              <input id={`${uid}-${a.id}`} type="checkbox" checked={on.includes(a.id)} onChange={() => toggle(a.id)} />
+              <input id={`${uid}-${a.id}`} type="checkbox" checked={on.includes(a.id)} disabled={!mounted} onChange={() => toggle(a.id)} />
               <span>
                 <b>{name(a.from)} → {name(a.to)}</b>{' '}
                 <span className="swamm-why">
@@ -62,16 +67,16 @@ export default function SwaModularityMetricsDemo() {
             </label>
           ))}
         </fieldset>
-        <div className="sd-group" role="group" aria-label="DiscountPolicy interface">
+        <div className="sd-group" role="group" aria-label="DiscountPolicy interface / Interface DiscountPolicy">
           <span>
             <span data-lang-en>Promotions</span>
             <span data-lang-vi>Promotions</span>
           </span>
-          <button type="button" className={!policy ? 'sd-btn is-on' : 'sd-btn'} aria-pressed={!policy} onClick={() => setPolicy(false)}>
+          <button type="button" disabled={!mounted} className={!policy ? 'sd-btn is-on' : 'sd-btn'} aria-pressed={!policy} onClick={() => setPolicy(false)}>
             <span data-lang-en>concrete classes only</span>
             <span data-lang-vi>chỉ có class cụ thể</span>
           </button>
-          <button type="button" className={policy ? 'sd-btn is-on' : 'sd-btn'} aria-pressed={policy} onClick={() => setPolicy(true)}>
+          <button type="button" disabled={!mounted} className={policy ? 'sd-btn is-on' : 'sd-btn'} aria-pressed={policy} onClick={() => setPolicy(true)}>
             <span data-lang-en>add a DiscountPolicy interface</span>
             <span data-lang-vi>thêm interface DiscountPolicy</span>
           </button>
@@ -143,7 +148,7 @@ export default function SwaModularityMetricsDemo() {
         </div>
 
         <div className="swamm-plot-wrap">
-          <svg className="swamm-plot" viewBox={`0 0 ${PW} ${PH}`} role="img" aria-label="Each module as a dot: Instability across, Abstractness up. A diagonal line runs from top left to bottom right; the lower-left corner is the zone of pain, the upper-right corner the zone of uselessness.">
+          <svg className="swamm-plot" viewBox={`0 0 ${PW} ${PH}`} role="img" aria-label="Each module as a dot: Instability across, Abstractness up. A diagonal line runs from top left to bottom right; the lower-left corner is the zone of pain, the upper-right corner the zone of uselessness. / Mỗi module là một chấm: Instability theo chiều ngang, Abstractness theo chiều dọc. Một đường chéo chạy từ trên trái xuống dưới phải; góc dưới trái là zone of pain, góc trên phải là zone of uselessness.">
             <polygon points={pain} className="swamm-zone" />
             <polygon points={useless} className="swamm-zone" />
             <rect x={px(0)} y={py(1)} width={px(1) - px(0)} height={py(0) - py(1)} className="swamm-frame" />
@@ -165,14 +170,14 @@ export default function SwaModularityMetricsDemo() {
               <tspan data-lang-en>Abstractness (A) →</tspan>
               <tspan data-lang-vi>Abstractness (A) →</tspan>
             </text>
-            {rows.filter((r) => r.i !== null).map((r) => {
+            {plotted.map((r) => {
               const bad = r.zone !== 'balanced';
               const x = px(r.i!);
               const anchor = r.i! > 0.85 ? 'end' : r.i! < 0.15 ? 'start' : 'middle';
               return (
                 <g key={r.module}>
                   <circle cx={x} cy={py(r.a)} r="6" className={bad ? 'swamm-dot is-bad' : 'swamm-dot'} />
-                  <text x={anchor === 'start' ? x + 4 : anchor === 'end' ? x - 4 : x} y={py(r.a) + (r.i! > 0.85 ? 20 : -12)} textAnchor={anchor} className={bad ? 'swamm-dlabel is-bad' : 'swamm-dlabel'}>
+                  <text x={anchor === 'start' ? x + 4 : anchor === 'end' ? x - 4 : x} y={py(r.a) + (r.i! > 0.85 ? 20 + slots[r.module] * 14 : -12 - slots[r.module] * 14)} textAnchor={anchor} className={bad ? 'swamm-dlabel is-bad' : 'swamm-dlabel'}>
                     {name(r.module)}
                   </text>
                 </g>

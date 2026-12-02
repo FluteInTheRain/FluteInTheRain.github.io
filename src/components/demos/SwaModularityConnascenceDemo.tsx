@@ -89,7 +89,7 @@ const SNIPPETS: Snippet[] = [
 ];
 
 const VERDICT: Record<Verdict, { en: string; vi: string }> = {
-  fine: { en: 'Fine here.', vi: 'Để vậy được.' },
+  fine: { en: 'Tolerable here, lower priority.', vi: 'Chấp nhận được ở đây, ưu tiên thấp.' },
   watch: { en: 'Keep an eye on it: dynamic coupling, even inside one module.', vi: 'Cần để mắt: đây là phụ thuộc lúc chạy, dù nằm trong cùng module.' },
   'fix-first': { en: 'Fix this first: strong coupling across a module boundary.', vi: 'Sửa chỗ này trước: phụ thuộc mạnh vượt qua ranh giới module.' },
 };
@@ -105,8 +105,9 @@ export default function SwaModularityConnascenceDemo() {
 
   return (
     <div className="swamx">
+      {mounted && (
       <div className="sd-controls">
-        <div className="sd-group" role="group" aria-label="Where the two pieces of code live">
+        <div className="sd-group" role="group" aria-label="Where the two pieces of code live / Hai đoạn code nằm ở đâu">
           <span>
             <span data-lang-en>Suppose the two sides of each snippet live in</span>
             <span data-lang-vi>Giả sử hai phía của mỗi đoạn code nằm ở</span>
@@ -121,6 +122,7 @@ export default function SwaModularityConnascenceDemo() {
           </button>
         </div>
       </div>
+      )}
       {mounted && (
         <p className="swamx-score" aria-live="polite">
           <span data-lang-en>Named correctly: {right} of {SNIPPETS.length}.</span>
@@ -141,7 +143,7 @@ export default function SwaModularityConnascenceDemo() {
               <pre className="swamx-code"><code>{s.code}</code></pre>
               {mounted ? (
                 <>
-                  <div className="swamx-choices" role="group" aria-label={`Which form of connascence: ${s.titleEn}`}>
+                  <div className="swamx-choices" role="group" aria-label={`Which form of connascence: ${s.titleEn} / Dạng connascence nào: ${s.titleVi}`}>
                     {CHOICES.map((f) => {
                       const cls = ['swamx-choice'];
                       if (p === f) cls.push('is-picked');
@@ -198,6 +200,10 @@ export default function SwaModularityConnascenceDemo() {
                     <span data-lang-vi>{s.whyVi}</span>
                   </p>
                   {s.after && <pre className="swamx-code"><code>{s.after}</code></pre>}
+                  <p>
+                    <span data-lang-en>Across two modules: {VERDICT[connascenceVerdict(s.answer, 'across')].en} Inside one module: {VERDICT[connascenceVerdict(s.answer, 'same')].en}</span>
+                    <span data-lang-vi>Hai module khác nhau: {VERDICT[connascenceVerdict(s.answer, 'across')].vi} Trong cùng một module: {VERDICT[connascenceVerdict(s.answer, 'same')].vi}</span>
+                  </p>
                 </details>
               )}
             </li>

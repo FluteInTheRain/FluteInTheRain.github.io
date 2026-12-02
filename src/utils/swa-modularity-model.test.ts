@@ -1,5 +1,5 @@
 // Models behind the figures and demos in arch-modularity-cohesion-coupling-connascence
-// (SwaKataDependencyMap, SwaCouplingMetricsDemo, SwaConnascenceRefactorDemo).
+// (SwaModularityMetricsDemo, SwaModularityConnascenceDemo and the Swa* figures that import the model).
 // The post's prose and its worked-numbers table quote these values, so a change here must be deliberate.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +18,7 @@ import {
   strengthRank,
   isDynamic,
   connascenceVerdict,
+  labelSlots,
 } from '../components/demos/swa-modularity-model.ts';
 
 const on = (ids: string[]) => ARROWS.filter((a) => ids.includes(a.id));
@@ -139,4 +140,31 @@ test('connascence verdict: stronger forms are tolerable inside one module and a 
 test('connascence verdict: dynamic forms need watching even inside one module', () => {
   assert.equal(connascenceVerdict('execution', 'same'), 'watch');
   assert.equal(connascenceVerdict('execution', 'across'), 'fix-first');
+});
+
+test('metrics: adding Promotions -> Orders on the default map turns no new number red', () => {
+  const before = moduleMetrics(on(DEFAULT_ON), false);
+  const after = moduleMetrics(on([...DEFAULT_ON, 'promotions-orders']), false);
+  for (const m of ['orders', 'promotions']) {
+    assert.equal(row(after, m).zone, 'balanced', m);
+    assert.equal(row(after, m).zone, row(before, m).zone, m);
+  }
+});
+
+test('labelSlots: dots that sit close together get different label slots; far apart ones all get slot 0', () => {
+  const near = labelSlots([
+    { id: 'orders', i: 0.6, a: 0 },
+    { id: 'promotions', i: 0.67, a: 0 },
+  ]);
+  assert.notEqual(near.orders, near.promotions);
+  const same = labelSlots([
+    { id: 'orders', i: 1, a: 0 },
+    { id: 'delivery', i: 1, a: 0 },
+  ]);
+  assert.notEqual(same.orders, same.delivery);
+  const far = labelSlots([
+    { id: 'orders', i: 0.1, a: 0 },
+    { id: 'menu', i: 0.9, a: 0 },
+  ]);
+  assert.deepEqual(far, { orders: 0, menu: 0 });
 });
