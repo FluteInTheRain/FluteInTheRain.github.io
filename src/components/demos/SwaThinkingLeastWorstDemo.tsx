@@ -34,11 +34,18 @@ export default function SwaThinkingLeastWorstDemo() {
   const [weights, setWeights] = useState<number[]>(DEFAULT_WEIGHTS);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => setMounted(true), []);
+  // the clicked button unmounts; move focus to the revealed downside so keyboard users keep their place
+  const [focusId, setFocusId] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusId) document.getElementById(`${uid}-down-${focusId}`)?.focus();
+  }, [focusId, uid]);
 
   const ranked = rank(weights);
+  // keep the fixed A/B/C order until every downside is open, so the order does not leak the result
   const allZero = weights.every((w) => w === 0);
   const revealedAll = OPTIONS_LW.every((o) => !mounted || open[o.id]);
   const tie = !allZero && isClose(ranked[0].score, ranked[1].score);
+  const listed = revealedAll ? ranked : [...ranked].sort((a, b) => a.id.localeCompare(b.id));
 
   return (
     <div className="swalw">
@@ -71,7 +78,7 @@ export default function SwaThinkingLeastWorstDemo() {
       )}
 
       <ol className="swalw-list">
-        {ranked.map((r) => {
+        {listed.map((r) => {
           const shown = !mounted || open[r.id];
           return (
             <li key={r.id} className="swalw-item">
@@ -92,7 +99,7 @@ export default function SwaThinkingLeastWorstDemo() {
                 </b>
               </div>
               {shown ? (
-                <p className="swalw-down">
+                <p className="swalw-down" id={`${uid}-down-${r.id}`} tabIndex={-1}>
                   <b>
                     <span data-lang-en>Downside: </span>
                     <span data-lang-vi>Điểm yếu: </span>
@@ -101,7 +108,10 @@ export default function SwaThinkingLeastWorstDemo() {
                   <span data-lang-vi>{TEXT[r.id].down.vi}</span>
                 </p>
               ) : (
-                <button type="button" className="sd-btn" onClick={() => setOpen((o) => ({ ...o, [r.id]: true }))}>
+                <button type="button" className="sd-btn" onClick={() => {
+                    setOpen((o) => ({ ...o, [r.id]: true }));
+                    setFocusId(r.id);
+                  }}>
                   <span data-lang-en>Read the downside to see the score</span>
                   <span data-lang-vi>Đọc điểm yếu để xem điểm</span>
                 </button>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { EVENTS, notifyState, type CostKey, type NotifyEvent, type NotifyOption } from './swa-thinking-model';
 
 // A new Silicon Sandwiches order has to reach the kitchen, dispatch and the customer SMS. The
@@ -123,7 +123,15 @@ export default function SwaThinkingNotifyDemo() {
   const [mounted, setMounted] = useState(false);
   const [option, setOption] = useState<NotifyOption>('topic');
   const [n, setN] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const interacted = useRef(false);
   useEffect(() => setMounted(true), []);
+  // the clicked button unmounts; hand focus to the next action button so keyboard users keep their place
+  useEffect(() => {
+    if (!interacted.current) return;
+    interacted.current = false;
+    root.current?.querySelector<HTMLElement>('.swathn-fire, .swathn-reset')?.focus();
+  }, [n]);
 
   if (!mounted) return <div className="swathn"><StaticTable /></div>;
 
@@ -134,7 +142,7 @@ export default function SwaThinkingNotifyDemo() {
   };
 
   return (
-    <div className="swathn">
+    <div className="swathn" ref={root}>
       <div className="sd-controls">
         <div className="sd-group" role="group" aria-label="How the order service sends a new order">
           <span>
@@ -166,7 +174,10 @@ export default function SwaThinkingNotifyDemo() {
               </p>
             )}
             {i === n && (
-              <button type="button" className="sd-btn swathn-fire" onClick={() => setN(n + 1)}>
+              <button type="button" className="sd-btn swathn-fire" onClick={() => {
+                  interacted.current = true;
+                  setN(n + 1);
+                }}>
                 <span data-lang-en>Make it happen</span>
                 <span data-lang-vi>Cho sự kiện xảy ra</span>
               </button>
@@ -199,7 +210,10 @@ export default function SwaThinkingNotifyDemo() {
         {n === EVENTS.length && (
           <>
             {' '}
-            <button type="button" className="sd-btn swathn-reset" onClick={() => setN(0)}>
+            <button type="button" className="sd-btn swathn-reset" onClick={() => {
+                interacted.current = true;
+                setN(0);
+              }}>
               <span data-lang-en>Start again</span>
               <span data-lang-vi>Làm lại</span>
             </button>
