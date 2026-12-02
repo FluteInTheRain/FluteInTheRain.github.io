@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Xuất bản bài 2–6 series Software Architecture
+
+- **Đã làm:** nhánh `content/publish-arch-2-6`. `draft: true` → `false` cho 5 bài `arch-thinking-like-an-architect` … `arch-quantum-scope`. Series giờ 6/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Build 206 trang, `node --test` 397/397.
+- **Ai quyết:** user bảo xuất bản sau khi tự xem bản dev.
+- **Chưa chốt:** như mục bên dưới (aria-label tiếng Anh, danh sách hình Families bài 4, s06q4). Bài 7–9 sẽ viết tiếp, theo proposal user duyệt.
+
 ## 2026-12-02 — Series Software Architecture: bài 2–6 (bản nháp) và sửa lỗi review
 
 - **Đã làm:** nhánh `feat/arch-posts-2-4`. Thêm 5 bài `arch-thinking-like-an-architect`, `arch-modularity-cohesion-coupling-connascence`, `arch-characteristics-defining-and-finding`, `arch-fitness-functions-governance`, `arch-quantum-scope`, mỗi bài có demo, test model và quiz 40 câu (domain `human`, v2). Review bằng 5 reviewer (`docs/superpowers/specs/2026-12-01-arch-posts-2-6-review.md`; bài 4 review thêm sau), rồi sửa từng bài (mỗi bài một commit). Lỗi logic được viết test hỏng trước: ratchet làm rơi cycle đã đóng băng khi cycle lớn thêm (bài 5), đường "slowest bid" thấp hơn p99 (bài 5), kết luận sai khi chỉ có một lời gọi đang chờ (bài 6), nhãn chồng nhau và cờ "sai" oan ở demo (bài 3, 4).
