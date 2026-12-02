@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Series Software Architecture: bài 7–9 (bản nháp)
+
+- **Đã làm:** nhánh `feat/arch-posts-7-9`. Proposal duyệt trong `docs/superpowers/specs/2026-12-02-arch-post-{7,8,9}-proposal.md`. Viết 3 bài `arch-component-based-thinking` (case GitLab ADR 002), `arch-monolith-or-distributed` (case Segment 2018), `arch-layered-and-modular-monolith` (case Shopify 2020), mỗi bài có 2 demo, test model và quiz 40 câu (`human`, v2, 8 câu hình). Reviewer kiểm bằng Playwright trên dev server (post và quiz, EN/VI, sáng/tối, 1280/360px: 16 tổ hợp mỗi bài sạch sau khi sửa), rồi sửa từng bài. Lỗi đáng nhớ: tên biến có dấu gạch ngang làm hỏng build (bài 7); alt của hình quiz in ra làm caption và lộ đáp án (bài 7, 8); đáp án đúng thường là lựa chọn dài nhất (53% bài 8, 65% bài 9, đã cân lại); hình tràn khỏi viewBox; link tới bài chưa có; bài 6 hứa "Post 7 goes deeper" nên đã sửa câu đó.
+  - Kiểm: `node --test` 447/447, `npm run build` 206 trang (build bỏ qua bài `draft: true`, nên dùng dev server để kiểm bài nháp).
+- **Ai quyết:** user duyệt 3 case và các điểm nhỏ theo khuyến nghị. AI giữ cả 3 bài ở `draft: true`, đổi tên file model bài 8 thành `swa-distributed-model.ts` để không đè `swa-demo-model.ts` của bài 1.
+- **Chưa chốt:** đổi `draft: false` cho bài 7–9 (bài 9 link tới bài 7 và 8, nên phải xuất bản cùng nhau); chưa ai nhìn ảnh bìa (bài 7 mặt bằng Pratt House, bài 8 phà cáp, bài 9 lớp đá Grand Canyon) vì công cụ đọc ảnh bị chặn, chỉ kiểm bằng OCR và metadata; alt hình quiz và nhiều aria-label vẫn chỉ có tiếng Anh; anchor "reread" của quiz chỉ có id tiếng Anh; chữ quiz ở 360px khoảng 7px (mẫu chung cả series); mỗi bài chỉ có 2 ảnh thật (skill muốn 3–5). Bài 10–21 chưa viết.
+
 ## 2026-12-02 — Xuất bản bài 2–6 series Software Architecture
 
 - **Đã làm:** nhánh `content/publish-arch-2-6`. `draft: true` → `false` cho 5 bài `arch-thinking-like-an-architect` … `arch-quantum-scope`. Series giờ 6/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Build 206 trang, `node --test` 397/397.
