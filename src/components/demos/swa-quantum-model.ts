@@ -113,3 +113,9 @@ export const MONTH_MINUTES = 30 * 24 * 60;
 export function downtimeMinutesPerMonth(uptime: number): number {
   return (1 - uptime) * MONTH_MINUTES;
 }
+
+/** Which sentence the sync-chain demo may say: with one waiting call the screen is exactly as
+ *  available as that call, so downtimes only "add up" from two waiting calls on. */
+export function chainVerdictKind(waiting: number): 'none' | 'single' | 'sum' {
+  return waiting === 0 ? 'none' : waiting === 1 ? 'single' : 'sum';
+}

@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { chainUptime, downtimeMinutesPerMonth, type Call } from './swa-quantum-model';
+import { chainUptime, chainVerdictKind, downtimeMinutesPerMonth, type Call } from './swa-quantum-model';
 
 // "How often can the kiosk give a quote?" (arch-quantum-scope). The quote screen waits on three
 // services, plus any number of extra ones at 99.99% each. Each of the three can be switched from
@@ -46,6 +46,7 @@ export default function SwaQuantumSyncChainDemo() {
   const u = chainUptime(calls);
   const down = downtimeMinutesPerMonth(u);
   const waiting = calls.filter((c) => c.mode === 'wait').length;
+  const verdict = chainVerdictKind(waiting);
   const cached = SERVICES.filter((_, i) => mode[i] === 'cached');
 
   // bars: each waiting named service, the extra ones together, then the screen's total
@@ -161,10 +162,15 @@ export default function SwaQuantumSyncChainDemo() {
       </div>
 
       <p className={u < 0.999 ? 'swaqs-verdict is-bad' : 'swaqs-verdict'}>
-        {waiting === 0 ? (
+        {verdict === 'none' ? (
           <>
             <span data-lang-en>The screen waits on nothing, so no outage elsewhere stops a quote. </span>
             <span data-lang-vi>Màn hình không phải chờ ai, nên sự cố ở nơi khác không chặn được việc báo giá. </span>
+          </>
+        ) : verdict === 'single' ? (
+          <>
+            <span data-lang-en>The screen waits on one call, so it is exactly as available as that one service. </span>
+            <span data-lang-vi>Màn hình chỉ chờ một lời gọi, nên nó ổn định đúng bằng service đó. </span>
           </>
         ) : (
           <>

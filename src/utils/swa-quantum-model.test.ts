@@ -12,6 +12,7 @@ import {
   crossingSyncLinks,
   chainUptime,
   downtimeMinutesPerMonth,
+  chainVerdictKind,
   type LinkId,
 } from '../components/demos/swa-quantum-model.ts';
 
@@ -111,4 +112,11 @@ test("chain: Hystrix's example, 30 calls at 99.99% each, gives about 99.7% and 2
 test('chain: downtime uses a 30-day month (43,200 minutes)', () => {
   assert.equal(downtimeMinutesPerMonth(1), 0);
   assert.ok(Math.abs(downtimeMinutesPerMonth(0.999) - 43.2) < 1e-9);
+});
+
+test('chain verdict: "downtimes add up" only holds once two or more calls wait', () => {
+  assert.equal(chainVerdictKind(0), 'none');
+  assert.equal(chainVerdictKind(1), 'single');
+  assert.equal(chainVerdictKind(2), 'sum');
+  assert.equal(chainVerdictKind(30), 'sum');
 });
