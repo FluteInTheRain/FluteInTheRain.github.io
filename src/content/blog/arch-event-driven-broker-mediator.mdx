@@ -1,0 +1,551 @@
+---
+title: "Event-driven: let the parts react, or put one boss in the middle"
+title_vi: "Event-driven: để các phần tự phản ứng, hay đặt một người điều phối ở giữa"
+description: "A new order is a fact, not a request. How a broker lets parts react on their own, when a mediator is worth its cost, and what to do when a step fails, with Slack's queue outage."
+description_vi: "Một đơn hàng mới là một sự việc đã xảy ra, không phải một yêu cầu. Bài này cho thấy broker để các phần tự phản ứng ra sao, khi nào mediator đáng giá, và xử lý bước lỗi thế nào. Ca thật: sự cố queue của Slack."
+date: 2026-12-02
+category: "system-design"
+tags: ["software-architecture", "event-driven", "message-broker", "mediator"]
+cover: "../../assets/blog/arch-event-driven-broker-mediator/orchestra-conductor.jpg"
+cover_alt: "An orchestra taking a bow after a performance of Fritz Lang's Metropolis, conducted by Ben Palmer, at Babylon Berlin"
+draft: true
+sources:
+  - { title: "Fundamentals of Software Architecture (2nd ed.)", author: "Mark Richards, Neal Ford", chapters: "Ch. 15", url: "https://www.oreilly.com/library/view/fundamentals-of-software/9781098175504/" }
+  - { title: "Scaling Slack's Job Queue", author: "Slack Engineering (2017-12-06, updated 2020-06-25)", url: "https://slack.engineering/scaling-slacks-job-queue/" }
+  - { title: "Babylon Orchestra Berlin (CC BY-SA 4.0)", author: "Slwheatley, Wikimedia Commons", url: "https://commons.wikimedia.org/wiki/File:Babylon_Orchestra_Berlin.jpg" }
+  - { title: "Lever frame in the Sourbrodt train station signal box (CC BY 4.0)", author: "Trougnouf (Benoit Brummer), Wikimedia Commons", url: "https://commons.wikimedia.org/wiki/File:Lever_frame_in_the_Sourbrodt_train_station_signal_box_(DSCF5829).jpg" }
+---
+
+import En from '../../components/mdx/En.astro';
+import Vi from '../../components/mdx/Vi.astro';
+import Callout from '../../components/mdx/Callout.astro';
+import Concepts from '../../components/mdx/Concepts.astro';
+import DemoFrame from '../../components/mdx/DemoFrame.astro';
+import Figure from '../../components/mdx/Figure.astro';
+import LinkCard from '../../components/mdx/LinkCard.astro';
+import SwaEventVsMessage from '../../components/mdx/SwaEventVsMessage.astro';
+import SwaBrokerRelay from '../../components/mdx/SwaBrokerRelay.astro';
+import SwaEventBroker from '../../components/mdx/SwaEventBroker.astro';
+import SwaSyncVsAsyncTimeline from '../../components/mdx/SwaSyncVsAsyncTimeline.astro';
+import SwaBacklogChart from '../../components/mdx/SwaBacklogChart.astro';
+import SwaEventRush from '../../components/mdx/SwaEventRush.astro';
+import SwaRepairLoop from '../../components/mdx/SwaRepairLoop.astro';
+import SwaMediatorSteps from '../../components/mdx/SwaMediatorSteps.astro';
+import SwaEventFailure from '../../components/mdx/SwaEventFailure.astro';
+import SwaPayloadCompare from '../../components/mdx/SwaPayloadCompare.astro';
+import SwaSlackBuffer from '../../components/mdx/SwaSlackBuffer.astro';
+import SwaEventPickStyle from '../../components/mdx/SwaEventPickStyle.astro';
+import heroOrchestra from '../../assets/blog/arch-event-driven-broker-mediator/orchestra-conductor.jpg';
+import signalBox from '../../assets/blog/arch-event-driven-broker-mediator/signal-box-lever-frame.jpg';
+
+<En>
+
+<Figure src={heroOrchestra} alt="An orchestra taking a bow after a performance of Fritz Lang's Metropolis, conducted by Ben Palmer, at Babylon Berlin" caption="An orchestra can play with a conductor or without one. Software that reacts to events has the same two options." sourceTitle="Wikimedia Commons: Babylon Orchestra Berlin (Slwheatley, CC BY-SA 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Babylon_Orchestra_Berlin.jpg" />
+
+> "every Slack message post, push notification, URL unfurl, calendar reminder, and billing calculation"
+> &mdash; *Slack Engineering*, on what runs through its job queue, 2017
+
+Slack had a queue that most users never heard of. One day it filled up, and every action that depended on it failed.
+
+Take Silicon Sandwiches, the sandwich chain from [post 1](/blog/arch-big-picture/). Order #4102 has just been placed, and four parts must act: the kitchen, payment, stock and the text that tells the customer. [Post 2](/blog/arch-thinking-like-an-architect/) settled on broadcasting the order. This post covers what comes next:
+
+1. Is "order placed" the same kind of thing as "charge the card"?
+2. How does an order move when nobody is in charge, and why does it feel fast?
+3. What happens when one step fails?
+4. When is it worth putting one boss in the middle?
+
+<Callout type="note" title="TL;DR">
+In an event-driven design, parts react to things that already happened and announce what they did. With a broker, each part acts on its own: it is fast and easy to extend, but nobody holds the whole flow, so failures and ordering are hard. With a mediator, one piece sends commands step by step: it can stop and restart an order, but it must scale too and every part depends on its plan. A queue only helps while it has room, as Slack found out.
+</Callout>
+
+<Concepts>
+
+- **Event-driven style**: an architecture where parts react to things that already happened, instead of being told what to do.
+- **Asynchronous**: the sender does not wait for the work to finish. It hands the work over and carries on, like dropping a letter in a postbox.
+
+</Concepts>
+
+---
+
+## Fact or command
+
+Is "order placed" the same kind of thing as "charge the card"?
+
+Picture a shop assistant who shouts "order 4102 is placed!" across the kitchen. Nobody answers, and nobody can say no. The order is placed whether they like it or not. Now picture the same assistant walking up to the cashier and saying "charge this card". That is aimed at one person, a reply is expected, and the cashier can say the card was declined.
+
+The first is an **event**: a fact that already happened, announced to whoever cares. The second is a **message** (a command): an instruction for one receiver, usually with an answer coming back. A plain test is: can the receiver refuse? If yes, it is a command. If the thing is already done, it is an event.
+
+<SwaEventVsMessage />
+
+Be careful with the disguise. "Everyone, turn to page 145" is shouted to many people, but it is still a command, because it tells them what to do. Broadcasting does not make something an event. Mixing the two up gives you a system where nobody knows who is supposed to act.
+
+<Concepts>
+
+- **Event**: a record that something already happened ("order placed"). It is sent to anyone interested and needs no reply.
+- **Message (command)**: an instruction for one receiver ("charge the card"). A reply is usually expected, and the receiver may refuse.
+
+</Concepts>
+
+---
+
+## The relay race
+
+How does an order move when nobody is in charge?
+
+Think of a relay race. A runner hands over the baton and is free; the next runner takes it without anyone telling them when. The event-driven style with a **broker** (the book's choreographed topology, also called choreography; from here, just "broker") works the same way.
+
+It has four pieces. The **initiating event** starts the flow ("order placed"). A **broker** delivers events to whoever subscribed. Each **event processor** (here, a part) does one job. When it finishes, it announces a **derived event**, a new fact about what it did, and forgets the order. The flow ends when every part is idle.
+
+<SwaBrokerRelay />
+
+Walk through order #4102. Kitchen, Payment and Stock all hear "order placed" and work in parallel. Kitchen announces "sandwich ready" and Texting reacts. Payment and Stock announce what they did too, though nobody listens yet. A part announces what it did even when nobody asks.
+
+Tomorrow marketing wants loyalty points. A Loyalty part subscribes to "payment taken". No existing part changes. The book calls this an extensible event: the cost of a new listener is almost zero.
+
+**Try this:** keep "Break: nothing" and press "Add a Loyalty part". Then break Payment.
+
+<DemoFrame title="Place order #4102" titleVi="Đặt đơn #4102">
+  <SwaEventBroker capEn="The four parts and their events are written for Silicon Sandwiches. The stat on the right counts how many existing parts had to change when Loyalty joined." capVi="Bốn bên và các event của chúng được viết riêng cho Silicon Sandwiches. Chỉ số bên phải đếm bao nhiêu bên cũ phải sửa khi Tích điểm tham gia." />
+</DemoFrame>
+
+**What it shows:** adding Loyalty adds one row and edits zero parts. With Payment broken, Kitchen, Stock and Texting still run, 3 of 5 parts do their job, and Loyalty never runs, because "payment taken" was never announced. Nothing says the order is half done. That cost comes back in two sections.
+
+<Concepts>
+
+- **Event broker**: the piece that receives events and delivers each one to every part that subscribed. Parts never call each other.
+- **Derived event**: a new event a part announces after doing its job ("sandwich ready"). Other parts can react to it.
+
+</Concepts>
+
+---
+
+## Why it feels fast
+
+Why does the customer see "order received" at once when the work takes seconds?
+
+Because the page does not wait for the work. It hands "order placed" to the broker and answers right away. Say the kitchen work takes 3 seconds. With a direct call, the customer waits 3.1 seconds (3 seconds of work plus 0.1 for the page). With a broker, they see "received" after 0.03 seconds and carry on.
+
+<SwaSyncVsAsyncTimeline />
+
+That is **responsiveness**: how soon the user is told. It is not **performance**, which is how soon the work is done. In the picture the work still takes 3 seconds. The broker only moved the waiting out of the customer's way.
+
+The broker is also a buffer. At the lunch rush, orders arrive faster than the kitchen works, so they queue up in the broker instead of being refused. The size of that queue is the **backlog**. The maths fits in one line: each minute the backlog grows by arrivals minus what the kitchen can do.
+
+<SwaBacklogChart />
+
+Say 3 kitchen stations do 30 orders a minute each, which is 90. The rush brings 120 a minute for 10 minutes, so 30 orders a minute pile up and 300 are waiting at the end. After the rush, arrivals drop to 60 a minute and the queue shrinks by 30 a minute, so it takes 10 more minutes to empty.
+
+**Try this:** at 120 orders a minute and 3 stations, note the peak and the wait. Raise the stations to 4. Then go down to 2.
+
+<DemoFrame title="The lunch rush" titleVi="Giờ cao điểm buổi trưa">
+  <SwaEventRush capEn="Each station does 30 orders a minute. After 10 minutes of rush, orders arrive at 60 a minute. The last stat says when the queue is empty again." capVi="Mỗi trạm bếp làm 30 đơn mỗi phút. Sau 10 phút cao điểm, đơn tới ở mức 60 đơn mỗi phút. Chỉ số cuối cho biết khi nào hàng đợi hết lại." />
+</DemoFrame>
+
+**What it shows:** at 120 a minute and 3 stations the queue peaks at 300, the last rush order waits about 3.3 minutes, and the queue is empty 10 minutes after the rush. With 4 stations the capacity is 120 and no queue builds. With 2 stations the capacity is 60, which equals the calm arrivals, so the queue never drains.
+
+A single synchronous call between two parts ("Payment, answer me before I go on") makes them wait for each other. In [post 6](/blog/arch-quantum-scope/) such calls bind parts into one unit that scales and fails together. A few of them bring back the slow, tangled system you wanted to leave.
+
+<Concepts>
+
+- **Responsiveness**: how soon the user is told that the request was received. A broker improves this, not the speed of the work itself.
+- **Backlog**: the number of items waiting in a queue. It grows when arrivals are faster than the work, and it can grow without end.
+
+</Concepts>
+
+---
+
+## When a step fails
+
+If texting breaks on a bad phone number, who fixes it, and what happens to the other orders?
+
+In a direct call, a failure goes back to the caller as an error. Here nobody is waiting on the call, so there is nobody to throw it to. The Texting part has to decide alone, and both easy choices are bad. Retrying forever blocks every order behind the bad one. Dropping the message loses the order and nobody notices.
+
+The way out is called the workflow event idea: hand the broken message to a repair part and carry on. The repair part tries a rule, such as stripping a stray letter from the number. If no rule fits, it puts the message in front of a person. When it is fixed, the message is resubmitted to the queue.
+
+<SwaRepairLoop />
+
+The cost is in the last arrow. The repaired order arrives late, so it finishes after orders that came in behind it. If order matters, you need an extra rule, such as parking later messages for the same customer until the repaired one has gone through.
+
+There is one more way to fail, and it is nasty. A **poison event** is an event that two parts keep announcing to each other forever: A reacts to X and announces Y, B reacts to Y and announces X. The queue never goes idle. In the book's retail example, a part breaks such a loop by simply not announcing again.
+
+The demo for this section sits after the next one, because it also shows what a mediator does with failures.
+
+<Concepts>
+
+- **Workflow event (repair part)**: a pattern where a part that cannot handle a message hands it to a repair part, then moves on. The repair part fixes it or asks a person, then resubmits it.
+- **Poison event**: an event that bounces between parts without end, because each one reacts to what the other announced.
+
+</Concepts>
+
+---
+
+## One boss in the middle
+
+What if the kitchen must not start until payment has gone through?
+
+The broker has no way to say "first this, then that". Everything reacts to everything. When the flow needs a strict order, or when a step must be stopped and restarted, you put one piece in the middle: a **mediator**, like a conductor, or like a signal box where one person sets every route.
+
+<Figure src={signalBox} alt="Lever frame in the Sourbrodt train station signal box, Belgium" caption="In a signal box one person moves the levers and sets every route. The trains do not decide among themselves." sourceTitle="Wikimedia Commons: Lever frame in the Sourbrodt train station signal box (Trougnouf, CC BY 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Lever_frame_in_the_Sourbrodt_train_station_signal_box_(DSCF5829).jpg" />
+
+The mediator receives the initiating event and sends **commands** to the parts, one step at a time. Inside a step, parts run in parallel. Between steps, it waits. Parts answer the mediator, not everyone.
+
+<SwaMediatorSteps />
+
+Now the card is expired in step 1. The mediator halts, saves the state of the order, and the kitchen has not started. When the customer fixes the card, the mediator restarts exactly there. A broker cannot do that easily, because no piece owns the state.
+
+This power has costs. The mediator must scale too, and it can become a bottleneck. The parts are tied to its plan, so they are more coupled. Flows that change shape as they run are hard to describe up front. Think of an order where what happens next depends on what the last step found: a fraud check opens a manual review, or a delivery problem sends it back to payment. A mediator plan is a fixed list of steps, so every branch has to be written into it ahead of time, and the plan grows tangled. The book suggests letting the flow that cannot be predicted run on events, and keeping the mediator only for the parts whose order is known, so many real systems mix both styles. One mediator per area of the business (customers, orders) avoids a single point of failure for the whole company.
+
+Match the tool to the flow: a light routing library for simple flows, a workflow engine for branches, a business process engine for flows that wait days for a person. A heavy engine on a simple flow wastes months.
+
+**Try this:** in part 1, pick each of the three choices in turn; it starts on "Hand to a repair part". In part 2, start with the broker and the expired card, then switch to the mediator, then press "Card fixed: resume".
+
+<DemoFrame title="When something fails" titleVi="Khi có gì đó bị lỗi">
+  <SwaEventFailure capEn="Order #4 is the one with the bad phone number; the card in part 2 is expired. In the mediator's plan, step 1 runs Payment and Stock together." capVi="Đơn #4 là đơn có số điện thoại sai; thẻ ở phần 2 đã hết hạn. Trong kế hoạch của mediator, bước 1 chạy Thanh toán và Tồn kho cùng lúc." />
+</DemoFrame>
+
+**What it shows:** retrying forever sends 3 orders and leaves 5 stuck. Dropping sends 7 and loses 1. The repair part sends all 8, with order 4 last. In part 2, the broker leaves Kitchen, Stock and Texting done and nobody in charge of the state. The mediator halts after step 1 and keeps the state, then finishes the order after the card is fixed. Stock already ran inside step 1, which is a half-done step someone must decide about.
+
+<Concepts>
+
+- **Mediator**: one piece that receives the starting event and tells each part what to do, step by step. It keeps the order's state, so it can stop and restart.
+- **Command flow**: the plan of commands a mediator sends, in steps. Parts in one step run in parallel; steps run one after another.
+
+</Concepts>
+
+---
+
+## What the event carries
+
+Should "order placed" carry the whole order, or only its number?
+
+Both are used. A **data-based** event carries the order: items, address, total. Receivers can act at once, with no extra call. But everyone who reads it now depends on that shape, and copies can go stale: a late copy of an address may overwrite a corrected one, because event timing is hard to control.
+
+A **key-based** event carries only the number. The contract stays small, and the address no longer travels to every receiver: only a part that really needs it asks for it. Giving each receiver its own queue does not change this, because each queue still holds the same message with everything it carries. But every receiver must ask the database for the details, and the database takes the load of every one of them.
+
+<SwaPayloadCompare />
+
+The far end of "too thin" is an **anemic event**: "profile updated" with only a customer number, so receivers cannot tell what changed. A fix is to include the changed fields, with old and new values. The book's advice is to choose per event, not once for the whole system.
+
+<Concepts>
+
+- **Data-based vs key-based event**: an event that carries the data, or one that carries only a key and sends the receiver to look the data up.
+- **Anemic event**: an event so thin that receivers cannot tell what happened, so they have to ask again.
+
+</Concepts>
+
+---
+
+## Slack's full queue
+
+What happens when the buffer itself fills up?
+
+This is a job queue, not a complete event-driven design. Slack's job queue runs work that is too slow for a web request. It still shows what a buffer does, and what a failure looks like when nobody is waiting on the call. The source is a Slack Engineering article from 2017, updated in 2020. It gives no date and no duration for the outage; it says only that it happened about a year earlier.
+
+The jobs lived in Redis, a store that keeps data in memory. The database slowed down because of resource contention, so jobs ran slowly and piled up, until Redis hit its memory limit. Then new jobs could not be added, and every action that depended on the queue failed. Taking a job out also needed a little free memory, so the queue stayed stuck after the database recovered, and getting out took manual work.
+
+<SwaSlackBuffer />
+
+Their fix was to put Kafka, a durable log, in front of Redis. A service called Kafkagate writes each job into Kafka. A second one, JQRelay, moves jobs from Kafka into Redis at a rate that operators can lower, or pause altogether, while Kafka holds the rest. The article reports over 1.4 billion jobs on the busiest days, up to 33,000 a second.
+
+Failure handling had the shape of the repair part. In the original system, a failed job was retried a set number of times, then moved to a permanent-failure list for manual repair.
+
+As in the rush section, a queue is a buffer only while it has room. With a durable buffer in front and a valve you control, Kafka can hold the excess while operators slow the flow. I have not checked what Slack runs today.
+
+<LinkCard url="https://slack.engineering/scaling-slacks-job-queue/" title="Scaling Slack's Job Queue" description="Slack Engineering, 2017 (updated 2020): the outage, Kafkagate, JQRelay and the numbers above." />
+
+<Concepts>
+
+- **Durable buffer**: a queue that keeps its items safely (for example on disk) even if a part downstream is slow or down.
+- **Backpressure valve**: a way for operators to slow or pause the flow into a part that is overloaded, while the buffer holds the rest.
+
+</Concepts>
+
+---
+
+## When to choose it
+
+Does Silicon Sandwiches need this style?
+
+The book rates event-driven 5 of 5 for responsiveness, fault tolerance and evolvability. It rates simplicity and testability 2 of 5, and the cost three dollar signs. It can run as one deployable unit or many (one quantum or many, in the term from [post 6](/blog/arch-quantum-scope/): parts that must scale and fail together), depending on whether parts have their own data. You cannot read the flow in one place, tests must cover many orders of events, and a broken step may leave an order half done.
+
+<SwaEventPickStyle />
+
+Use it when the problem is reacting to things that happen, with parallel work: auctions and order intake. The book's auction kata fits well, because a bid is a fact that already happened. Do not use it when most work is request and answer, or when strict step order and easy testing matter most.
+
+For Silicon Sandwiches, only a slice fits. Telling the kitchen, payment and texting about a new order suits a broker. Taking payment before the kitchen starts calls for a mediator, or a plain call. [Post 8](/blog/arch-monolith-or-distributed/) warned that distributed systems fail in new ways, and the broker is no exception. For events used as storage, see [event-sourced-order-view](/blog/event-sourced-order-view/).
+
+---
+
+## Key takeaways
+
+- An event is a fact that already happened and needs no reply; a message is a command to one receiver and may be refused. Broadcasting a command does not make it an event.
+- With a broker, each part reacts and announces what it did, so new listeners cost almost nothing. The price is that nobody holds the state of the whole flow.
+- An async broker improves responsiveness, not the speed of the work. A queue absorbs a rush only while arrivals stay below capacity.
+- Plan for failure early: hand broken messages to a repair part, expect them to arrive late, and watch for events that loop.
+- Choose a mediator when you need strict order, restart or a visible state. Choose a broker when speed and extension matter most.
+
+## Review questions
+
+1. "The class, turn to page 145" is shouted to everyone. Is it an event? (Fact or command)
+2. Why can a Loyalty part join the broker without any existing part changing? (The relay race)
+3. At 120 orders a minute with 2 stations, the queue never drains. Why? (Why it feels fast)
+4. A bad message blocks the queue and dropping it loses the order. What do you do instead, and what does it cost? (When a step fails)
+5. Why could the mediator restart an order after the expired card, while the broker could not? (One boss in the middle)
+
+</En>
+
+<Vi>
+
+<Figure src={heroOrchestra} alt="Một dàn nhạc cúi chào sau buổi biểu diễn phim Metropolis của Fritz Lang, do Ben Palmer chỉ huy, tại Babylon Berlin" caption="Dàn nhạc có thể chơi với nhạc trưởng hoặc không. Phần mềm phản ứng theo event cũng có đúng hai lựa chọn ấy." sourceTitle="Wikimedia Commons: Babylon Orchestra Berlin (Slwheatley, CC BY-SA 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Babylon_Orchestra_Berlin.jpg" />
+
+> "every Slack message post, push notification, URL unfurl, calendar reminder, and billing calculation" (mọi tin nhắn Slack, thông báo đẩy, xem trước link, nhắc lịch và phép tính hóa đơn)
+> &mdash; *Slack Engineering*, nói về những gì chạy qua job queue của họ, 2017
+
+Slack có một hàng đợi mà hầu hết người dùng chưa từng nghe tới. Một ngày nọ nó đầy, và mọi hành động phụ thuộc vào nó đều hỏng.
+
+Lấy Silicon Sandwiches, chuỗi bán sandwich ở [bài 1](/blog/arch-big-picture/). Đơn #4102 vừa được đặt, và bốn bên phải hành động: bếp, thanh toán, tồn kho và tin nhắn báo cho khách. [Bài 2](/blog/arch-thinking-like-an-architect/) chốt ở chỗ phát đơn hàng cho mọi bên. Bài này đi tiếp phần sau đó:
+
+1. "Đơn đã được đặt" có cùng loại với "trừ thẻ" không?
+2. Một đơn di chuyển thế nào khi không ai điều khiển, và vì sao thấy nhanh?
+3. Chuyện gì xảy ra khi một bước lỗi?
+4. Khi nào đáng đặt một người điều phối ở giữa?
+
+<Callout type="note" title="TL;DR">
+Trong thiết kế event-driven, các bên phản ứng với những việc đã xảy ra rồi thông báo việc mình vừa làm. Với broker, mỗi bên tự hành động: nhanh và dễ mở rộng, nhưng không ai nắm cả luồng nên xử lý lỗi và thứ tự đều khó. Với mediator, một thành phần gửi lệnh từng bước: nó dừng và chạy lại được một đơn, nhưng nó cũng phải scale và mọi bên đều phụ thuộc kế hoạch của nó. Hàng đợi chỉ giúp được khi còn chỗ, như Slack đã gặp.
+</Callout>
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Event-driven style (kiểu kiến trúc hướng sự kiện)**: kiến trúc mà các bên phản ứng với những việc đã xảy ra, thay vì được ra lệnh làm gì.
+- **Asynchronous (bất đồng bộ)**: bên gửi không chờ việc xong. Nó giao việc rồi đi tiếp, như bỏ thư vào hòm thư.
+
+</Concepts>
+
+---
+
+## Sự việc hay mệnh lệnh
+
+"Đơn đã được đặt" có cùng loại với "trừ thẻ" không?
+
+Hình dung một nhân viên hét qua bếp: "đơn 4102 đã đặt rồi!". Không ai trả lời, và không ai nói không được. Đơn đã đặt, dù ai có thích hay không. Giờ hình dung cũng người đó đi tới quầy thu ngân và nói "trừ cái thẻ này". Câu đó nhắm vào một người, cần một câu trả lời, và thu ngân có thể báo thẻ bị từ chối.
+
+Câu đầu là một **event (sự kiện)**: một sự việc đã xảy ra, thông báo cho ai quan tâm. Câu sau là một **message (mệnh lệnh)**: chỉ thị cho một bên nhận, thường có câu trả lời quay lại. Cách thử đơn giản: bên nhận có từ chối được không? Được thì đó là mệnh lệnh. Việc đã xong rồi thì là event.
+
+<SwaEventVsMessage />
+
+Có loại mệnh lệnh đội lốt event. "Cả lớp mở trang 145" được hét cho nhiều người, nhưng vẫn là mệnh lệnh, vì nó bảo họ phải làm gì. Phát cho nhiều người không biến nó thành event. Lẫn hai loại này thì hệ thống sẽ không ai biết ai phải làm.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Event (sự kiện)**: ghi nhận rằng một việc đã xảy ra ("đã có đơn mới"). Gửi cho ai quan tâm và không cần phản hồi.
+- **Message (mệnh lệnh)**: chỉ thị cho một bên nhận ("trừ thẻ"). Thường cần phản hồi, và bên nhận có thể từ chối.
+
+</Concepts>
+
+---
+
+## Chạy tiếp sức
+
+Một đơn di chuyển thế nào khi không ai điều khiển?
+
+Nghĩ tới cuộc chạy tiếp sức. Người chạy trao gậy xong là rảnh; người kế tiếp nhận gậy mà không ai bảo khi nào. Kiểu event-driven với **broker** (topology "choreographed" trong sách, còn gọi là choreography; từ đây gọi tắt là "broker") hoạt động y như vậy.
+
+Nó có bốn mảnh. **Initiating event (event khởi đầu)** mở luồng ("đã có đơn mới"). **Broker** chuyển event cho ai đã đăng ký. Mỗi **event processor** (ở đây là một bên) làm một việc. Xong thì nó thông báo một **derived event (event phát sinh)**, một sự việc mới về điều nó vừa làm, rồi quên đơn đó. Luồng kết thúc khi mọi bên đều rảnh.
+
+<SwaBrokerRelay />
+
+Đi qua đơn #4102. Bếp, Thanh toán và Tồn kho cùng nghe "đã có đơn mới" và làm song song. Bếp thông báo "bánh đã xong" và bên Nhắn tin phản ứng. Thanh toán và Tồn kho cũng thông báo việc mình làm, dù chưa ai nghe. Một bên cứ thông báo việc mình làm, kể cả khi không ai hỏi.
+
+Ngày mai bên marketing muốn tích điểm. Một bên Tích điểm đăng ký nghe "đã thu tiền". Không bên nào có sẵn phải đổi. Sách gọi đó là extensible event (event dễ mở rộng): thêm một bên nghe gần như không tốn gì.
+
+**Thử xem:** giữ "Làm hỏng: không có gì" rồi bấm "Thêm bên Tích điểm". Sau đó làm hỏng Thanh toán.
+
+<DemoFrame title="Place order #4102" titleVi="Đặt đơn #4102">
+  <SwaEventBroker capEn="The four parts and their events are written for Silicon Sandwiches. The stat on the right counts how many existing parts had to change when Loyalty joined." capVi="Bốn bên và các event của chúng được viết riêng cho Silicon Sandwiches. Chỉ số bên phải đếm bao nhiêu bên cũ phải sửa khi Tích điểm tham gia." />
+</DemoFrame>
+
+**Demo cho thấy:** thêm Tích điểm chỉ thêm một dòng và sửa 0 bên. Khi Thanh toán hỏng, Bếp, Tồn kho và Nhắn tin vẫn chạy, 3 trên 5 bên làm xong việc, còn Tích điểm không bao giờ chạy, vì "đã thu tiền" chưa từng được thông báo. Không có gì cho biết đơn đang làm dở. Cái giá đó quay lại ở hai mục sau.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Event broker**: thành phần nhận event và chuyển từng event tới mọi bên đã đăng ký. Các bên không gọi nhau.
+- **Derived event (event phát sinh)**: event mới mà một bên thông báo sau khi làm xong việc ("bánh đã xong"). Các bên khác có thể phản ứng với nó.
+
+</Concepts>
+
+---
+
+## Vì sao nó nhanh
+
+Vì sao khách thấy "đã nhận đơn" ngay dù việc mất vài giây?
+
+Vì trang web không chờ việc xong. Nó giao "đã có đơn mới" cho broker rồi trả lời liền. Giả sử việc của bếp mất 3 giây. Gọi trực tiếp thì khách chờ 3,1 giây (3 giây làm việc cộng 0,1 giây cho trang). Qua broker, khách thấy "đã nhận" sau 0,03 giây và đi tiếp.
+
+<SwaSyncVsAsyncTimeline />
+
+Đó là **responsiveness (độ phản hồi)**: bao lâu thì người dùng được báo. Nó không phải **performance (hiệu năng)**, tức bao lâu thì việc xong. Trong hình, việc vẫn mất 3 giây. Broker chỉ dời phần chờ ra khỏi tầm mắt khách.
+
+Broker còn là bộ đệm. Giờ cao điểm, đơn tới nhanh hơn bếp làm, nên chúng xếp hàng trong broker thay vì bị từ chối. Độ dài hàng đó là **backlog (lượng tồn đọng)**. Phép tính gói trong một dòng: mỗi phút, backlog tăng thêm số đơn tới trừ đi số đơn bếp làm được.
+
+<SwaBacklogChart />
+
+Giả sử 3 trạm bếp, mỗi trạm làm 30 đơn mỗi phút, tức 90. Giờ cao điểm có 120 đơn mỗi phút trong 10 phút, nên mỗi phút dồn thêm 30 đơn và cuối đợt có 300 đơn đang chờ. Sau đó đơn tới giảm còn 60 mỗi phút và hàng đợi bớt 30 đơn mỗi phút, nên cần thêm 10 phút nữa mới hết.
+
+**Thử xem:** ở 120 đơn mỗi phút và 3 trạm bếp, ghi lại đỉnh và thời gian chờ. Tăng lên 4 trạm bếp. Rồi giảm xuống 2.
+
+<DemoFrame title="The lunch rush" titleVi="Giờ cao điểm buổi trưa">
+  <SwaEventRush capEn="Each station does 30 orders a minute. After 10 minutes of rush, orders arrive at 60 a minute. The last stat says when the queue is empty again." capVi="Mỗi trạm bếp làm 30 đơn mỗi phút. Sau 10 phút cao điểm, đơn tới ở mức 60 đơn mỗi phút. Chỉ số cuối cho biết khi nào hàng đợi hết lại." />
+</DemoFrame>
+
+**Demo cho thấy:** ở 120 đơn mỗi phút và 3 trạm bếp, hàng đợi đạt đỉnh 300, đơn cuối cao điểm chờ khoảng 3,3 phút, và hàng đợi hết 10 phút sau cao điểm. Với 4 trạm bếp, năng lực là 120 và không có hàng đợi. Với 2 trạm bếp, năng lực là 60, bằng đúng lượng đơn bình thường, nên hàng đợi không bao giờ hết.
+
+Chỉ cần một lời gọi đồng bộ giữa hai bên ("Thanh toán, trả lời tôi rồi tôi mới đi tiếp") là hai bên phải chờ nhau. Ở [bài 6](/blog/arch-quantum-scope/), những lời gọi như vậy trói các bên thành một khối cùng scale và cùng hỏng. Vài lời gọi như thế là đủ đưa hệ thống chậm và rối mà bạn muốn rời bỏ quay trở lại.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Responsiveness (độ phản hồi)**: bao lâu thì người dùng được báo là yêu cầu đã được nhận. Broker cải thiện cái này, không cải thiện tốc độ của việc.
+- **Backlog (lượng tồn đọng)**: số mục đang chờ trong hàng đợi. Nó tăng khi đơn tới nhanh hơn việc làm, và có thể tăng mãi không dừng.
+
+</Concepts>
+
+---
+
+## Khi một bước lỗi
+
+Nếu bên nhắn tin hỏng vì số điện thoại sai, ai sửa, và các đơn khác ra sao?
+
+Với lời gọi trực tiếp, lỗi quay về bên gọi dưới dạng exception. Ở đây không ai đang chờ cuộc gọi, nên không có ai để ném lỗi tới. Bên Nhắn tin phải tự quyết, mà cả hai cách dễ đều tệ. Thử lại mãi thì chặn mọi đơn phía sau đơn lỗi. Bỏ message đi thì mất đơn mà không ai biết.
+
+Lối thoát gọi là workflow event: giao message hỏng cho một bên sửa lỗi rồi làm tiếp. Bên sửa lỗi thử một quy tắc, như bỏ chữ cái lạc trong số điện thoại. Không quy tắc nào hợp thì nó đưa message tới một người. Sửa xong thì message được gửi lại vào hàng đợi.
+
+<SwaRepairLoop />
+
+Cái giá nằm ở mũi tên cuối. Đơn đã sửa quay lại muộn, nên xong sau những đơn tới sau nó. Nếu thứ tự quan trọng, bạn cần thêm quy tắc, ví dụ giữ các message sau của cùng khách cho tới khi đơn đã sửa đi qua.
+
+Còn một kiểu lỗi nữa, rất khó chịu. **Poison event (event độc)** là event mà hai bên cứ thông báo qua lại với nhau mãi: A phản ứng với X và thông báo Y, B phản ứng với Y và thông báo X. Hàng đợi không bao giờ rảnh. Trong ví dụ bán lẻ của sách, một bên phá vòng lặp đó bằng cách đơn giản là không thông báo lần nữa.
+
+Demo của mục này nằm sau mục kế tiếp, vì nó cũng cho thấy mediator xử lý lỗi ra sao.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Workflow event (bên sửa lỗi)**: mẫu mà một bên không xử lý được message thì giao cho bên sửa lỗi rồi đi tiếp. Bên sửa lỗi sửa hoặc hỏi một người, rồi gửi lại.
+- **Poison event (event độc)**: event nảy qua lại giữa các bên mãi mãi, vì mỗi bên phản ứng với điều bên kia vừa thông báo.
+
+</Concepts>
+
+---
+
+## Một người điều phối ở giữa
+
+Nếu bếp không được bắt đầu cho tới khi thanh toán xong thì sao?
+
+Broker không có cách nói "làm cái này trước, rồi cái kia". Mọi thứ phản ứng với mọi thứ. Khi luồng cần thứ tự chặt, hoặc một bước phải dừng rồi chạy lại, bạn đặt một thành phần ở giữa: **mediator**, như nhạc trưởng, hay như trạm tín hiệu nơi một người đặt mọi tuyến.
+
+<Figure src={signalBox} alt="Giá cần gạt trong trạm tín hiệu của ga Sourbrodt, Bỉ" caption="Trong trạm tín hiệu, một người kéo cần gạt và đặt mọi tuyến. Các đoàn tàu không tự quyết với nhau." sourceTitle="Wikimedia Commons: Lever frame in the Sourbrodt train station signal box (Trougnouf, CC BY 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Lever_frame_in_the_Sourbrodt_train_station_signal_box_(DSCF5829).jpg" />
+
+Mediator nhận event khởi đầu và gửi **lệnh** cho các bên, từng bước một. Trong một bước, các bên chạy song song. Giữa các bước, nó chờ. Các bên trả lời mediator, không phải mọi người.
+
+<SwaMediatorSteps />
+
+Giờ thẻ hết hạn ở bước 1. Mediator dừng, lưu trạng thái của đơn, và bếp chưa bắt đầu. Khi khách sửa thẻ, mediator chạy lại đúng chỗ đó. Broker khó làm được vậy, vì không mảnh nào giữ trạng thái.
+
+Cái này có giá. Mediator cũng phải scale, và có thể thành nút thắt. Các bên bị buộc vào kế hoạch của nó nên coupling chặt hơn. Những luồng đổi hình dạng khi đang chạy thì khó mô tả trước. Hình dung một đơn mà bước kế tiếp tùy vào điều bước trước tìm thấy: kiểm tra gian lận mở ra một lượt duyệt tay, hoặc sự cố giao hàng đẩy đơn quay lại thanh toán. Kế hoạch của mediator là một danh sách bước cố định, nên mọi nhánh phải được viết sẵn vào đó, và kế hoạch dần rối. Sách gợi ý để luồng không đoán trước được chạy bằng event, và chỉ giữ mediator cho những phần đã biết thứ tự, nên nhiều hệ thống thật trộn cả hai kiểu. Mỗi mảng nghiệp vụ một mediator (khách hàng, đơn hàng) tránh được điểm hỏng duy nhất cho cả công ty.
+
+Chọn công cụ theo luồng: thư viện định tuyến nhẹ cho luồng đơn giản, workflow engine cho luồng có nhánh, business process engine cho luồng chờ người nhiều ngày. Dùng engine nặng cho luồng đơn giản là tốn nhiều tháng vô ích.
+
+**Thử xem:** ở phần 1, chọn lần lượt ba cách xử lý; nó bắt đầu ở "Giao cho bên sửa lỗi". Ở phần 2, bắt đầu với broker và thẻ hết hạn, rồi chuyển sang mediator, rồi bấm "Đã sửa thẻ: chạy tiếp".
+
+<DemoFrame title="When something fails" titleVi="Khi có gì đó bị lỗi">
+  <SwaEventFailure capEn="Order #4 is the one with the bad phone number; the card in part 2 is expired. In the mediator's plan, step 1 runs Payment and Stock together." capVi="Đơn #4 là đơn có số điện thoại sai; thẻ ở phần 2 đã hết hạn. Trong kế hoạch của mediator, bước 1 chạy Thanh toán và Tồn kho cùng lúc." />
+</DemoFrame>
+
+**Demo cho thấy:** thử lại mãi gửi được 3 đơn và kẹt 5 đơn. Bỏ đi gửi được 7 và mất 1. Bên sửa lỗi gửi đủ 8, với đơn 4 ở cuối. Ở phần 2, broker để Bếp, Tồn kho và Nhắn tin đã xong mà không ai giữ trạng thái. Mediator dừng sau bước 1 và giữ trạng thái, rồi hoàn tất đơn sau khi thẻ được sửa. Tồn kho đã chạy trong bước 1, một việc làm dở mà ai đó phải quyết định.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Mediator**: một thành phần nhận event khởi đầu và bảo từng bên làm gì, từng bước. Nó giữ trạng thái của đơn nên dừng và chạy lại được.
+- **Command flow (luồng lệnh)**: kế hoạch các lệnh mà mediator gửi, theo bước. Các bên trong một bước chạy song song; các bước chạy nối tiếp nhau.
+
+</Concepts>
+
+---
+
+## Event mang theo gì
+
+"Đã có đơn mới" nên mang cả đơn, hay chỉ số đơn?
+
+Cả hai đều được dùng. Event **data-based** mang cả đơn: món, địa chỉ, tổng tiền. Bên nhận hành động ngay, không cần gọi thêm. Nhưng ai đọc nó cũng phụ thuộc vào hình dạng đó, và bản sao có thể lỗi thời: một bản địa chỉ tới muộn có thể ghi đè bản đã sửa, vì khó kiểm soát thời điểm event tới.
+
+Event **key-based** chỉ mang số đơn. Hợp đồng giữ nhỏ, và địa chỉ không còn đi tới mọi bên nhận: chỉ bên nào thật sự cần mới đi hỏi. Cho mỗi bên nhận một hàng đợi riêng cũng không đổi điều này, vì mỗi hàng đợi vẫn giữ cùng một thông điệp với mọi thứ nó mang. Nhưng mọi bên nhận phải hỏi database để lấy chi tiết, và database gánh tải của tất cả.
+
+<SwaPayloadCompare />
+
+Đầu kia của "quá mỏng" là **anemic event (event thiếu máu)**: "hồ sơ đã cập nhật" chỉ có số khách hàng, nên bên nhận không biết cái gì đã đổi. Cách sửa là đưa các trường đã đổi vào, kèm giá trị cũ và mới. Lời khuyên của sách là chọn theo từng event, không chọn một lần cho cả hệ thống.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Data-based vs key-based event**: event mang theo dữ liệu, hoặc event chỉ mang một khóa và để bên nhận tự tra dữ liệu.
+- **Anemic event (event thiếu máu)**: event mỏng tới mức bên nhận không biết chuyện gì đã xảy ra, nên phải hỏi lại.
+
+</Concepts>
+
+---
+
+## Hàng đợi đầy của Slack
+
+Chuyện gì xảy ra khi chính bộ đệm bị đầy?
+
+Đây là một job queue, không phải một thiết kế event-driven đầy đủ. Job queue của Slack chạy những việc quá chậm cho một request web. Nó vẫn cho thấy bộ đệm làm gì, và một sự cố trông ra sao khi không ai chờ cuộc gọi. Nguồn là bài của Slack Engineering năm 2017, cập nhật năm 2020. Bài không nêu ngày hay thời lượng của sự cố; chỉ nói nó xảy ra khoảng một năm trước đó.
+
+Các job nằm trong Redis, nơi lưu dữ liệu trong bộ nhớ. Database chậm đi do tranh chấp tài nguyên, nên job chạy chậm và dồn lại, cho tới khi Redis chạm giới hạn bộ nhớ. Từ đó không thêm job mới được, và mọi hành động phụ thuộc vào queue đều hỏng. Lấy một job ra cũng cần chút bộ nhớ trống, nên queue vẫn kẹt sau khi database hồi phục, và gỡ ra phải làm tay.
+
+<SwaSlackBuffer />
+
+Cách sửa của họ là đặt Kafka, một log bền vững, phía trước Redis. Một service tên Kafkagate ghi từng job vào Kafka. Service thứ hai, JQRelay, chuyển job từ Kafka sang Redis với tốc độ mà người vận hành giảm được, hoặc tạm dừng hẳn, trong khi Kafka giữ phần còn lại. Bài báo cáo hơn 1,4 tỷ job vào những ngày bận nhất, tối đa 33.000 job mỗi giây.
+
+Xử lý lỗi có hình dạng của bên sửa lỗi. Ở hệ thống ban đầu, job lỗi được thử lại một số lần cố định, rồi chuyển vào danh sách lỗi vĩnh viễn để sửa tay.
+
+Như ở mục giờ cao điểm, hàng đợi chỉ là bộ đệm khi còn chỗ. Có bộ đệm bền vững ở trước và một cái van bạn điều khiển được, Kafka giữ được phần dư trong khi người vận hành làm chậm dòng chảy. Mình chưa kiểm tra Slack ngày nay dùng gì.
+
+<LinkCard url="https://slack.engineering/scaling-slacks-job-queue/" title="Scaling Slack's Job Queue" description="Slack Engineering, 2017 (cập nhật 2020): sự cố, Kafkagate, JQRelay và các con số ở trên." />
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Durable buffer (bộ đệm bền vững)**: hàng đợi giữ an toàn các mục của nó (ví dụ trên đĩa) kể cả khi bên phía sau chậm hoặc ngừng.
+- **Backpressure valve (van điều áp)**: cách để người vận hành làm chậm hoặc tạm dừng dòng chảy vào một bên đang quá tải, trong khi bộ đệm giữ phần còn lại.
+
+</Concepts>
+
+---
+
+## Khi nào chọn
+
+Silicon Sandwiches có cần kiểu này không?
+
+Sách chấm event-driven 5 trên 5 cho responsiveness, fault tolerance và evolvability. Simplicity và testability được 2 trên 5, và chi phí ba dấu đô la. Nó có thể chạy thành một khối deploy hoặc nhiều khối (một quantum hoặc nhiều, theo thuật ngữ ở [bài 6](/blog/arch-quantum-scope/): các bên phải scale và hỏng cùng nhau), tùy các bên có dữ liệu riêng hay không. Bạn không đọc được cả luồng ở một chỗ, test phải bao phủ nhiều thứ tự event, và một bước hỏng có thể để đơn làm dở.
+
+<SwaEventPickStyle />
+
+Dùng khi bài toán là phản ứng với những việc đang xảy ra, có việc song song: đấu giá và nhận đơn. Kata đấu giá của sách rất hợp, vì một lượt trả giá là sự việc đã xảy ra. Đừng dùng khi phần lớn việc là hỏi và đáp, hoặc khi thứ tự bước chặt và test dễ là quan trọng nhất.
+
+Với Silicon Sandwiches, chỉ một phần hợp. Báo cho bếp, thanh toán và nhắn tin về một đơn mới hợp với broker. Thu tiền trước khi bếp bắt đầu cần một mediator, hoặc một lời gọi thường. [Bài 8](/blog/arch-monolith-or-distributed/) đã cảnh báo hệ thống phân tán hỏng theo kiểu mới, và broker cũng không ngoại lệ. Muốn dùng event làm nơi lưu dữ liệu, xem [event-sourced-order-view](/blog/event-sourced-order-view/).
+
+---
+
+## Điểm rút ra
+
+- Event là sự việc đã xảy ra và không cần phản hồi; message là mệnh lệnh cho một bên nhận và có thể bị từ chối. Phát lệnh cho nhiều người không biến nó thành event.
+- Với broker, mỗi bên phản ứng và thông báo việc mình làm, nên thêm bên nghe gần như không tốn gì. Cái giá là không ai giữ trạng thái của cả luồng.
+- Broker bất đồng bộ cải thiện responsiveness, không cải thiện tốc độ của việc. Hàng đợi hấp thụ được giờ cao điểm chỉ khi lượng đơn tới còn dưới năng lực.
+- Tính chuyện lỗi từ sớm: giao message hỏng cho bên sửa lỗi, chấp nhận chúng tới muộn, và canh các event lặp vòng.
+- Chọn mediator khi cần thứ tự chặt, chạy lại hoặc trạng thái nhìn thấy được. Chọn broker khi tốc độ và khả năng mở rộng quan trọng nhất.
+
+## Câu hỏi ôn tập
+
+1. "Cả lớp mở trang 145" được hét cho mọi người. Nó có phải event không? (Sự việc hay mệnh lệnh)
+2. Vì sao một bên Tích điểm gia nhập broker mà không bên cũ nào phải sửa? (Chạy tiếp sức)
+3. Ở 120 đơn mỗi phút với 2 trạm bếp, hàng đợi không bao giờ hết. Vì sao? (Vì sao nó nhanh)
+4. Một message hỏng chặn hàng đợi, còn bỏ nó đi thì mất đơn. Bạn làm gì thay vào, và nó tốn gì? (Khi một bước lỗi)
+5. Vì sao mediator chạy lại được đơn sau khi thẻ hết hạn, còn broker thì không? (Một người điều phối ở giữa)
+
+</Vi>
