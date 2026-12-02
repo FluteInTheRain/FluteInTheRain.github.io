@@ -19,6 +19,9 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'arch-characteristics-defining-and-finding': 'human',
   'arch-fitness-functions-governance': 'human',
   'arch-quantum-scope': 'human',
+  'arch-component-based-thinking': 'human',
+  'arch-monolith-or-distributed': 'human',
+  'arch-layered-and-modular-monolith': 'human',
   // Backend series (Python FastAPI): the reader writes and reviews service code
   'backend-http-request-lifecycle': 'code',
   'backend-rest-api-design': 'code',
@@ -123,6 +126,9 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-characteristics-defining-and-finding': 'v2', // 40 questions
   'arch-fitness-functions-governance': 'v2', // 40 questions
   'arch-quantum-scope': 'v2', // 40 questions
+  'arch-component-based-thinking': 'v2', // 40 questions
+  'arch-monolith-or-distributed': 'v2', // 40 questions
+  'arch-layered-and-modular-monolith': 'v2', // 40 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions

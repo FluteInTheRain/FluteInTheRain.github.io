@@ -102,3 +102,7 @@ Visual totals: 2 demos, 7 SVG figures (about 1 per 200-250 words in a 2,500-word
 - Book vs web: the book calls the Actor/Action approach its default; GitLab chose product categories instead. Present this as two ways of starting, not a contradiction.
 - Open questions for Khang: (1) Is GitLab acceptable as the case, or do you want a Shopify/Uber one despite the reuse? (2) Keep the optional second step in Demo 1? (3) Step 3 (your own experience with components) is not collected; no personal story assumed.
 - Hero and ADR screenshot: candidates; licence to be checked in Step 6.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).

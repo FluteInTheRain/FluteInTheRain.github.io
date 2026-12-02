@@ -109,3 +109,7 @@ Prefix `Swa*`; demo logic in `src/components/swa-layered-model.ts` (plain TS, no
 - Numbers: the 80-20 rule is the authors' rule of thumb, not a study; say so.
 - The book rates modular monolith modularity only 2 of 5. State it plainly; avoid sounding like an advert for modules.
 - Step 3 (Khang's own layered/modular experience) not collected; no personal story assumed.
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).

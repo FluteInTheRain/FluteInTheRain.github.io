@@ -99,3 +99,7 @@ Demo model test plan (`node --test`): (a) change-ripple: each of the 4 changes r
 - Use Segment as the one case (recommended), or Deutsch's fallacy history only?
 - Accept 7 own SVG figures plus 2 demos, or drop `SwaFiveDials` to keep post 9 lighter?
 - Post 6 already holds the four-question worksheet; should post 8 link to it only, as proposed?
+
+
+---
+Status 2026-12-02: APPROVED by Khang (case as proposed; other open points follow the recommendation).
