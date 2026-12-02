@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-02 — Series Software Architecture: bài 10–12 (bản nháp)
+
+- **Đã làm:** nhánh `feat/arch-posts-10-12`. Proposal duyệt trong `docs/superpowers/specs/2026-12-02-arch-post-{10,11,12}-proposal.md`. Viết 3 bài `arch-pipeline-and-microkernel` (case Unix pipes, Jenkins kiểm ngắn), `arch-service-based` (case Datadog "unwinding a shared database", vẽ lại Going Green như bài 6 đã hứa), `arch-event-driven-broker-mediator` (case Slack job queue), mỗi bài có 2–3 demo, test model và quiz 40 câu (`human`, v2, 8 câu hình). Reviewer quét bằng Playwright trên dev server, rồi sửa từng bài (16 tổ hợp mỗi bài sạch sau khi sửa). Lỗi đáng nhớ: mô tả bài 12 vượt 180 ký tự làm hỏng build; bài 10 thiếu `cover` nên test ảnh bìa hỏng (đã thêm ảnh đường ống khí gas, CC BY-SA 4.0); hình quiz bị cắt chữ; ví dụ mediator ở bài 12 tự mâu thuẫn với demo; Datadog bị nói quá ("kết thúc bằng database riêng", bài gốc nói không phải lúc nào cũng đúng); đáp án đúng vẫn thường là lựa chọn dài nhất ở bản VI (đã cân lại, đếm bằng script); ảnh bìa bài 11 là ảnh dọc nên đã cắt ngang 16:10; lời hứa của bài 2 và bài 10 về bài 12 đã được giao.
+  - Kiểm: `node --test` 507/507, `npm run build` 212 trang (build bỏ qua bài `draft: true`, nên dùng dev server để kiểm bài nháp).
+- **Ai quyết:** user duyệt 3 case và các điểm nhỏ theo khuyến nghị. AI giữ cả 3 bài ở `draft: true`.
+- **Chưa chốt:** đổi `draft: false` cho bài 10–12 (khi xuất bản bài 11, đổi chữ "Post 11" ở bài 9 thành link `/blog/arch-service-based/`); chưa ai nhìn ảnh bìa (bài 10 đường ống khí gas chỉ hợp lỏng lẻo với chủ đề, bài 11 bản crop từ ảnh dọc, bài 12 nhạc trưởng chỉ dựa vào mô tả Commons) vì công cụ đọc ảnh bị chặn; ảnh trong bài 10 chỉ rộng 310px nên hiển thị tối đa khoảng 320px; trích dẫn McIlroy ở bài 10 đã gọn bớt phần lặp "when it becomes"; alt hình quiz và aria-label vẫn chỉ tiếng Anh ở nhiều chỗ; chữ quiz ở 360px khoảng 7px (mẫu chung cả series). Bài 13–21 chưa viết.
+
 ## 2026-12-02 — Xuất bản bài 7–9 series Software Architecture
 
 - **Đã làm:** `draft: true` → `false` cho `arch-component-based-thinking`, `arch-monolith-or-distributed`, `arch-layered-and-modular-monolith` (PR #98). Series giờ 9/21 bài đã xuất bản, mỗi bài có quiz 40 câu. Build 212 trang (lần đầu build biên dịch cả 3 bài), `node --test` 447/447.

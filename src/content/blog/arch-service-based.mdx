@@ -1,0 +1,485 @@
+---
+title: "Service-based: a few big services, one shared database, and the rules that keep it cheap"
+title_vi: "Service-based: vài service lớn, một database chung, và những quy tắc giữ cho nó rẻ"
+description: "Split one program into a handful of domain services that share a database. See what you gain, what the shared tables cost, and how Datadog is unwinding one at scale."
+description_vi: "Tách một chương trình thành vài domain service dùng chung database. Bài này cho thấy được gì, bảng dùng chung tốn gì, và Datadog đang gỡ một database chung ở quy mô lớn ra sao."
+date: 2026-12-02
+category: "system-design"
+tags: ["software-architecture", "service-based-architecture", "shared-database", "distributed-systems"]
+cover: "../../assets/blog/arch-service-based/food-hall-stalls-crop.jpg"
+cover_alt: "Seating and food stalls inside a food hall"
+draft: true
+sources:
+  - { title: "Fundamentals of Software Architecture (2nd ed.)", author: "Mark Richards, Neal Ford", chapters: "Ch. 14", url: "https://www.oreilly.com/library/view/fundamentals-of-software/9781098175504/" }
+  - { title: "Breaking up a monolith: How we're unwinding a shared database at scale", author: "Fabiana Scala and Tali Gutman, Datadog Engineering (2025-06-17)", url: "https://www.datadoghq.com/blog/engineering/unwinding-shared-database" }
+  - { title: "Mother Road Market interior, Tulsa OK (CC BY 4.0)", author: "G. Edward Johnson, Wikimedia Commons", url: "https://commons.wikimedia.org/wiki/File:Mother_Road_Market_interior_Tulsa_OK_2025-10-22_19-21-08_1.jpg" }
+---
+
+import En from '../../components/mdx/En.astro';
+import Vi from '../../components/mdx/Vi.astro';
+import Callout from '../../components/mdx/Callout.astro';
+import Concepts from '../../components/mdx/Concepts.astro';
+import DemoFrame from '../../components/mdx/DemoFrame.astro';
+import Figure from '../../components/mdx/Figure.astro';
+import SwaServiceBasedFromModules from '../../components/mdx/SwaServiceBasedFromModules.astro';
+import SwaServiceBasedInsideOne from '../../components/mdx/SwaServiceBasedInsideOne.astro';
+import SwaServiceBasedRollback from '../../components/mdx/SwaServiceBasedRollback.astro';
+import SwaServiceBasedGrain from '../../components/mdx/SwaServiceBasedGrain.astro';
+import SwaServiceBasedOneLib from '../../components/mdx/SwaServiceBasedOneLib.astro';
+import SwaServiceBasedSchema from '../../components/mdx/SwaServiceBasedSchema.astro';
+import SwaServiceBasedGoingGreen from '../../components/mdx/SwaServiceBasedGoingGreen.astro';
+import SwaServiceBasedUnwind from '../../components/mdx/SwaServiceBasedUnwind.astro';
+import SwaServiceBasedWarn from '../../components/mdx/SwaServiceBasedWarn.astro';
+import SwaServiceBasedSplitOne from '../../components/mdx/SwaServiceBasedSplitOne.astro';
+import heroFoodHall from '../../assets/blog/arch-service-based/food-hall-stalls-crop.jpg';
+import ddTables from '../../assets/blog/arch-service-based/datadog-tables-chart.png';
+
+<En>
+
+<Figure src={heroFoodHall} alt="The interior of a food hall with seating and food stalls under one roof (Mother Road Market, Tulsa, Oklahoma)" caption="Each stall runs its own menu, and one can close without shutting the others. In this post the stalls are services, and the one storeroom behind them is the database." sourceTitle="Wikimedia Commons: Mother Road Market interior (G. Edward Johnson, CC BY 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Mother_Road_Market_interior_Tulsa_OK_2025-10-22_19-21-08_1.jpg" />
+
+> "Not every portion of an application needs to be microservices."
+> &mdash; *Mark Richards*, in *Fundamentals of Software Architecture*, chapter 14
+
+Silicon Sandwiches, the chain from [post 1](/blog/arch-big-picture/), now has three shops, a delivery partner and eight developers. The ordering program is still one piece, so every release waits for the slowest change. A delivery fix is ready on Monday and ships on Friday, next to a half-finished loyalty feature.
+
+Splitting into dozens of microservices sounds like a bill nobody budgeted. Staying as one program keeps the pain. This post is about the middle road, and it covers four questions:
+
+1. What is a domain service, and what does a module from post 9 become when it ships alone?
+2. What do you keep, and what do you pay, when the services stay big?
+3. Why is the shared database the real design decision?
+4. How do you notice it is time to stop splitting, or to split one piece further?
+
+Datadog gives the warning half of the story. It does not call its design service-based, and its plan moves schemas to their own database instances where a team needs it (the authors say that is not always the right answer), so it is not a showcase of the style. It is a close look at what sharing one database costs once a company grows.
+
+<Callout type="note" title="TL;DR">
+Service-based architecture splits a program into a handful of big domain services, each owning one business area, usually behind one UI and over one shared database. Big services keep a database transaction whole, and each team deploys without waiting for the rest. The price is that a change inside a service redeploys all of that service, and the shared database becomes the place where services collide. Split the schema into areas, give each area its own small library, keep the count near a dozen at most, and split a single service further only when it earns it.
+</Callout>
+
+<Concepts>
+
+- **Domain service**: a program that owns one business area, such as payment, and runs and deploys on its own. It is bigger than a typical microservice and usually contains several components.
+
+</Concepts>
+
+---
+
+## From modules to services
+
+What does a module from post 9 become when it gets its own deploy?
+
+Think of a food hall. Each stall cooks its own menu and can close early without shutting the others. Behind the counters sits one shared storeroom that all of them use.
+
+In [post 9](/blog/arch-layered-and-modular-monolith/), Silicon Sandwiches might have had five modules, `place-order`, `payment`, `kitchen`, `delivery` and `menu`, inside one program. A year later, with three shops and eight developers, give each its own deploy and you have five domain services. Give each its own deploy and you have five domain services. The code hardly changes. The border does: a call that was a function call is now a network call, and [post 8](/blog/arch-monolith-or-distributed/) is about what that adds.
+
+The database stays one. That is the trick of this style: separate programs, one shared set of tables. The book's ratings put it in the middle. Cost is two dollar signs out of five, simplicity and modularity are 3 of 5, and maintainability, testability, deployability and evolvability are 4 of 5.
+
+<SwaServiceBasedFromModules />
+
+How does a request find its service? The screen sends a web request, most often REST, and something has to know which service answers it. The book calls that a service locator: a lookup that lives either in the UI or in a gateway, a front desk that forwards each request to the right place.
+
+How many services is too many? Richards and Ford suggest no more than about 12 when they share one database. That is their rule of thumb, not a study. Every extra service is one more thing to test, deploy and watch, and one more set of connections to the database.
+
+One UI and one database mean one quantum ([post 6](/blog/arch-quantum-scope/)). Split the UI by audience, or add a second database, and you get several.
+
+<Concepts>
+
+- **Service locator**: a lookup that maps a request to the service that handles it. It can sit in the UI or in a gateway.
+- **Gateway**: a single front door in front of the services. It forwards requests and can also check who is calling and record what happened.
+
+</Concepts>
+
+---
+
+## Inside one service
+
+Where does the work of one request happen, and who calls whom?
+
+Take "place an order". The request lands on one entry class inside `PlaceOrder`. That class runs every step: it applies the price rules, reads the menu rows it is allowed to read, saves the order and answers. It does not phone `Payment` or `Kitchen`.
+
+Who starts payment, then? The screen or the gateway. When the order is saved, the UI sends the next request to `Payment`. The rule of thumb that comes with the style is: orchestrate at the UI or gateway, and couple at the database. Services leave data in shared tables for the others to read, instead of calling each other over the network.
+
+<SwaServiceBasedInsideOne />
+
+Inside, a service can be layered or a small modular monolith, as in [post 9](/blog/arch-layered-and-modular-monolith/). The outside shape is the same either way: one front door and one set of rows.
+
+<Concepts>
+
+- **API facade**: the entry class of a service. Every request comes through it, and it runs the steps in order.
+- **Orchestration**: one piece of code running the steps of a request in order. Here it happens inside a service or in the UI, not between services.
+
+</Concepts>
+
+---
+
+## Coarse grain, one transaction
+
+What happens when payment fails halfway through an order?
+
+A customer orders with a card that expired yesterday. The program saves the order, asks for the money and gets a refusal. Inside one service both steps sit in one database transaction, a unit that either fully happens or does not happen at all. The refusal cancels it, and the order row never existed. The book calls that all-or-nothing guarantee ACID.
+
+Now suppose `Order` and `Payment` were two small services. `Order` has already committed its row when `Payment` fails, and nothing rolls it back. You must write a compensating update, code that asks for the order to be cancelled, and then decide what to do when that call fails too.
+
+<SwaServiceBasedRollback />
+
+The price of big services is the other side of the same coin. If order code and payment code live in the same service, a change to how an order total is worked out means retesting and redeploying the payment code too. That is why the book rates testability and deployability 4 of 5 and not 5.
+
+Slice the shop three ways and watch both effects.
+
+**Try this:** keep the change on "Change how an order total is worked out" and the failure on the declined card. Flip between the three layouts and read the numbers. Then pick the kitchen failure.
+
+<DemoFrame title="Slice the shop: what must you redeploy, what can fail halfway?" titleVi="Chia tiệm thành service: phải deploy lại gì, hỏng giữa chừng thì sao?">
+  <SwaServiceBasedGrain />
+</DemoFrame>
+
+**What it shows:** the order-total change redeploys one service in every layout, but what ships with it differs. As one program it ships 7 features that did not change, as three services 3, as six services none. For the declined card, one program and three services roll back, because order and payment share a service. Six services need one compensating update. With the kitchen failure, one program rolls back, three services need one compensating update and six need two.
+
+<Concepts>
+
+- **ACID**: the promise that a database transaction is all-or-nothing. If any step fails, everything inside it is undone.
+- **Compensating update**: code you write yourself to undo a step that another service already saved, because no transaction spans the two services.
+
+</Concepts>
+
+---
+
+## The shared database is the design
+
+If every service reads the same tables, what stops one table change from breaking everyone?
+
+The tempting setup is one library that holds a class for every table, shared by all services. Then any table change means rebuilding that library, and every service that uses it must be changed and redeployed, whether it touches that table or not. The book lists this as an anti-pattern.
+
+The fix is to split the schema into logical areas, say `common`, `customer`, `order`, `kitchen` and `billing`, and give each area its own small library. A change in `billing` now reaches only the services that use `billing`. The `common` library is the exception. Everyone depends on it, so the book suggests locking it in version control so that only the database owners change it. Make the areas as fine as the data allows, as long as each one still has a clear subject.
+
+<SwaServiceBasedOneLib />
+
+Try the same idea on five table changes.
+
+**Try this:** start on "Add a column to the invoice table" with one library for every table, then switch to one library per area. Then pick the order line change, and last the country code change.
+
+<DemoFrame title="Change a table: who gets redeployed?" titleVi="Đổi một bảng: ai phải deploy lại?">
+  <SwaServiceBasedSchema />
+</DemoFrame>
+
+**What it shows:** with one library, every change redeploys all six services. With one library per area, the invoice change redeploys 2 of 6, the order line change 4 of 6, and the country code change still 6 of 6, which is why that area is locked. Areas do not remove the coupling. They shrink it to the services that really share the data.
+
+<Concepts>
+
+- **Logical partition**: a split of one database into named areas of tables, without moving it to separate machines.
+- **Entity library**: a package of classes that mirror table rows. Several services link it so they read the same tables in the same way.
+
+</Concepts>
+
+---
+
+## Going Green, redrawn
+
+How many quanta does the book's Going Green design have, and which services get extra copies?
+
+[Post 6](/blog/arch-quantum-scope/) left one question open: Going Green's internal services share one database, so the internal side is one quantum. Here is that design. The service names and the layout are our own, not the book's.
+
+| Step | Service |
+|---|---|
+| A customer asks for a price from the site or a kiosk | `Quote` |
+| The device arrives | `Receive` |
+| Someone checks its condition | `Assess` |
+| The customer is paid if it works | `Pay` |
+| The customer checks progress | `Track` |
+| The device is recycled or resold | `Recycle` |
+| Periodic reports | `Report` |
+
+<SwaServiceBasedGoingGreen />
+
+The book's reasoning, in four choices. First, only the customer-facing services run several copies. Elasticity is only 2 of 5 and scalability 3, so spend the effort where the load is. Second, the screens are split by audience, so customers have no network path to internal functions. Third, there are two databases in two network zones, with a one-way firewall: internal services may update customer data, and never the reverse. That makes two quanta. The internal side has several services and three screens but one database, so it is one quantum.
+
+Fourth, failures stay small. If `Receive` stops, the other six keep working, because they do not call each other. And `Assess` changes all the time as new device models appear, so a change there stays in one service.
+
+---
+
+## Datadog: one database, many teams
+
+What does a shared database cost once a company grows?
+
+This case is a warning, not an example of the style. Datadog engineers Fabiana Scala and Tali Gutman described it in June 2025. The article does not use the term service-based, and its plan moves schemas to their own database instances where a team needs it. The authors say that is not always the right answer. It does show, with real numbers, what happens when many teams keep their tables in one large Postgres database.
+
+A shared database is the cheap, fast way to start. The authors now list what it costs. Upgrades need coordination with stakeholders across the whole company. A team's schema becomes its API, with no way to know who depends on it. One team's schema change can break another team. Noisy neighbours are hard to predict, and the data can outgrow one machine.
+
+Their plan has three phases.
+
+<SwaServiceBasedUnwind />
+
+Phase 1 is logical separation: a private schema for each data domain, no foreign keys across domains, and access rules on each schema. That is the rule from the previous section, applied late. They created about 30 schemas, and most domains have fewer than a dozen tables. Phase 2 reduces access, so other teams go through proxies and narrower permissions instead of querying tables directly. Phase 3 copies a schema to its own database instance and switches over, where a team needs it. The authors say the write cutover takes less than five seconds.
+
+The dates are theirs: phase 1 ran from Q1 2024 to mid-Q1 2025, and phases 2 and 3 were expected to run through 2026. I did not find what is still shared today, or how many services use the database.
+
+<Figure src={ddTables} alt="Chart of the number of tables in Datadog's shared database from December 2023 to early April 2025, falling from 326 to 257" caption="Tables in the shared database, from 326 in December 2023 to 257 in early April 2025. The authors also report removing more than 70 tables after teams reviewed whether they were still needed." sourceTitle="Datadog Engineering: Breaking up a monolith (Fabiana Scala and Tali Gutman, 2025-06-17)" sourceUrl="https://www.datadoghq.com/blog/engineering/unwinding-shared-database" />
+
+My reading: the first step is cheap on day one and slow later. Naming the areas while the database is small costs a few folders. Doing it for hundreds of tables and many teams took Datadog more than a year, and it was one of three phases running in parallel. That is what a shared database costs when nobody draws the lines early.
+
+---
+
+## Too many calls, too many services
+
+How do you tell the style is wrong, and where do you go next?
+
+Four signs say the boundaries or the style are off. A normal change spans several services. Services call each other often. There are more than about 12 of them. Teams are split by screen, backend and database instead of by business area, so every feature needs three teams.
+
+<SwaServiceBasedWarn />
+
+What then? Do not jump to all-or-nothing. The book calls service-based a stepping stone: keep the style and split only the piece that needs it. In Going Green the candidate is `Assess`, which changes constantly. Break it into one service per device type and leave the other six alone.
+
+<SwaServiceBasedSplitOne />
+
+Be honest about when not to use it. Very high scalability or elasticity needs (elasticity is 2 of 5), workflows that need heavy chatter between services, and work streams that cut across domains all point elsewhere. Post 14 covers microservices.
+
+<Concepts>
+
+- **Stepping stone**: a style you use now with a planned next move. Here, services stay big until one piece proves it needs to be smaller.
+- **Change scope**: how many services one ordinary change touches. A rising scope is the earliest warning sign.
+
+</Concepts>
+
+---
+
+## Key takeaways
+
+- A domain service owns one business area, and a handful of them over one database cost far less than dozens of microservices.
+- Big services keep a transaction whole, and the price is that a change redeploys everything inside that service.
+- Orchestrate at the UI or gateway, not between services, and keep the count near 12 at most (the authors' rule of thumb).
+- Split the schema into logical areas with one small library each, and lock the common one.
+- Datadog shows the bill for sharing a database without drawing lines early: three phases running in parallel, and still going through 2026.
+
+## Review questions
+
+1. A card is refused after the order row is saved. Why does one service roll back and two services need extra code? (Coarse grain, one transaction)
+2. Why would one library of all table classes redeploy every service for a change in `billing`? (The shared database is the design)
+3. Which services of Going Green run several copies, and why not the rest? (Going Green, redrawn)
+4. What is Datadog's first phase, and why does it match this post's schema rule? (Datadog: one database, many teams)
+5. A normal change now touches four services. What do you try before moving to microservices? (Too many calls, too many services)
+
+</En>
+
+<Vi>
+
+<Figure src={heroFoodHall} alt="Bên trong một khu ẩm thực với chỗ ngồi và các quầy đồ ăn dưới cùng một mái nhà (Mother Road Market, Tulsa, Oklahoma)" caption="Mỗi quầy bán thực đơn riêng, và một quầy đóng cửa sớm thì các quầy khác vẫn mở. Trong bài này, quầy là service, còn cái kho chung phía sau là database." sourceTitle="Wikimedia Commons: Mother Road Market interior (G. Edward Johnson, CC BY 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Mother_Road_Market_interior_Tulsa_OK_2025-10-22_19-21-08_1.jpg" />
+
+> "Not every portion of an application needs to be microservices." (Không phải phần nào của ứng dụng cũng cần là microservice.)
+> &mdash; *Mark Richards*, trong *Fundamentals of Software Architecture*, chương 14
+
+Silicon Sandwiches, chuỗi bán sandwich ở [bài 1](/blog/arch-big-picture/), giờ có ba tiệm, một đối tác giao hàng và tám developer. Chương trình đặt hàng vẫn là một khối, nên mỗi lần release phải chờ thay đổi chậm nhất. Bản sửa lỗi giao hàng xong từ thứ Hai, nhưng tới thứ Sáu mới được lên, đi cùng một tính năng tích điểm còn làm dở.
+
+Tách thành hàng chục microservice nghe như một hóa đơn chưa ai tính. Ở nguyên một chương trình thì vẫn đau như cũ. Bài này nói về con đường ở giữa, và trả lời bốn câu hỏi:
+
+1. Domain service là gì, và một module ở bài 9 trở thành gì khi nó tự deploy?
+2. Giữ service ở cỡ lớn thì được gì, mất gì?
+3. Vì sao database dùng chung mới là quyết định thiết kế thật sự?
+4. Làm sao nhận ra đã đến lúc dừng tách, hoặc tách thêm một mảnh?
+
+Datadog đóng vai phần cảnh báo. Họ không gọi thiết kế của mình là service-based, và kế hoạch của họ chuyển các schema sang instance database riêng ở nơi team cần (các tác giả nói đó không phải lúc nào cũng là đáp án đúng), nên đây không phải ví dụ mẫu của kiểu này. Đây là cái nhìn kỹ vào việc dùng chung một database tốn kém thế nào khi công ty lớn lên.
+
+<Callout type="note" title="TL;DR">
+Service-based architecture tách một chương trình thành vài domain service lớn, mỗi service sở hữu một mảng nghiệp vụ, thường dùng chung một UI và một database. Service lớn giữ được trọn một transaction của database, và mỗi team deploy mà không phải chờ team khác. Cái giá là sửa một chỗ trong service thì cả service phải deploy lại, và database dùng chung trở thành nơi các service va vào nhau. Hãy chia schema thành các vùng, cho mỗi vùng một thư viện nhỏ, giữ số service quanh mức một chục là cùng, và chỉ tách thêm một service khi nó xứng đáng.
+</Callout>
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Domain service (service theo nghiệp vụ)**: chương trình sở hữu một mảng nghiệp vụ, như thanh toán, và chạy, deploy riêng. Nó lớn hơn một microservice thông thường và thường chứa nhiều component.
+
+</Concepts>
+
+---
+
+## Từ module thành service
+
+Một module ở bài 9 trở thành gì khi nó có deploy riêng?
+
+Hình dung một khu ẩm thực. Mỗi quầy nấu thực đơn của mình và đóng cửa sớm được mà các quầy khác vẫn bán. Phía sau quầy là một cái kho chung, quầy nào cũng dùng.
+
+Ở [bài 9](/blog/arch-layered-and-modular-monolith/), Silicon Sandwiches có thể đã có năm module, `place-order`, `payment`, `kitchen`, `delivery` và `menu`, nằm trong một chương trình. Một năm sau, với ba tiệm và tám developer, cho mỗi module một lần deploy riêng thì bạn có năm domain service. Code gần như không đổi. Cái đổi là đường biên: lời gọi trước là gọi hàm, giờ là gọi qua network, và [bài 8](/blog/arch-monolith-or-distributed/) nói về cái giá kèm theo.
+
+Database vẫn chỉ có một. Đó là mẹo của kiểu này: các chương trình riêng, một bộ bảng dùng chung. Điểm trong sách xếp nó ở giữa. Chi phí hai trên năm ký hiệu đô la, simplicity và modularity được 3 trên 5, còn maintainability, testability, deployability và evolvability được 4 trên 5.
+
+<SwaServiceBasedFromModules />
+
+Request tìm đúng service bằng cách nào? Màn hình gửi một web request, thường là REST, và phải có thứ gì đó biết service nào trả lời. Sách gọi đó là service locator: một bước tra cứu, nằm trong UI hoặc trong một gateway, tức quầy lễ tân chuyển mỗi request tới đúng chỗ.
+
+Bao nhiêu service là quá nhiều? Richards và Ford gợi ý không quá khoảng 12 khi chúng dùng chung một database. Đó là quy tắc kinh nghiệm của họ, không phải nghiên cứu. Mỗi service thêm vào là thêm một thứ phải test, deploy và theo dõi, và thêm một nhóm kết nối tới database.
+
+Một UI và một database là một quantum ([bài 6](/blog/arch-quantum-scope/)). Tách UI theo đối tượng dùng, hoặc thêm database thứ hai, thì bạn có nhiều quantum.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Service locator (bộ tra cứu service)**: bước ánh xạ một request tới service xử lý nó. Nó có thể nằm trong UI hoặc trong gateway.
+- **Gateway (cổng vào)**: một cửa duy nhất đặt trước các service. Nó chuyển request đi, và còn có thể kiểm tra ai đang gọi và ghi lại chuyện gì đã xảy ra.
+
+</Concepts>
+
+---
+
+## Bên trong một service
+
+Việc của một request diễn ra ở đâu, và ai gọi ai?
+
+Lấy "đặt đơn". Request đáp xuống một class cổng vào nằm trong `PlaceOrder`. Class đó chạy mọi bước: áp quy tắc giá, đọc những dòng menu nó được phép đọc, lưu đơn và trả lời. Nó không gọi `Payment` hay `Kitchen`.
+
+Vậy ai khởi động thanh toán? Màn hình hoặc gateway. Khi đơn đã lưu, UI gửi request tiếp theo tới `Payment`. Quy tắc đi kèm kiểu này là: điều phối ở UI hoặc gateway, còn ghép nối thì ở database. Các service để dữ liệu lại trong bảng dùng chung cho service khác đọc, thay vì gọi nhau qua network.
+
+<SwaServiceBasedInsideOne />
+
+Bên trong, một service có thể là kiểu layered hoặc một modular monolith nhỏ, như ở [bài 9](/blog/arch-layered-and-modular-monolith/). Hình dáng bên ngoài thì như nhau: một cửa vào và một bộ dòng dữ liệu.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **API facade (mặt tiền API)**: class cổng vào của một service. Request nào cũng đi qua nó, và nó chạy các bước theo thứ tự.
+- **Orchestration (điều phối)**: một đoạn code chạy các bước của một request theo thứ tự. Ở đây việc đó nằm trong một service hoặc trong UI, không nằm giữa các service.
+
+</Concepts>
+
+---
+
+## Hạt thô, một transaction
+
+Chuyện gì xảy ra khi thanh toán hỏng giữa chừng một đơn hàng?
+
+Một khách đặt hàng bằng thẻ đã hết hạn từ hôm qua. Chương trình lưu đơn, xin tiền và bị từ chối. Trong một service, cả hai bước nằm trong một transaction của database, một khối hoặc xảy ra trọn vẹn hoặc coi như chưa xảy ra. Lần từ chối hủy cả khối, và dòng đơn chưa từng tồn tại. Sách gọi lời đảm bảo tất cả hoặc không gì cả đó là ACID.
+
+Giờ giả sử `Order` và `Payment` là hai service nhỏ. Khi `Payment` lỗi thì `Order` đã commit dòng của nó rồi, và không ai rollback. Bạn phải tự viết một compensating update (cập nhật bù), tức code yêu cầu hủy đơn, rồi tính tiếp xem làm gì nếu lệnh hủy đó cũng lỗi.
+
+<SwaServiceBasedRollback />
+
+Service lớn có cái giá đi kèm. Nếu code đặt đơn và code thanh toán nằm chung một service, đổi cách tính tổng tiền của đơn nghĩa là phải test và deploy lại cả code thanh toán. Vì vậy sách chấm testability và deployability 4 trên 5 chứ không phải 5.
+
+Hãy chia tiệm theo ba cách và xem cả hai hiệu ứng.
+
+**Thử xem:** giữ thay đổi ở "Đổi cách tính tổng tiền của một đơn" và sự cố ở thẻ bị từ chối. Bật qua lại ba cách chia và đọc các con số. Rồi chọn sự cố ở bếp.
+
+<DemoFrame title="Slice the shop: what must you redeploy, what can fail halfway?" titleVi="Chia tiệm thành service: phải deploy lại gì, hỏng giữa chừng thì sao?">
+  <SwaServiceBasedGrain />
+</DemoFrame>
+
+**Demo cho thấy:** thay đổi tổng tiền làm đúng một service phải deploy lại ở cả ba cách chia, nhưng cái đi kèm thì khác. Một chương trình đưa lên 7 tính năng không đổi, ba service là 3, sáu service là không tính năng nào. Với thẻ bị từ chối, một chương trình và ba service đều rollback được, vì đơn và thanh toán chung một service. Sáu service cần một cập nhật bù. Với sự cố ở bếp, một chương trình rollback, ba service cần một cập nhật bù và sáu service cần hai.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **ACID**: lời hứa rằng một transaction của database là tất cả hoặc không gì cả. Bước nào lỗi thì mọi thứ trong khối bị hoàn tác.
+- **Compensating update (cập nhật bù)**: code bạn tự viết để hoàn tác một bước mà service khác đã lưu, vì không có transaction nào bao trùm cả hai service.
+
+</Concepts>
+
+---
+
+## Database chung mới là thiết kế
+
+Nếu service nào cũng đọc cùng các bảng, cái gì ngăn một thay đổi ở bảng làm hỏng tất cả?
+
+Cách bố trí dễ dãi là một thư viện chứa class cho mọi bảng, cả service dùng chung. Khi đó bảng nào đổi thì phải build lại thư viện, và mọi service dùng nó đều phải sửa rồi deploy lại, dù có đụng tới bảng đó hay không. Sách liệt kê đây là một anti-pattern.
+
+Cách sửa là chia schema thành các vùng logic, ví dụ `common`, `customer`, `order`, `kitchen` và `billing`, rồi cho mỗi vùng một thư viện nhỏ riêng. Một thay đổi ở `billing` giờ chỉ chạm tới các service dùng `billing`. Thư viện `common` là ngoại lệ. Ai cũng phụ thuộc vào nó, nên sách gợi ý khóa nó trong version control để chỉ chủ database mới được sửa. Chia vùng mịn tới mức dữ liệu cho phép, miễn là mỗi vùng vẫn có chủ đề rõ ràng.
+
+<SwaServiceBasedOneLib />
+
+Thử cùng ý tưởng đó trên năm thay đổi bảng.
+
+**Thử xem:** bắt đầu ở "Thêm một cột vào bảng hóa đơn" với một thư viện cho mọi bảng, rồi bật sang mỗi vùng một thư viện. Sau đó chọn thay đổi ở bảng dòng đơn hàng, cuối cùng là bảng mã quốc gia.
+
+<DemoFrame title="Change a table: who gets redeployed?" titleVi="Đổi một bảng: ai phải deploy lại?">
+  <SwaServiceBasedSchema />
+</DemoFrame>
+
+**Demo cho thấy:** với một thư viện, thay đổi nào cũng làm cả sáu service phải deploy lại. Với mỗi vùng một thư viện, thay đổi ở hóa đơn làm 2 trên 6 service phải deploy lại, bảng dòng đơn là 4 trên 6, còn bảng mã quốc gia vẫn là 6 trên 6, vì vậy vùng đó bị khóa. Chia vùng không xóa được sự ghép nối. Nó chỉ thu hẹp sự ghép nối lại trong những service thật sự dùng chung dữ liệu.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Logical partition (vùng logic)**: cách chia một database thành các vùng bảng có tên, mà không chuyển sang máy riêng.
+- **Entity library (thư viện entity)**: gói các class phản chiếu dòng của bảng. Nhiều service cùng nạp nó để đọc cùng các bảng theo cùng một cách.
+
+</Concepts>
+
+---
+
+## Going Green, vẽ lại
+
+Thiết kế Going Green trong sách có bao nhiêu quantum, và service nào được chạy thêm bản?
+
+[Bài 6](/blog/arch-quantum-scope/) để lại một câu hỏi: các service nội bộ của Going Green dùng chung một database, nên phía nội bộ là một quantum. Đây là thiết kế đó. Tên service và cách bố trí hình là của riêng mình, không phải của sách.
+
+| Bước | Service |
+|---|---|
+| Khách hỏi giá từ site hoặc kiosk | `Quote` |
+| Thiết bị được gửi tới | `Receive` |
+| Có người kiểm tra tình trạng máy | `Assess` |
+| Khách được trả tiền nếu máy dùng được | `Pay` |
+| Khách xem tiến độ | `Track` |
+| Máy được tái chế hoặc bán lại | `Recycle` |
+| Báo cáo định kỳ | `Report` |
+
+<SwaServiceBasedGoingGreen />
+
+Lập luận của sách, qua bốn lựa chọn. Một, chỉ những service hướng khách hàng chạy nhiều bản. Elasticity chỉ 2 trên 5 và scalability 3, nên dồn công sức vào nơi có tải. Hai, các màn hình tách theo đối tượng dùng, nên khách không có đường network tới các chức năng nội bộ. Ba, có hai database trong hai vùng mạng, với một tường lửa một chiều: service nội bộ được cập nhật dữ liệu của khách, không bao giờ ngược lại. Vậy là hai quantum. Phía nội bộ có nhiều service và ba màn hình nhưng chỉ một database, nên là một quantum.
+
+Bốn, lỗi được giữ nhỏ. Nếu `Receive` dừng, sáu service còn lại vẫn chạy, vì chúng không gọi nhau. Còn `Assess` đổi liên tục mỗi khi có đời máy mới, nên thay đổi ở đó nằm gọn trong một service.
+
+---
+
+## Datadog: một database, nhiều team
+
+Dùng chung database tốn kém thế nào khi công ty lớn lên?
+
+Ca này là lời cảnh báo, không phải ví dụ mẫu của kiểu kiến trúc. Hai kỹ sư Datadog, Fabiana Scala và Tali Gutman, kể lại vào tháng 6 năm 2025. Bài viết không dùng thuật ngữ service-based, và kế hoạch của họ chuyển các schema sang instance database riêng ở nơi team cần. Các tác giả nói đó không phải lúc nào cũng là đáp án đúng. Nó cho thấy, bằng số thật, chuyện gì xảy ra khi nhiều team để bảng trong một database Postgres lớn.
+
+Dùng chung database là cách bắt đầu nhanh và rẻ. Giờ các tác giả liệt kê những cái giá phải trả. Nâng cấp phải phối hợp với các bên liên quan trên toàn công ty. Schema của một team thành API của nó, mà không ai biết ai phụ thuộc vào nó. Thay đổi schema của team này có thể làm hỏng team khác. Hàng xóm ồn ào (noisy neighbour) khó dự đoán, và dữ liệu có thể lớn hơn một máy.
+
+Kế hoạch của họ có ba giai đoạn.
+
+<SwaServiceBasedUnwind />
+
+Giai đoạn 1 là tách logic: mỗi domain dữ liệu một schema riêng, không khóa ngoại giữa các domain, và quyền truy cập trên từng schema. Đó chính là quy tắc ở mục trước, áp dụng muộn. Họ tạo khoảng 30 schema, và phần lớn domain có chưa tới một chục bảng. Giai đoạn 2 giảm truy cập: các team khác đi qua proxy và quyền hẹp hơn, thay vì truy vấn thẳng vào bảng. Giai đoạn 3 chép một schema sang instance database riêng rồi chuyển hướng, ở nơi team cần. Các tác giả cho biết bước chuyển hướng ghi mất chưa tới năm giây.
+
+Mốc thời gian là của họ: giai đoạn 1 chạy từ Q1 2024 tới giữa Q1 2025, còn giai đoạn 2 và 3 dự kiến chạy tới 2026. Mình không tìm thấy hiện giờ còn gì dùng chung, hay có bao nhiêu service dùng database này.
+
+<Figure src={ddTables} alt="Biểu đồ số bảng trong database dùng chung của Datadog từ tháng 12 năm 2023 đến đầu tháng 4 năm 2025, giảm từ 326 xuống 257" caption="Số bảng trong database dùng chung, từ 326 vào tháng 12 năm 2023 xuống 257 vào đầu tháng 4 năm 2025. Các tác giả còn cho biết đã xóa hơn 70 bảng sau khi các team xem lại xem còn cần hay không." sourceTitle="Datadog Engineering: Breaking up a monolith (Fabiana Scala và Tali Gutman, 2025-06-17)" sourceUrl="https://www.datadoghq.com/blog/engineering/unwinding-shared-database" />
+
+Mình đọc ra thế này: bước đầu rẻ khi làm từ ngày đầu và chậm khi làm muộn. Đặt tên các vùng lúc database còn nhỏ chỉ tốn vài thư mục. Làm cho hàng trăm bảng và nhiều team thì Datadog mất hơn một năm, và đó chỉ là một trong ba giai đoạn chạy song song.
+
+---
+
+## Quá nhiều lời gọi, quá nhiều service
+
+Làm sao biết kiểu này đang sai, và đi tiếp về đâu?
+
+Bốn dấu hiệu cho thấy ranh giới hoặc kiểu kiến trúc đang lệch. Một thay đổi bình thường trải qua nhiều service. Các service gọi nhau thường xuyên. Có hơn khoảng 12 service. Các team chia theo màn hình, backend và database thay vì theo mảng nghiệp vụ, nên tính năng nào cũng cần ba team.
+
+<SwaServiceBasedWarn />
+
+Vậy làm gì? Đừng nhảy sang kiểu tất cả hoặc không gì. Sách gọi service-based là một bậc đệm (stepping stone): giữ kiểu này và chỉ tách mảnh nào cần. Ở Going Green, ứng viên là `Assess`, thứ đổi liên tục. Tách nó thành mỗi loại thiết bị một service và để yên sáu service còn lại.
+
+<SwaServiceBasedSplitOne />
+
+Kiểu này cũng có lúc không hợp. Nhu cầu scalability hoặc elasticity rất cao (elasticity chỉ 2 trên 5), luồng công việc cần các service nói chuyện dày đặc, và các dòng công việc cắt ngang nhiều domain, đều là dấu hiệu nên tìm hướng khác. Bài 14 nói về microservices.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Stepping stone (bậc đệm)**: một kiểu kiến trúc dùng bây giờ, kèm bước đi tiếp đã định. Ở đây, các service giữ nguyên cỡ lớn cho tới khi một mảnh chứng minh nó cần nhỏ hơn.
+- **Change scope (phạm vi thay đổi)**: một thay đổi bình thường đụng tới bao nhiêu service. Phạm vi tăng dần là dấu hiệu cảnh báo sớm nhất.
+
+</Concepts>
+
+---
+
+## Điểm rút ra (Key takeaways)
+
+- Domain service sở hữu một mảng nghiệp vụ, và vài service như vậy trên một database tốn ít hơn nhiều so với hàng chục microservice.
+- Service lớn giữ trọn transaction, và cái giá là một thay đổi làm cả service đó phải deploy lại.
+- Điều phối ở UI hoặc gateway chứ không giữa các service, và giữ số service quanh 12 là cùng (quy tắc kinh nghiệm của các tác giả).
+- Chia schema thành các vùng logic, mỗi vùng một thư viện nhỏ, và khóa vùng common.
+- Datadog cho thấy hóa đơn của việc dùng chung database mà không vạch ranh giới sớm: ba giai đoạn chạy song song, và vẫn đang chạy tới 2026.
+
+## Câu hỏi ôn tập (Review questions)
+
+1. Thẻ bị từ chối sau khi dòng đơn đã lưu. Vì sao một service thì rollback, còn hai service thì cần thêm code? (Hạt thô, một transaction)
+2. Vì sao một thư viện chứa mọi class bảng làm mọi service phải deploy lại khi `billing` đổi? (Database chung mới là thiết kế)
+3. Service nào của Going Green chạy nhiều bản, và vì sao các service còn lại thì không? (Going Green, vẽ lại)
+4. Giai đoạn đầu của Datadog là gì, và vì sao nó khớp với quy tắc schema của bài này? (Datadog: một database, nhiều team)
+5. Một thay đổi bình thường giờ đụng bốn service. Bạn thử gì trước khi chuyển sang microservices? (Quá nhiều lời gọi, quá nhiều service)
+
+</Vi>
