@@ -129,3 +129,7 @@ Build-in rules: EN+VI `aria-label` through sr-only `data-lang` spans; unique svg
 - Quiz size 40 or 20 for a Practice post that is lighter on trade-offs?
 - Hero and zoom photos are title-and-description only: a person must look at each before use (Key West counter, Bellingham aerial, Cambridge diner).
 - The container diagram follows the modular-monolith variant (post 9) and mentions the microkernel in one line: agree?
+
+
+---
+Status 2026-12-02: APPROVED by Khang (Hackney as proposed; no screenshot of Hackney's page (no licence), LinkCard plus own SVG; quiz 40 questions; other open points follow the recommendation).

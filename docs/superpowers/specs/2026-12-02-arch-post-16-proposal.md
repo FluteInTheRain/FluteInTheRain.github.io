@@ -141,3 +141,7 @@ Build-in rules: EN+VI `aria-label` through sr-only `data-lang` spans; unique svg
 - The groundhog photo is playful. Keep it for the Groundhog Day antipattern, or use only the SVG chain?
 - Three demos plus nine SVGs is about 1 visual per 170 words; trim `SwaEmailLink` and `SwaJustifyTwice` if you want the lighter density?
 - Images need a human look before use (title and description only; the groundhog author credit still to read).
+
+
+---
+Status 2026-12-02: APPROVED by Khang (Backstage ADR013/ADR014 as proposed; dates from git history; book's AI caution left out; trim SwaEmailLink and SwaJustifyTwice; other open points follow the recommendation).

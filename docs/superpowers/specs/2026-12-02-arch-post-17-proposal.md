@@ -143,3 +143,7 @@ Build-in rules: EN+VI `aria-label` through sr-only `data-lang` spans; unique svg
 - The storming demo models "group first" by letting the first speaker's number become everyone's. It is a story device with the assumption inside the sentence; keep it that simple, or add a stubborn-voices option?
 - Images need a human look before use (title and description only). The battery photo is square, so it cannot be the cover.
 - Should the post mention fitness-function direction arrows (one sentence, link to post 5) or leave direction out entirely to keep the post shorter?
+
+
+---
+Status 2026-12-02: APPROVED by Khang (Cloudflare Nov 2023 as proposed; keep three demos; one sentence on fitness-function direction linking post 5; other open points follow the recommendation).
