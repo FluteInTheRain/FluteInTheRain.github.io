@@ -207,14 +207,15 @@ export function scoreByLevel(results: { level: Level; correct: boolean }[]): Rec
 
 // ---- applied quizzes: stems and scenarios stand on their own (spec 2026-12-03-uiux-quiz-applied-design.md)
 
-const POST_EN = /\b(the|this) post\b|\bthe article\b/i;
+const POST_EN = /\b(the|this) (post|article)\b/i;
 // `\b` does not see Vietnamese letters such as "ì" as word characters, so use \p{L} lookarounds.
 // "bài toán / bài tập / bài kiểm tra / bài học / bài thi" are everyday words, not the post.
-const POST_VI = /(?<!\p{L})(trong bài|theo bài|bài viết|bài nói|bài khuyên|bài cho rằng)(?!\p{L})(?! (toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
+const POST_VI = /(?<!\p{L})(trong bài|theo bài|bài viết|bài nói|bài khuyên|bài cho rằng|bài này|bài đã|bài đăng)(?!\p{L})(?! (toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
 
 /** true when the text points the reader back at the post ("the post says", "trong bài") */
 export function mentionsPost(text: string): boolean {
-  return POST_EN.test(text) || POST_VI.test(text);
+  const t = text.normalize('NFC');
+  return POST_EN.test(t) || POST_VI.test(t);
 }
 
 /** localStorage key for a quiz's progress; a rewritten quiz (version >= 2) starts fresh */

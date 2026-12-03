@@ -333,7 +333,9 @@ test('quizStorageKey keeps the old key for v1 and versions rewritten quizzes', (
 
 test('mentionsPost catches references to the post in EN and VI, not everyday words', () => {
   for (const t of ['As the post says, spacing groups items', 'This post prefers 16px', 'In the article',
-    'Theo bài, khoảng cách quyết định nhóm', 'Bài khuyên dùng thang', 'Trong bài, tác giả đo', 'Bài viết nói gì']) {
+    'Theo bài, khoảng cách quyết định nhóm', 'Bài khuyên dùng thang', 'Trong bài, tác giả đo', 'Bài viết nói gì',
+    'Bài này cho rằng thang 4px là đủ', 'Như bài đã nói, khoảng trống quyết định nhóm', 'Bài đăng này dùng 16px',
+    'As this article shows, spacing groups items', 'Bài viết nói gì'.normalize('NFD')]) {
     assert.equal(mentionsPost(t), true, t);
   }
   for (const t of ['Trong bài toán này, thẻ rộng 320px', 'Làm bài tập về lưới', 'Một bài kiểm tra người dùng',
