@@ -209,6 +209,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'design-before-you-prompt': 2,
   'finishing-touches-that-make-ui-feel-real': 2,
   'leveling-up-your-design-eye': 2,
+  'typography-is-a-scale-not-a-slider': 2,
 };
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
