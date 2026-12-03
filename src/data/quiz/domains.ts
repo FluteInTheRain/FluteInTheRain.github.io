@@ -214,6 +214,8 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'leveling-up-your-design-eye': 2,
   'typography-is-a-scale-not-a-slider': 2,
   'visual-hierarchy-rank-before-you-style': 2,
+  // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
+  'trade-offs-in-data-systems-architecture': 2,
 };
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
