@@ -207,6 +207,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 2, // pilot, 2026-12-03
   'design-before-you-prompt': 2,
+  'leveling-up-your-design-eye': 2,
 };
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
