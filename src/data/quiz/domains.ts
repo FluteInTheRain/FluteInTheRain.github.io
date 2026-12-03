@@ -206,4 +206,6 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 // (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
 export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 2, // pilot, 2026-12-03
+  // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
+  'trade-offs-in-data-systems-architecture': 2,
 };
