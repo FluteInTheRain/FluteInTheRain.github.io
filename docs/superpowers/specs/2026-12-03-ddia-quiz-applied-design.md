@@ -120,3 +120,34 @@ graded against new questions. The cost: a reader loses saved answers on the sets
 3. Gates per post: `node scripts/quiz/validate.ts` on every changed set, `node --test`, `npm run build`, screenshots
    of every new figure (light EN, light VI, dark VI, 360px).
 4. One PR for the branch; CHANGELOG entry.
+
+## Pilot notes (2026-12-03)
+
+The pilot (`trade-offs`, sets 03 to 08) shipped after two review rounds. Khang read it and called it good enough for now.
+What the review caught, and what the rollout brief must say up front:
+
+- **Same mechanism, different story.** The first set-03 had a credential change silently stop a CDC connector, a slot
+  pin WAL and the disk fill in days. That is the post's Hex case with new names. A new scenario changes the trigger, the
+  shape of the failure and the fix the reader has to find.
+- **Stay inside what the post teaches.** The first set-04 drifted into `hot_standby_feedback` and MVCC bloat, which the
+  post never explains.
+- **The scenario must support the key.** A "steady" job that ran 6 hours of 24 made the keyed answer arguable; a fix sized
+  for the steady rate could never drain a backlog.
+- **Answer length.** The correct option was strictly the longest in 16/25 EN single-answer questions; after fixes, 8/26.
+  Target: at most a third, per language, and the two keys of a multi must not be the two longest options.
+- **`ai` slots need an AI claim** to judge; one question had none.
+- **Card fit.** Code lines over about 60 characters get clipped; VI labels in figures run longer than EN.
+
+Left open from the pilot (Minor): s03q5 key is the longest again (EN 114 vs 109); s04q4 option b in VI repeats "mỗi
+đêm"; s06q4 key e is 11 characters longer than any other EN option.
+
+## Next session: rollout (plan Task 3)
+
+1. New branch `feat/ddia-quiz-applied-rollout` from `main` (this branch is merged; a merged PR does not take new commits).
+2. Recreate the helper scripts from this branch's worktree workspace (`.superpowers/sdd/2026-12-03-ddia-quiz-applied/`:
+   `mp.ts`, `slots.ts`, `longest.ts`, `authoring-brief.md`) if that folder is gone. The brief's last section holds the
+   notes above.
+3. Run Task 3 of `docs/superpowers/plans/2026-12-03-ddia-quiz-applied.md`: 11 posts, 24 sets, one authoring agent per
+   post, then one fact-review agent per post (Opus did well on the pilot), then register each slug in `QUIZ_APPLIED`.
+4. Fix the three pilot Minors above in the same branch.
+5. Gates, screenshots, CHANGELOG, PR (plan Tasks 3 and 4).
