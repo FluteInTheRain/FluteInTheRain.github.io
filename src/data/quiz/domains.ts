@@ -11,6 +11,23 @@
 import type { QuizDomain } from './types';
 
 export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
+  // Software Architecture series (Fundamentals of Software Architecture): architecture is human judgement on trade-offs,
+  // so the second track is `case` (real cases and the book's katas), not AI-output questions (Khang, 2026-12-01)
+  'arch-big-picture': 'human',
+  'arch-thinking-like-an-architect': 'human',
+  'arch-modularity-cohesion-coupling-connascence': 'human',
+  'arch-characteristics-defining-and-finding': 'human',
+  'arch-fitness-functions-governance': 'human',
+  'arch-quantum-scope': 'human',
+  'arch-component-based-thinking': 'human',
+  'arch-monolith-or-distributed': 'human',
+  'arch-layered-and-modular-monolith': 'human',
+  'arch-pipeline-and-microkernel': 'human',
+  'arch-service-based': 'human',
+  'arch-event-driven-broker-mediator': 'human',
+  'arch-space-based-load-spikes': 'human',
+  'arch-soa-and-microservices': 'human',
+  'arch-choosing-a-style-and-patterns': 'human',
   // Backend series (Python FastAPI): the reader writes and reviews service code
   'backend-http-request-lifecycle': 'code',
   'backend-rest-api-design': 'code',
@@ -109,6 +126,21 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
+  'arch-big-picture': 'v2', // 40 questions
+  'arch-thinking-like-an-architect': 'v2', // 40 questions
+  'arch-modularity-cohesion-coupling-connascence': 'v2', // 40 questions
+  'arch-characteristics-defining-and-finding': 'v2', // 40 questions
+  'arch-fitness-functions-governance': 'v2', // 40 questions
+  'arch-quantum-scope': 'v2', // 40 questions
+  'arch-component-based-thinking': 'v2', // 40 questions
+  'arch-monolith-or-distributed': 'v2', // 40 questions
+  'arch-layered-and-modular-monolith': 'v2', // 40 questions
+  'arch-pipeline-and-microkernel': 'v2', // 40 questions
+  'arch-service-based': 'v2', // 40 questions
+  'arch-event-driven-broker-mediator': 'v2', // 40 questions
+  'arch-space-based-load-spikes': 'v2', // 40 questions
+  'arch-soa-and-microservices': 'v2', // 40 questions
+  'arch-choosing-a-style-and-patterns': 'v2', // 40 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions
@@ -171,7 +203,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
 // Their stems and scenarios may not cite the post (quiz.test.ts), and readers' saved progress starts fresh
-// (quizStorageKey). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
+// (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
 export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 2, // pilot, 2026-12-03
 };

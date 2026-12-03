@@ -1,14 +1,21 @@
 // Quiz player: turns the static markup of /blog/<post>/quiz/ into one-question-at-a-time with immediate grading.
 // All logic that can be tested lives in src/utils/quiz.ts; this file only wires it to the DOM.
 
-import { gradeAnswer, loadProgress, quizStorageKey, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
+import { gradeAnswer, loadProgress, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
+import { createPushQueue, fetchAll, loadTimes, saveTimes, type Api } from '../utils/progress-client';
+import { forgetSecret, keyFromFragment, loadSecret } from '../utils/progress-secret';
+import { fromLegacy, winners, type PostProgress } from '../utils/progress-sync';
+import { API_BASE } from './progress-config';
+import { mountSyncPanel } from './sync-panel';
 import type { Level } from '../data/quiz/types';
 
 const root = document.querySelector<HTMLElement>('[data-quiz]');
 
 if (root) {
   const slug = root.dataset.post ?? '';
-  const key = quizStorageKey(slug, Number(root.dataset.version) || 1);
+  // rewritten quizzes keep their progress under a new id (quizProgressId), set by the page
+  const progressId = root.dataset.progress || slug;
+  const key = `quiz:${progressId}`;
   let store: Store | null = null;
   try { store = window.localStorage; } catch { store = null; }
 
@@ -29,7 +36,51 @@ if (root) {
   const optionsOf = (q: HTMLElement) => [...q.querySelectorAll<HTMLButtonElement>('.quiz-opt')];
   const isAnswered = (q: HTMLElement) => Boolean(progress[q.dataset.q ?? '']);
   const setOf = (q: HTMLElement) => q.closest<HTMLElement>('.quiz-set')!;
-  const save = () => saveProgress(store, key, progress);
+  const timesKey = `quiz-at:${progressId}`;
+  const times = loadTimes(store, timesKey);
+  const save = () => { saveProgress(store, key, progress); saveTimes(store, timesKey, times); };
+
+  // ---- sync with the progress Worker: only when the build has an API address and this device has a key
+  let api: Api | null = null;
+  let push: (entries: PostProgress) => Promise<PostProgress | null> = async () => null;
+
+  const panel = mountSyncPanel(root, {
+    store,
+    getKey: () => (API_BASE ? loadSecret(store) : null),
+    onKey: () => { if (connect()) void sync(); },
+    onForget: () => { forgetSecret(store); connect(); },
+    pageUrl: () => location.href,
+  });
+
+  function connect() {
+    const secret = API_BASE ? loadSecret(store) : null;
+    if (!secret) { api = null; push = async () => null; panel.render('none'); return null; }
+    const mine: Api = {
+      base: API_BASE,
+      secret,
+      // no onUnauthorized: a 401 (old Worker still deployed, something in front of it) must never delete the key,
+      // it is the only way back to the data; the request just counts as failed and the status says Offline
+    };
+    api = mine;
+    push = createPushQueue(mine, progressId);
+    panel.render('wait');
+    return mine;
+  }
+
+  /** show the result of a push, unless the connection it belonged to has been replaced since */
+  const afterPush = (mine: Api | null) => (r: PostProgress | null) => { if (api && api === mine) panel.render(r !== null ? 'ok' : 'off'); };
+
+  /** stamp these questions as changed now, save locally, and send them; a removed answer goes as chosen [] */
+  function touch(ids: string[]) {
+    const now = Date.now();
+    const entries: PostProgress = {};
+    for (const id of ids) {
+      times[id] = now;
+      entries[id] = { chosen: progress[id] ?? [], at: now };
+    }
+    save();
+    if (ids.length && api) void push(entries).then(afterPush(api));
+  }
 
   /** "<span en>…</span><span vi>…</span>" built from DOM nodes; the site CSS shows the right one */
   const bilingual = (en: string, vi: string) => {
@@ -149,7 +200,7 @@ if (root) {
 
   function answer(q: HTMLElement, chosen: string[]) {
     progress[q.dataset.q ?? ''] = chosen;
-    save();
+    touch([q.dataset.q ?? '']);
     applyResult(q, chosen);
     updateProgress();
   }
@@ -206,21 +257,24 @@ if (root) {
   root.querySelectorAll('[data-q-next]').forEach((b) => b.addEventListener('click', () => step(1)));
 
   summary.querySelector('[data-retry-wrong]')?.addEventListener('click', () => {
+    const removed: string[] = [];
     questions.forEach((q) => {
       const chosen = progress[q.dataset.q ?? ''];
       if (chosen && !gradeAnswer({ answer: answerOf(q) }, chosen).correct) {
         delete progress[q.dataset.q ?? ''];
+        removed.push(q.dataset.q ?? '');
         resetQuestion(q);
       }
     });
-    save();
+    touch(removed);
     updateProgress();
     show(firstUnanswered(), true);
   });
 
   summary.querySelector('[data-reset]')?.addEventListener('click', () => {
+    const removed = Object.keys(progress);
     progress = {};
-    save();
+    touch(removed);
     questions.forEach(resetQuestion);
     updateProgress();
     show(0, true);
@@ -230,14 +284,52 @@ if (root) {
   root.classList.add('js-quiz');
   progressBox.hidden = false;
   qNavs.forEach((n) => { n.hidden = false; });
-  questions.forEach((q) => {
-    resetQuestion(q);
-    const chosen = progress[q.dataset.q ?? ''];
-    const ids = optionsOf(q).map((o) => o.dataset.opt ?? '');
-    if (chosen && chosen.every((c) => ids.includes(c)) && chosen.length > 0) applyResult(q, chosen);
-    else delete progress[q.dataset.q ?? ''];
-  });
+  /** redraw every question from `progress`; an answer that no longer fits the question's options is dropped */
+  function renderAll() {
+    questions.forEach((q) => {
+      resetQuestion(q);
+      const chosen = progress[q.dataset.q ?? ''];
+      const ids = optionsOf(q).map((o) => o.dataset.opt ?? '');
+      if (chosen && chosen.every((c) => ids.includes(c)) && chosen.length > 0) applyResult(q, chosen);
+      else delete progress[q.dataset.q ?? ''];
+    });
+  }
+
+  /** merge with the server after the first render: newer server answers come in, newer local ones go out */
+  async function sync() {
+    if (!api) return;
+    const all = await fetchAll(api, undefined, progressId);
+    if (!api) return; // the key was dropped meanwhile
+    panel.render(all !== null ? 'ok' : 'off');
+    if (!all) return;
+    const server = all[progressId] ?? {};
+    const incoming = winners(server, fromLegacy(progress, times));
+    if (Object.keys(incoming).length) {
+      for (const [id, e] of Object.entries(incoming)) {
+        times[id] = e.at;
+        if (e.chosen.length) progress[id] = e.chosen;
+        else delete progress[id];
+      }
+      renderAll();
+      save();
+      updateProgress();
+      if (current >= 0) show(current, false);
+      else if (!questions.every(isAnswered)) show(firstUnanswered(), false);
+    }
+    const outgoing = winners(fromLegacy(progress, times), server);
+    if (Object.keys(outgoing).length) void push(outgoing).then(afterPush(api));
+  }
+
+  renderAll();
   updateProgress();
   if (questions.every(isAnswered)) { show(0, false); showSummary(); }
   else show(firstUnanswered(), false);
+  if (API_BASE) {
+    // a link from "Add another device" carries a key in the fragment: always clean the address bar, but only use the
+    // key after the person confirms (a link from someone else would otherwise silently swap this device's key)
+    const fromLink = keyFromFragment(location.hash);
+    if (location.hash.startsWith('#sync=')) history.replaceState(null, '', location.pathname + location.search);
+    if (connect()) void sync();
+    if (fromLink && fromLink !== loadSecret(store)) panel.offer(fromLink, loadSecret(store) !== null);
+  }
 }

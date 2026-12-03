@@ -1,0 +1,483 @@
+---
+title: "Space-based: take the database out of the hot path"
+title_vi: "Space-based: đưa database ra khỏi luồng xử lý chính"
+description: "When thousands of users arrive in minutes, the database becomes the limit. See how memory-based units and data pumps keep going, and what that costs."
+description_vi: "Khi hàng nghìn người đổ vào trong vài phút, database trở thành giới hạn. Bài này cho thấy các unit giữ dữ liệu trong bộ nhớ cùng data pump xử lý ra sao, và cái giá phải trả."
+date: 2026-12-02
+category: "system-design"
+tags: ["software-architecture", "space-based", "caching", "scalability"]
+cover: "../../assets/blog/arch-space-based-load-spikes/auction.jpg"
+cover_alt: "An auctioneer in a suit at the front of a property auction, with a gavel and block"
+draft: true
+sources:
+  - { title: "Fundamentals of Software Architecture (2nd ed.)", author: "Mark Richards, Neal Ford", chapters: "Ch. 16", url: "https://www.oreilly.com/library/view/fundamentals-of-software/9781098175504/" }
+  - { title: "Case Study: Scaling Reservations for the World's Largest Train System, China Railways Corporation", author: "VMware Tanzu Team (2013-11-07)", url: "https://blogs.vmware.com/tanzu/case-study-scaling-reservations-for-the-world-s-largest-train-system-china-railways-corporation/" }
+  - { title: "Bringing Pokémon GO to life on Google Cloud", author: "Luke Stone, Google Cloud (2016-09-30)", url: "https://cloud.google.com/blog/products/containers-kubernetes/bringing-pokemon-go-to-life-on-google-cloud" }
+  - { title: "Housing and Property Auction (CC BY 2.0)", author: "advokatsmart.no, Wikimedia Commons", url: "https://commons.wikimedia.org/wiki/File:Housing_and_Property_Auction.jpg" }
+  - { title: "North 1F entrance of Beijing West Railway Station, 2018-02-01 (CC BY-SA 4.0)", author: "N509FZ, Wikimedia Commons", url: "https://commons.wikimedia.org/wiki/File:North_1F_entrance_of_Beijing_West_Railway_Station_(20180201144216).jpg" }
+---
+
+import En from '../../components/mdx/En.astro';
+import Vi from '../../components/mdx/Vi.astro';
+import Callout from '../../components/mdx/Callout.astro';
+import Concepts from '../../components/mdx/Concepts.astro';
+import DemoFrame from '../../components/mdx/DemoFrame.astro';
+import Figure from '../../components/mdx/Figure.astro';
+import SwaSpaceBasedFunnelDb from '../../components/mdx/SwaSpaceBasedFunnelDb.astro';
+import SwaSpaceBasedUnit from '../../components/mdx/SwaSpaceBasedUnit.astro';
+import SwaSpaceBasedMiddleware from '../../components/mdx/SwaSpaceBasedMiddleware.astro';
+import SwaSpaceBasedPump from '../../components/mdx/SwaSpaceBasedPump.astro';
+import SwaSpaceBasedColdStart from '../../components/mdx/SwaSpaceBasedColdStart.astro';
+import SwaSpaceBasedCollision from '../../components/mdx/SwaSpaceBasedCollision.astro';
+import SwaSpaceBasedCacheChoice from '../../components/mdx/SwaSpaceBasedCacheChoice.astro';
+import SwaSpaceBasedRail from '../../components/mdx/SwaSpaceBasedRail.astro';
+import SwaSpaceBasedPick from '../../components/mdx/SwaSpaceBasedPick.astro';
+import SwaSpaceBasedFunnelDemo from '../../components/mdx/SwaSpaceBasedFunnelDemo.astro';
+import SwaSpaceBasedPumpDemo from '../../components/mdx/SwaSpaceBasedPumpDemo.astro';
+import SwaSpaceBasedCollisionDemo from '../../components/mdx/SwaSpaceBasedCollisionDemo.astro';
+import heroAuction from '../../assets/blog/arch-space-based-load-spikes/auction.jpg';
+import stationCrowd from '../../assets/blog/arch-space-based-load-spikes/beijing-west-crowd.jpg';
+
+<En>
+
+<Figure src={heroAuction} alt="An auctioneer in a suit at the front of a property auction, standing next to a gavel and block, a bunch of keys and a model house" caption="The last minutes of a lot: many bidders, one item. This post is about keeping the system up through them." sourceTitle="Wikimedia Commons: Housing and Property Auction (advokatsmart.no, CC BY 2.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Housing_and_Property_Auction.jpg" />
+
+> "Pokémon GO’s popularity quickly surged player traffic to 50X the initial target, ten times the worst-case estimate."
+> &mdash; *Luke Stone*, Google Cloud blog, 2016
+
+Going, Going, Gone, the auction from [post 1](/blog/arch-big-picture/), has one moment nobody can rehearse. Say lot 88 closes at 20:00 and 30,000 people are watching. All day a few dozen look at it. In the last two minutes thousands bid on it, and every bid must be compared with the current top bid.
+
+Add web servers and nothing gets faster, because every one of them waits for the same database. Space-based architecture removes the database from the part of a request the user waits for, the hot path. This post answers four questions:
+
+1. Why does adding servers stop helping?
+2. What does a unit that carries its own data look like?
+3. How does the database still get every bid, and what can go wrong on the way?
+4. Who should not use this style?
+
+<Callout type="note" title="TL;DR">
+When thousands of users arrive within minutes, the database is the narrow part of the chain, and more web servers do not widen it. Space-based architecture keeps the working data in memory inside many identical processing units, answers each request there, and sends changes to the database later through a data pump. That buys top scores for scalability, elasticity and responsiveness. The price is that two units can briefly disagree, restarts are slow, testing is hard and the bill is high, so it fits only spiky load and data that fits in memory.
+</Callout>
+
+<Concepts>
+
+- **Space-based architecture**: a style where requests are answered from data held in memory inside many identical units, and the database is updated afterwards. The name comes from tuple space, a way for parallel processors to cooperate through shared memory.
+
+</Concepts>
+
+---
+
+## The funnel
+
+Why does adding servers stop helping?
+
+Picture a toll road with twenty lanes that all merge into one booth. Opening more lanes before the booth changes nothing, because every car still passes the booth one at a time. A normal web system is shaped the same way: many web servers, a few app servers, and one database at the bottom.
+
+Say a server finishes 100 bids a second and the database writes 400 a second. Twenty servers can then finish 2,000 bids a second, yet only 400 get through. The rest queue, and adding forty servers does not change that number. A bid is a write: caching helps reads, and a bid has to change data.
+
+Sometimes a bigger database is the answer. Pokémon GO used Google Cloud Datastore as the primary database for its game world, and Google reported many tens of thousands of cores for the game's container cluster. Buying a database that scales out is one fair way to survive a spike. Space-based is for when that is not enough or costs too much.
+
+<SwaSpaceBasedFunnelDb />
+
+**Try this:** the demo starts with 1,200 bids a second, 20 servers and every bid waiting for the database. Drag the servers slider to 40 and watch the bars. Then press "Bids answered from memory". Press "Start over" to return.
+
+<DemoFrame title="Add servers: does it help?" titleVi="Thêm server: có giúp được không?">
+  <SwaSpaceBasedFunnelDemo />
+</DemoFrame>
+
+**What it shows:** at the start, 20 servers could finish 2,000 bids a second but the database lets 400 through, so 48,000 bids are still waiting after 60 seconds. With 40 servers the numbers are the same. Switch to memory and all 1,200 bids a second are finished with nothing waiting, because the database is no longer in the wait.
+
+<Concepts>
+
+- **Hot path**: the part of a request the user waits for. Anything slow on it makes the whole answer slow.
+- **Bottleneck**: the narrowest step in a chain. The chain can never go faster than that step, however wide the others are.
+
+</Concepts>
+
+---
+
+## Units with their own data
+
+What is inside one unit, and why is it enough to answer a bid?
+
+Think of a clerk at the sale room who keeps a photocopy of the lot sheet on the desk. A bid comes in, the clerk checks the sheet, writes the new top bid on it and tells the bidder "accepted". No call to head office is needed. When the sheet changes, the clerk phones the other clerks so their copies match.
+
+A processing unit is that clerk. It holds the bid logic, a copy of the data in memory (the data grid) and an engine that copies changes to other units. Lot 88's top bid is 410. A bid of 420 arrives, the unit checks it against 410 in memory, stores 420 and answers at once. The database has not been touched.
+
+How many units? As many as the crowd needs. The book's auction example starts units as bidding grows, removes them when an auction ends, and keeps one unit in charge of each lot so its bids stay consistent.
+
+<SwaSpaceBasedUnit />
+
+<Concepts>
+
+- **Processing unit**: one self-contained copy of the application with its own data in memory. You run many identical ones.
+- **Data grid**: data held in memory by the units themselves, kept in step with the same data in other units. It replaces a trip to the database.
+- **Replication**: copying every change to the other units that hold the same data.
+
+</Concepts>
+
+---
+
+## The middleware around the units
+
+Who sends a bid to the right unit, and who starts more units when the crowd arrives?
+
+Four helpers stand around the units. A messaging grid receives the requests and decides which unit gets each one, and it remembers sessions. The data grid keeps the same-named caches in step, and it usually lives inside the units. A processing grid is optional: it coordinates a request that needs several units. A deployment manager starts and stops units as the load changes, which in practice is often Kubernetes. The book calls all four the virtualized middleware.
+
+<SwaSpaceBasedMiddleware />
+
+The deployment manager is the one that bites. Starting a unit under load takes time, and during the last two minutes of lot 88 there is none to spare. So the auction starts the extra units before 20:00, guided by the schedule, not by the crowd. The book says the same for concert tickets: start units just before a sale opens.
+
+<Concepts>
+
+- **Virtualized middleware**: the helpers outside the units that route requests, keep data in step and start or stop units.
+- **Deployment manager**: the helper that starts and stops units as the load changes. In practice, often Kubernetes.
+
+</Concepts>
+
+---
+
+## The database trails behind
+
+How does the record still reach the database, and what happens if that path breaks?
+
+Accepted bids still have to be stored for good. Each unit puts every change on a data pump, a queue that carries only what changed: the key, the new value and the action (add, update or delete). A data writer takes changes off the pump and applies them to the database. If you read [post 12](/blog/arch-event-driven-broker-mediator/), a pump is the same kind of buffer, with one job.
+
+The database becomes a system of record that trails behind. For a few seconds after a bid it does not know about it. That is fine as long as the writer keeps up. During a rush it may not, and then the pump grows.
+
+<SwaSpaceBasedPump />
+
+A data reader goes the other way. It is needed only when every copy of a cache is gone, for example after everything restarts, and it sends data back through a reverse pump. While any unit is alive, a new unit copies the cache from it and no database read is needed. After a total loss, units that restart together race for a lock, and the winner loads the data.
+
+<SwaSpaceBasedColdStart />
+
+What if the pump loses a bid? The book's answer is a persistent queue with acknowledgement, which keeps queued bids across a crash and costs some responsiveness. Watch the pump's length: a growing pile is the first sign that the database is falling behind.
+
+**Try this:** the demo starts with 150 bids a second, a writer that applies 100 a second, a 60-second rush and a pump that lives in memory only. Press "Pump keeps its queue on disk" and read the last number. Then drag the writer slider to 150. Press "Start over" to return.
+
+<DemoFrame title="The pump falls behind" titleVi="Pump bị tụt lại phía sau">
+  <SwaSpaceBasedPumpDemo />
+</DemoFrame>
+
+**What it shows:** at the start, 3,000 bids are waiting when the rush ends, the database is 30 seconds behind, and 3,000 bids would be lost in a crash. With the queue on disk that last number is 0. With a writer at 150 a second the pile is 0.
+
+<Concepts>
+
+- **Data pump**: a queue that carries changes from the units to the database. It sends only the key, the new value and the action.
+- **Data writer and reader**: the writer applies changes from the pump to the database. The reader loads data back from the database, only after every copy in memory has been lost.
+- **Pump lag**: how far behind the database is, in bids or seconds. It is the number to watch.
+
+</Concepts>
+
+---
+
+## Two copies, two answers
+
+What happens when two units accept a bid at nearly the same moment?
+
+Unit A takes a bid of 410 on lot 88. Before A's news arrives, unit B takes 405. Each unit now sends its value to the other. A receives 405 and overwrites its 410. B receives 410 and overwrites its 405. The copies disagree, and A has lost the highest bid.
+
+<SwaSpaceBasedCollision />
+
+The book gives a formula for how often this happens. In words: collisions rise with more units sharing the cache, with a faster update rate and with slower replication, and they fall with more rows. The update rate counts twice, so doubling it quadruples the collisions. The book's own inputs are 5 units, 20 updates a second, 50,000 rows and 100 ms to replicate, which come to about 14.4 collisions an hour.
+
+Copying has a cost, so the choice depends on the data. A replicated cache gives every unit the whole data set: fast reads, nothing lost in a crash, and a good fit for small data that rarely changes. A distributed cache splits the data, so each unit holds a share: it stays consistent and holds big, busy data, and a crash loses that unit's share. Choose per kind of data. The lot catalogue is a replicated cache. The live bid on lot 88 belongs to the unit that owns it.
+
+<SwaSpaceBasedCacheChoice />
+
+**Try this:** the demo starts on the book's inputs with every unit taking any bid. Read the collisions an hour and the two copies. Drag the rows slider to 10,000. Then press "One unit owns each lot". Press "Start over" to return.
+
+<DemoFrame title="Two units, two bids" titleVi="Hai unit, hai bid">
+  <SwaSpaceBasedCollisionDemo />
+</DemoFrame>
+
+**What it shows:** at the start, 14.4 collisions an hour, one every 4.2 minutes, and the copies end on 405 and 410. With 10,000 rows it is 72.0 an hour, one every 0.8 minutes. With one unit owning each lot there are 0 collisions on the live bid and both copies end on 410.
+
+<Concepts>
+
+- **Replicated cache**: every unit holds the whole data set. Fast and crash-proof, but updates must reach every copy.
+- **Distributed cache**: the data is split, and each unit holds a share. Consistent and able to hold more, but a crash loses that share.
+- **Collision**: two units change the same row before they hear about each other, so the copies end up different.
+
+</Concepts>
+
+---
+
+## China Railway
+
+Does anyone run a ticket rush on a grid, and what did it change?
+
+The best account I found is China Railways Corporation's online ticket booking, told by the VMware Tanzu team in November 2013. Read it with care: it is hosted by the vendor that sells the grid, and every figure is self-reported. It is a case study, not an independent postmortem.
+
+<Figure src={stationCrowd} alt="Passengers crowding the north entrance of Beijing West Railway Station on the first day of the 2018 Chunyun travel rush" caption="A crowd at Beijing West Railway Station on the first day of the 2018 Chunyun rush. The 2013 account is about the booking system behind crowds like this, not this station." sourceTitle="Wikimedia Commons: North 1F entrance of Beijing West Railway Station (N509FZ, CC BY-SA 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:North_1F_entrance_of_Beijing_West_Railway_Station_(20180201144216).jpg" />
+
+According to the page, holiday booking overloaded the relational database, with outages, booking errors and payment failures. A 2011 project replaced 72 UNIX systems and the database with 10 primary and 10 backup servers running Pivotal GemFire, an in-memory data grid. The grid holds about 2 TB, roughly one month of ticket data, in memory. The team built a pilot in two months, and the system was fully deployed four months later across 5,700 stations.
+
+<SwaSpaceBasedRail />
+
+The page reports a proof-of-concept ticket calculation 50 to 100 times faster and latency of 10 to 100 ms. For load it reports 2.5 million tickets a day on average, and peaks of 40,000 visits a second and 1.4 billion page views a day. It gives two peak ticket figures in the same paragraph: 10 million tickets sold a day, and up to 5 million sold online a day. It does not say how they relate, so I quote both and choose neither.
+
+The page does not describe pumps, writers or how data reaches disk. The idea matches this chapter: ticket data in memory, the database off the hot path. The internals are not shown, and I cannot say whether the design used write-behind pumps.
+
+<Concepts>
+
+- **In-memory data grid (IMDG)**: software that spreads data across the memory of many servers and keeps it available to applications. GemFire is one.
+
+</Concepts>
+
+---
+
+## When to choose it
+
+Does Going, Going, Gone need this style?
+
+Use the rule as a filter. Choose space-based when the load has sharp spikes or a very large steady crowd (the book's rough mark is about 10,000 users at once), the working data fits in memory, and a short disagreement between units is acceptable. Avoid it when the data is large, when reads often go to the database, when units restart a lot, when every answer must agree at once, or when budget and testing time are small.
+
+<SwaSpaceBasedPick />
+
+The book scores it with stars. Scalability, elasticity and responsiveness get 5 of 5, and it is the one style that scores that high on all three. Simplicity and testability get 1, and fault tolerance gets 2. Cost is four dollar signs out of five. Peak-load tests are hard to stage, so some of that testing happens in production.
+
+[Post 12](/blog/arch-event-driven-broker-mediator/) said the auction kata fits event-driven. That still holds, and the two answer different pain. A broker takes load off the parts; a grid takes load off the database. My reading: start with the cheaper one, and add space-based only if the last two minutes of lot 88 still break the database.
+
+If you do, watch two numbers: memory per unit times the number of units, which sets the bill, and pump lag, which shows trouble early ([post 5](/blog/arch-fitness-functions-governance/) is about checking such numbers automatically). The database sits outside the quantum ([post 6](/blog/arch-quantum-scope/)), because nothing synchronous waits for it.
+
+---
+
+## Key takeaways
+
+- When everyone writes to one database, more web servers do not help: the chain is as fast as its narrowest step.
+- A processing unit answers from data in memory, and a data pump carries the change to the database afterwards, so the database leaves the hot path.
+- Two units can accept different bids at nearly the same moment. Replicate small, slow data, and give fast-changing data like a live bid to one owner.
+- The China Railway account shows an in-memory grid replacing a database under holiday load, with two caveats: the vendor tells the story, and the page does not show the pump.
+- The style tops scalability, elasticity and responsiveness and loses on simplicity, testability and cost, so use it only for spiky load and data that fits in memory.
+
+## Review questions
+
+1. Why do 40 servers finish no more bids than 20 when every bid waits for one database? (The funnel)
+2. What does a processing unit hold that lets it answer without the database? (Units with their own data)
+3. Why start units before 20:00 instead of when the crowd arrives? (The middleware around the units)
+4. Units crash while the pump holds 3,000 bids. What decides whether they are lost? (The database trails behind)
+5. Why does the live bid on a lot belong to one unit, while the lot catalogue can be copied everywhere? (Two copies, two answers)
+
+</En>
+
+<Vi>
+
+<Figure src={heroAuction} alt="Một người điều khiển phiên đấu giá mặc vest đứng phía trước phiên đấu giá bất động sản, cạnh búa gõ và đế búa, chùm chìa khóa và một ngôi nhà mô hình" caption="Những phút cuối của một lot: nhiều người đặt giá, một món hàng. Bài này nói về chuyện giữ cho hệ thống không sập qua những phút đó." sourceTitle="Wikimedia Commons: Housing and Property Auction (advokatsmart.no, CC BY 2.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:Housing_and_Property_Auction.jpg" />
+
+> "Pokémon GO’s popularity quickly surged player traffic to 50X the initial target, ten times the worst-case estimate." (Độ nổi tiếng của Pokémon GO nhanh chóng đẩy lượng người chơi lên 50 lần mục tiêu ban đầu, gấp mười lần kịch bản xấu nhất đã tính.)
+> &mdash; *Luke Stone*, blog Google Cloud, 2016
+
+Going, Going, Gone, phiên đấu giá ở [bài 1](/blog/arch-big-picture/), có một khoảnh khắc không ai tập dượt trước được. Giả sử lot 88 đóng lúc 20:00 và 30.000 người đang xem. Cả ngày chỉ có vài chục người ghé qua. Trong hai phút cuối, hàng nghìn người đặt giá cho cùng một món, và mỗi bid phải được so với bid cao nhất lúc đó.
+
+Thêm web server cũng không nhanh hơn, vì server nào cũng chờ cùng một database. Space-based architecture đưa database ra khỏi phần mà người dùng phải chờ trong một request, tức luồng xử lý chính (hot path). Bài này trả lời bốn câu hỏi:
+
+1. Vì sao thêm server thì hết giúp được?
+2. Một unit tự mang theo dữ liệu trông ra sao?
+3. Database vẫn nhận đủ mọi bid bằng cách nào, và có thể hỏng ở đâu trên đường đi?
+4. Ai không nên dùng kiểu này?
+
+<Callout type="note" title="TL;DR">
+Khi hàng nghìn người đổ vào trong vài phút, database là chỗ hẹp nhất của chuỗi xử lý, và thêm web server không làm nó rộng ra. Space-based architecture giữ dữ liệu đang dùng trong bộ nhớ của nhiều processing unit giống hệt nhau, trả lời mỗi request ngay tại đó, rồi gửi thay đổi sang database sau qua một data pump. Nhờ vậy nó đạt điểm tối đa về scalability, elasticity và responsiveness. Cái giá là hai unit có thể lệch nhau trong chốc lát, khởi động lại chậm, khó test và hóa đơn cao, nên nó chỉ hợp với tải có đột biến và dữ liệu nằm vừa trong bộ nhớ.
+</Callout>
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Space-based architecture (kiến trúc dựa trên không gian dùng chung)**: kiểu kiến trúc trả lời request từ dữ liệu nằm trong bộ nhớ của nhiều unit giống nhau, rồi cập nhật database sau. Tên gọi lấy từ tuple space, một cách để nhiều bộ xử lý song song phối hợp qua bộ nhớ chung.
+
+</Concepts>
+
+---
+
+## Cái phễu
+
+Vì sao thêm server thì hết giúp được?
+
+Hình dung một con đường thu phí có hai chục làn, tất cả đổ vào một trạm duy nhất. Mở thêm làn phía trước trạm không đổi gì, vì xe nào cũng phải qua trạm từng chiếc một. Một hệ thống web thông thường có hình dạng y như vậy: nhiều web server, vài app server, và một database ở đáy.
+
+Giả sử một server xong 100 bid mỗi giây và database ghi được 400 bid mỗi giây. Hai mươi server có thể xong 2.000 bid mỗi giây, nhưng chỉ 400 bid lọt qua. Số còn lại xếp hàng, và thêm lên bốn mươi server cũng không làm con số đó nhúc nhích. Một bid là một lần ghi: cache giúp việc đọc, còn bid thì phải đổi dữ liệu.
+
+Có khi lời giải là một database to hơn. Pokémon GO dùng Google Cloud Datastore làm database chính cho thế giới trong game, và Google cho biết cụm container của game được cấp nhiều chục nghìn core. Mua một database mở rộng ngang được là một cách chính đáng để qua cơn đột biến. Space-based dành cho lúc cách đó chưa đủ, hoặc quá đắt.
+
+<SwaSpaceBasedFunnelDb />
+
+**Thử xem:** demo bắt đầu với 1.200 bid mỗi giây, 20 server và mọi bid đều chờ database. Kéo thanh số server lên 40 và nhìn các thanh. Rồi bấm "Bid trả lời từ bộ nhớ". Bấm "Làm lại từ đầu" để quay về.
+
+<DemoFrame title="Add servers: does it help?" titleVi="Thêm server: có giúp được không?">
+  <SwaSpaceBasedFunnelDemo />
+</DemoFrame>
+
+**Demo cho thấy:** lúc đầu, 20 server có thể xong 2.000 bid mỗi giây nhưng database chỉ cho 400 bid đi qua, nên sau 60 giây vẫn còn 48.000 bid đang chờ. Với 40 server thì số liệu y nguyên. Chuyển sang bộ nhớ thì cả 1.200 bid mỗi giây đều xong và không có gì phải chờ, vì database không còn nằm trong phần chờ.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Hot path (luồng xử lý chính)**: phần của một request mà người dùng phải chờ. Chỗ nào chậm trên đó thì cả câu trả lời chậm.
+- **Bottleneck (điểm nghẽn)**: bước hẹp nhất của một chuỗi. Chuỗi không bao giờ nhanh hơn bước đó, các bước khác rộng tới đâu cũng vậy.
+
+</Concepts>
+
+---
+
+## Unit tự mang dữ liệu
+
+Bên trong một unit có gì, và vì sao thế là đủ để trả lời một bid?
+
+Nghĩ tới một nhân viên ở phòng đấu giá, giữ trên bàn một bản photo của bảng thông tin lot. Có bid tới, nhân viên đối chiếu bảng, ghi bid cao nhất mới lên đó rồi nói với người đặt giá "đã nhận". Không cần gọi về trụ sở. Khi bảng đổi, nhân viên gọi cho các đồng nghiệp để bản của họ khớp theo.
+
+Một processing unit chính là nhân viên đó. Nó có logic bid, một bản dữ liệu trong bộ nhớ (data grid) và một bộ máy chép thay đổi sang các unit khác. Bid cao nhất của lot 88 đang là 410. Một bid 420 tới, unit so với 410 trong bộ nhớ, lưu 420 và trả lời ngay. Database chưa hề bị đụng tới.
+
+Cần bao nhiêu unit? Bấy nhiêu tùy đám đông. Ví dụ phiên đấu giá của sách bật thêm unit khi lượng bid tăng, gỡ chúng khi một phiên kết thúc, và cho mỗi lot một unit phụ trách để bid của lot đó luôn nhất quán.
+
+<SwaSpaceBasedUnit />
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Processing unit (đơn vị xử lý)**: một bản ứng dụng khép kín có dữ liệu riêng trong bộ nhớ. Bạn chạy nhiều bản giống hệt nhau.
+- **Data grid (lưới dữ liệu)**: dữ liệu do chính các unit giữ trong bộ nhớ, luôn khớp với dữ liệu cùng loại ở các unit khác. Nó thay cho một chuyến đi tới database.
+- **Replication (sao chép)**: chép mọi thay đổi sang các unit khác đang giữ cùng dữ liệu.
+
+</Concepts>
+
+---
+
+## Lớp middleware quanh unit
+
+Ai chuyển một bid tới đúng unit, và ai bật thêm unit khi đám đông kéo tới?
+
+Bốn thành phần phụ đứng quanh các unit. Messaging grid nhận request, quyết định unit nào xử lý từng cái, và nhớ các phiên đăng nhập. Data grid giữ các cache cùng tên khớp nhau, và thường nằm ngay trong unit. Processing grid là tùy chọn: nó điều phối một request cần nhiều unit cùng làm. Deployment manager bật và tắt unit theo mức tải, và trong thực tế thường là Kubernetes. Sách gọi cả bốn là virtualized middleware.
+
+<SwaSpaceBasedMiddleware />
+
+Deployment manager là cái dễ gây đau nhất. Bật một unit lúc đang quá tải mất thời gian, mà trong hai phút cuối của lot 88 thì không còn thời gian dư. Nên phiên đấu giá bật thêm unit trước 20:00, theo lịch, không đợi đám đông. Sách nói đúng ý này về vé hòa nhạc: bật unit ngay trước giờ mở bán.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Virtualized middleware (lớp trung gian ảo hóa)**: các thành phần nằm ngoài unit, làm việc điều hướng request, giữ dữ liệu khớp nhau và bật tắt unit.
+- **Deployment manager (bộ quản lý triển khai)**: thành phần bật và tắt unit theo mức tải. Trong thực tế thường là Kubernetes.
+
+</Concepts>
+
+---
+
+## Database theo sau
+
+Bản ghi vẫn tới được database bằng cách nào, và chuyện gì xảy ra nếu đường đó đứt?
+
+Các bid đã nhận vẫn phải được lưu lâu dài. Mỗi unit đặt từng thay đổi lên một data pump, một hàng đợi chỉ chở phần đã đổi: khóa, giá trị mới và hành động (thêm, sửa hoặc xóa). Một data writer lấy thay đổi khỏi pump và áp vào database. Nếu bạn đã đọc [bài 12](/blog/arch-event-driven-broker-mediator/), pump là một loại bộ đệm giống vậy, chỉ làm một việc.
+
+Database trở thành một nơi lưu bản ghi chính thức nhưng đến chậm hơn. Vài giây sau một bid, nó chưa biết gì về bid đó. Không sao, miễn là writer theo kịp. Trong lúc cao điểm có thể nó không theo kịp, và khi đó pump dài ra.
+
+<SwaSpaceBasedPump />
+
+Data reader đi chiều ngược lại. Nó chỉ cần khi mọi bản sao của một cache đã mất hết, chẳng hạn sau khi tất cả khởi động lại, và nó gửi dữ liệu về qua một pump ngược. Khi còn bất kỳ unit nào sống, unit mới chép cache từ nó và không cần đọc database. Sau một lần mất sạch, các unit khởi động cùng lúc tranh nhau một khóa, và unit thắng sẽ nạp dữ liệu.
+
+<SwaSpaceBasedColdStart />
+
+Nếu pump làm rơi một bid thì sao? Câu trả lời của sách là một hàng đợi bền (persistent) có xác nhận, giữ lại các bid đang xếp hàng qua một lần sập và đổi lại hơi chậm phản hồi. Hãy theo dõi độ dài của pump: đống bid ngày một dài là dấu hiệu đầu tiên cho thấy database đang tụt lại.
+
+**Thử xem:** demo bắt đầu với 150 bid mỗi giây, writer áp được 100 bid mỗi giây, đợt cao điểm kéo dài 60 giây và pump chỉ sống trong bộ nhớ. Bấm "Pump giữ hàng đợi trên đĩa" và đọc con số cuối. Rồi kéo thanh writer lên 150. Bấm "Làm lại từ đầu" để quay về.
+
+<DemoFrame title="The pump falls behind" titleVi="Pump bị tụt lại phía sau">
+  <SwaSpaceBasedPumpDemo />
+</DemoFrame>
+
+**Demo cho thấy:** lúc đầu, có 3.000 bid đang chờ khi cao điểm kết thúc, database chậm 30 giây, và 3.000 bid sẽ mất nếu sập. Khi hàng đợi nằm trên đĩa, con số cuối là 0. Khi writer là 150 mỗi giây thì đống bid là 0.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Data pump (ống dữ liệu)**: hàng đợi chở thay đổi từ các unit sang database. Nó chỉ gửi khóa, giá trị mới và hành động.
+- **Data writer và reader**: writer áp thay đổi từ pump vào database. Reader nạp dữ liệu ngược từ database, và chỉ khi mọi bản sao trong bộ nhớ đã mất.
+- **Pump lag (độ trễ của pump)**: database đang chậm bao xa, tính bằng số bid hoặc số giây. Đây là con số cần theo dõi.
+
+</Concepts>
+
+---
+
+## Hai bản sao, hai đáp án
+
+Chuyện gì xảy ra khi hai unit nhận bid gần như cùng lúc?
+
+Unit A nhận bid 410 cho lot 88. Trước khi tin của A tới nơi, unit B nhận 405. Mỗi unit gửi giá trị của mình cho unit kia. A nhận 405 và ghi đè 410 của nó. B nhận 410 và ghi đè 405 của nó. Hai bản sao lệch nhau, và A đã mất bid cao nhất.
+
+<SwaSpaceBasedCollision />
+
+Sách đưa ra một công thức cho tần suất việc này xảy ra. Nói bằng lời: va chạm tăng khi có nhiều unit dùng chung cache hơn, khi cập nhật nhanh hơn và khi sao chép chậm hơn, và giảm khi có nhiều dòng hơn. Tốc độ cập nhật được tính hai lần, nên nhân đôi nó thì va chạm gấp bốn. Đầu vào mẫu của sách là 5 unit, 20 lần cập nhật mỗi giây, 50.000 dòng và 100 ms để sao chép, ra khoảng 14,4 va chạm mỗi giờ.
+
+Chép dữ liệu khắp nơi có cái giá của nó, nên phải chọn theo loại dữ liệu. Replicated cache cho mỗi unit cả bộ dữ liệu: đọc nhanh, sập không mất gì, hợp với dữ liệu nhỏ ít khi đổi. Distributed cache chia dữ liệu, mỗi unit giữ một phần: nó nhất quán và chứa được dữ liệu lớn, bận, còn sập thì mất phần của unit đó. Hãy chọn theo từng loại dữ liệu. Danh mục lot dùng replicated cache. Bid đang chạy của lot 88 thuộc về unit sở hữu nó.
+
+<SwaSpaceBasedCacheChoice />
+
+**Thử xem:** demo bắt đầu với đầu vào mẫu của sách, unit nào cũng nhận bid. Đọc số va chạm mỗi giờ và hai bản sao. Kéo thanh số dòng xuống 10.000. Rồi bấm "Mỗi lot một unit sở hữu". Bấm "Làm lại từ đầu" để quay về.
+
+<DemoFrame title="Two units, two bids" titleVi="Hai unit, hai bid">
+  <SwaSpaceBasedCollisionDemo />
+</DemoFrame>
+
+**Demo cho thấy:** lúc đầu là 14,4 va chạm mỗi giờ, cứ 4,2 phút một lần, và hai bản sao kết thúc ở 405 và 410. Với 10.000 dòng thì là 72,0 mỗi giờ, cứ 0,8 phút một lần. Khi mỗi lot có một unit sở hữu thì có 0 va chạm trên bid đang chạy và cả hai bản sao cùng dừng ở 410.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **Replicated cache (cache nhân bản)**: mỗi unit giữ cả bộ dữ liệu. Nhanh và chịu sập tốt, nhưng cập nhật phải tới được mọi bản.
+- **Distributed cache (cache phân tán)**: dữ liệu được chia, mỗi unit giữ một phần. Nhất quán và chứa được nhiều hơn, nhưng sập thì mất phần đó.
+- **Collision (va chạm)**: hai unit sửa cùng một dòng trước khi nghe tin của nhau, nên các bản sao cuối cùng khác nhau.
+
+</Concepts>
+
+---
+
+## Đường sắt Trung Quốc
+
+Có ai chạy một đợt bán vé dồn dập trên một grid không, và nó đổi được gì?
+
+Bản kể tốt nhất mình tìm được là hệ thống đặt vé trực tuyến của China Railways Corporation, do nhóm VMware Tanzu kể lại vào tháng 11 năm 2013. Đọc nó cho cẩn thận: bài nằm trên trang của chính hãng bán grid đó, và mọi con số đều do họ tự báo cáo. Đây là một case study, không phải bản phân tích sự cố độc lập.
+
+<Figure src={stationCrowd} alt="Hành khách chen chúc ở cửa phía bắc ga Bắc Kinh Tây vào ngày đầu của đợt Xuân vận 2018" caption="Đám đông ở ga Bắc Kinh Tây vào ngày đầu của đợt Xuân vận 2018. Bài năm 2013 nói về hệ thống đặt vé đứng sau những đám đông như thế này, không phải nhà ga này." sourceTitle="Wikimedia Commons: North 1F entrance of Beijing West Railway Station (N509FZ, CC BY-SA 4.0)" sourceUrl="https://commons.wikimedia.org/wiki/File:North_1F_entrance_of_Beijing_West_Railway_Station_(20180201144216).jpg" />
+
+Theo trang đó, việc đặt vé dịp lễ làm relational database quá tải, gây ra sập hệ thống, lỗi đặt vé và lỗi thanh toán. Một dự án năm 2011 thay 72 hệ thống UNIX cùng database bằng 10 server chính và 10 server dự phòng chạy Pivotal GemFire, một in-memory data grid. Grid giữ khoảng 2 TB trong bộ nhớ, tương đương chừng một tháng dữ liệu vé. Nhóm dựng bản thử trong hai tháng, và bốn tháng sau hệ thống được triển khai đầy đủ tại 5.700 nhà ga.
+
+<SwaSpaceBasedRail />
+
+Trang đó báo cáo phép tính vé trong bản thử nhanh hơn 50 đến 100 lần và độ trễ nằm trong khoảng 10 đến 100 ms. Về tải, họ báo trung bình 2,5 triệu vé mỗi ngày, và đỉnh là 40.000 lượt truy cập mỗi giây cùng 1,4 tỷ lượt xem trang mỗi ngày. Trang đưa hai con số đỉnh về vé trong cùng một đoạn: 10 triệu vé bán mỗi ngày, và tới 5 triệu vé bán trực tuyến mỗi ngày. Trang không giải thích hai số liên quan nhau thế nào, nên mình trích cả hai và không chọn số nào.
+
+Trang không mô tả pump, writer hay cách dữ liệu xuống đĩa. Ý tưởng khớp với chương này: dữ liệu vé nằm trong bộ nhớ, database rời khỏi luồng xử lý chính. Phần bên trong thì không được cho xem, và mình không thể nói thiết kế đó có dùng pump ghi sau (write-behind) hay không.
+
+<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
+
+- **In-memory data grid (lưới dữ liệu trong bộ nhớ, IMDG)**: phần mềm trải dữ liệu ra bộ nhớ của nhiều server và giữ nó sẵn cho ứng dụng dùng. GemFire là một ví dụ.
+
+</Concepts>
+
+---
+
+## Khi nào chọn
+
+Going, Going, Gone có cần kiểu này không?
+
+Dùng quy tắc này như một cái lọc. Chọn space-based khi tải có đột biến mạnh hoặc đám đông ổn định rất lớn (mốc thô của sách là khoảng 10.000 người dùng cùng lúc), dữ liệu đang dùng nằm vừa trong bộ nhớ, và chấp nhận được chuyện các unit lệch nhau trong chốc lát. Tránh nó khi dữ liệu lớn, khi các lượt đọc thường xuyên đi vào database, khi unit hay khởi động lại, khi mọi câu trả lời phải khớp nhau ngay, hoặc khi ngân sách và thời gian test eo hẹp.
+
+<SwaSpaceBasedPick />
+
+Sách chấm nó bằng sao. Scalability, elasticity và responsiveness đều 5 trên 5, và đó là kiểu duy nhất đạt cao như vậy ở cả ba. Simplicity và testability được 1, fault tolerance được 2. Chi phí là bốn trên năm ký hiệu đô la. Rất khó dựng một bài test tải đỉnh, nên một phần việc test đó diễn ra ở production.
+
+[Bài 12](/blog/arch-event-driven-broker-mediator/) đã nói phiên đấu giá hợp với event-driven. Điều đó vẫn đúng, và hai kiểu giải hai nỗi đau khác nhau. Broker gỡ tải khỏi các bộ phận; grid gỡ tải khỏi database. Cách mình nhìn: bắt đầu bằng cái rẻ hơn, và chỉ thêm space-based nếu hai phút cuối của lot 88 vẫn làm database gục.
+
+Nếu đã dùng thì theo dõi hai con số: bộ nhớ của mỗi unit nhân với số unit, thứ quyết định hóa đơn, và pump lag, thứ báo hiệu rắc rối từ sớm ([bài 5](/blog/arch-fitness-functions-governance/) nói về việc kiểm các con số kiểu này một cách tự động). Database nằm ngoài quantum ([bài 6](/blog/arch-quantum-scope/)), vì không có gì đồng bộ phải chờ nó.
+
+---
+
+## Điểm rút ra (Key takeaways)
+
+- Khi mọi người cùng ghi vào một database, thêm web server không giúp được gì: chuỗi chạy nhanh bằng bước hẹp nhất của nó.
+- Một processing unit trả lời từ dữ liệu trong bộ nhớ, và data pump chuyển thay đổi sang database sau đó, nên database rời khỏi luồng xử lý chính.
+- Hai unit có thể nhận hai bid khác nhau gần như cùng lúc. Hãy nhân bản dữ liệu nhỏ, đổi chậm, và giao dữ liệu đổi nhanh như bid đang chạy cho một chủ duy nhất.
+- Bản kể của China Railway cho thấy một in-memory grid thay database dưới tải ngày lễ, với hai lưu ý: hãng bán grid là người kể, và trang nguồn không cho thấy pump.
+- Kiểu này đứng đầu về scalability, elasticity và responsiveness, và thua về simplicity, testability và chi phí, nên chỉ dùng cho tải đột biến và dữ liệu nằm vừa trong bộ nhớ.
+
+## Câu hỏi ôn tập (Review questions)
+
+1. Vì sao 40 server xong không nhiều bid hơn 20 server khi mọi bid đều chờ một database? (Cái phễu)
+2. Một processing unit giữ gì để trả lời được mà không cần database? (Unit tự mang dữ liệu)
+3. Vì sao bật unit trước 20:00 thay vì khi đám đông tới? (Lớp middleware quanh unit)
+4. Các unit sập khi pump đang giữ 3.000 bid. Cái gì quyết định chúng mất hay không? (Database theo sau)
+5. Vì sao bid đang chạy của một lot thuộc về một unit, trong khi danh mục lot có thể chép khắp nơi? (Hai bản sao, hai đáp án)
+
+</Vi>

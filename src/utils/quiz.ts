@@ -218,9 +218,13 @@ export function mentionsPost(text: string): boolean {
   return POST_EN.test(t) || POST_VI.test(t);
 }
 
-/** localStorage key for a quiz's progress; a rewritten quiz (version >= 2) starts fresh */
-export function quizStorageKey(slug: string, version?: number): string {
-  return !version || version <= 1 ? `quiz:${slug}` : `quiz:${slug}:v${version}`;
+/**
+ * id a quiz's progress is stored and synced under (localStorage `quiz:<id>` / `quiz-at:<id>`, the progress Worker,
+ * the series page counts). v1 keeps the slug; a rewritten quiz (version >= 2) gets `<slug>--v<n>`, so old answers
+ * are never graded against new questions. Only [a-z0-9-] so the Worker accepts it.
+ */
+export function quizProgressId(slug: string, version?: number): string {
+  return !version || version <= 1 ? slug : `${slug}--v${version}`;
 }
 
 // ---- progress in localStorage (a convenience only: never throws)

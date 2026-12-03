@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   validateSet, orderSets, shuffleOptions, gradeAnswer, scoreByLevel,
-  loadProgress, saveProgress, headingSlugPairs, englishAnchors, quizStorageKey, mentionsPost, type Store,
+  loadProgress, saveProgress, headingSlugPairs, englishAnchors, quizProgressId, mentionsPost, type Store,
 } from './quiz.ts';
 import type { QuizSet, QuizQuestion, Level, Track, QuizDomain } from '../data/quiz/types.ts';
 import { QUIZ_DOMAIN, QUIZ_MATRIX, QUIZ_APPLIED } from '../data/quiz/domains.ts';
@@ -325,10 +325,12 @@ for (const size of [40, 20] as const) {
 
 // ---- applied quizzes (spec docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md)
 
-test('quizStorageKey keeps the old key for v1 and versions rewritten quizzes', () => {
-  assert.equal(quizStorageKey('spacing-is-a-system'), 'quiz:spacing-is-a-system');
-  assert.equal(quizStorageKey('spacing-is-a-system', 1), 'quiz:spacing-is-a-system');
-  assert.equal(quizStorageKey('spacing-is-a-system', 2), 'quiz:spacing-is-a-system:v2');
+test('quizProgressId keeps the slug for v1 and versions rewritten quizzes in a server-safe form', () => {
+  assert.equal(quizProgressId('spacing-is-a-system'), 'spacing-is-a-system');
+  assert.equal(quizProgressId('spacing-is-a-system', 1), 'spacing-is-a-system');
+  assert.equal(quizProgressId('spacing-is-a-system', 2), 'spacing-is-a-system--v2');
+  // the progress Worker only stores ids matching its SLUG_PATTERN
+  assert.match(quizProgressId('spacing-is-a-system', 2), /^[a-z0-9-]{1,100}$/);
 });
 
 test('mentionsPost catches references to the post in EN and VI, not everyday words', () => {
