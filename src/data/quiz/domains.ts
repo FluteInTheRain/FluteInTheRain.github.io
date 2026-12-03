@@ -208,6 +208,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 2, // pilot, 2026-12-03
   'design-before-you-prompt': 2,
   'finishing-touches-that-make-ui-feel-real': 2,
+  'images-need-containers-not-hope': 2,
   'leveling-up-your-design-eye': 2,
   'typography-is-a-scale-not-a-slider': 2,
 };
