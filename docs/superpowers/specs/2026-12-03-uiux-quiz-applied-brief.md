@@ -143,8 +143,8 @@ about 600 wide, text 13px+. Colours only from CSS tokens that exist in `src/styl
 real value. Light and dark both correct. Bilingual labels via `<tspan data-lang-en>` / `<tspan data-lang-vi>`. Write
 `{`/`}` in SVG text as `&#123;`/`&#125;`. A figure must not print or point at the answer; `alt` is neutral.
 
-Look at your figures: a dev server runs on port 4391 (the lead started it; do not start another).
-`node scripts/quiz/shot.mjs 4391 <slug> set-NN <scratch>/shots` writes light EN, light VI and dark VI PNGs; read them.
+Look at your figures: a dev server runs on port 4392 (the lead started it; do not start another).
+`node scripts/quiz/shot.mjs 4392 <slug> set-NN <scratch>/shots` writes light EN, light VI and dark VI PNGs; read them.
 
 ## Check before you report
 
