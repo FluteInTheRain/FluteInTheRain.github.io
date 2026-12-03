@@ -58,6 +58,8 @@ node -e "import('./src/utils/quiz.ts').then(m=>{for(const f of require('fs').rea
 - Passes (UI words are fine): "The post title sits 8px above the excerpt", "A blog post card has 12px padding",
   "post-launch review", "Thẻ bài viết trên blog có padding 12px", "Theo bài báo của Nielsen Norman Group",
   "một bài nói chuyện ở hội thảo", "Trong bài toán này…".
+- Still caught although harmless, so reword: "this post card / this post title" (write "the card", "a post card"),
+  "bài đăng" (write "bài viết trên mạng xã hội" or "tin đăng"), "thẻ bài này" (write "thẻ này").
 - Do not ask what "the post prefers" even in words the guard misses. Explanations point back to the post through
   `reread` only.
 
