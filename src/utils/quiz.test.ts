@@ -357,7 +357,8 @@ test('mentionsPost catches references to the post in EN and VI, not everyday wor
   for (const t of ['Trong bài toán này, thẻ rộng 320px', 'Làm bài tập về lưới', 'Một bài kiểm tra người dùng',
     'A blog post card has 12px padding', 'Post the form twice', 'The post title sits 8px above the excerpt',
     'The post-launch review found 3 issues', 'Thẻ bài viết trên blog có padding 12px', 'Theo bài báo của Nielsen Norman Group',
-    'Một bài nói chuyện ở hội thảo', 'Trong bài\u00a0toán này, thẻ rộng 320px']) {
+    'Một bài nói chuyện ở hội thảo', 'Trong bài\u00a0toán này, thẻ rộng 320px',
+    'Mỗi người dùng có các bài đăng mới nhất', 'Worker thấy bài đăng của Alice trước sự kiện hủy kết bạn']) {
     assert.equal(mentionsPost(t), false, t);
   }
 });

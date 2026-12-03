@@ -151,3 +151,11 @@ Left open from the pilot (Minor): s03q5 key is the longest again (EN 114 vs 109)
    post, then one fact-review agent per post (Opus did well on the pilot), then register each slug in `QUIZ_APPLIED`.
 4. Fix the three pilot Minors above in the same branch.
 5. Gates, screenshots, CHANGELOG, PR (plan Tasks 3 and 4).
+
+## Rollout notes (2026-12-03)
+
+Done on `feat/ddia-quiz-applied-rollout`: the 24 remaining sets, all kind A, every post registered in `QUIZ_APPLIED`.
+The fact reviewer flagged 10 of 11 first drafts as the post's case renamed, even with the pilot lessons in the brief.
+What fixed them fastest: a scenario where the post's own fix is the wrong answer (copying at write time for a watchlist,
+an expiry job that skips `modified_at` so no poll interval helps, a scan that is enough at launch). Figures: `DiagramIcon`
+takes its centre, so place icons at box corner + (size/2 + 8), not at the corner.
