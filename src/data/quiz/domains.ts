@@ -207,6 +207,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 2, // pilot, 2026-12-03
   'color-is-a-palette-not-a-picker': 2,
+  'depth-is-light-not-drop-shadow': 2,
   'design-before-you-prompt': 2,
   'finishing-touches-that-make-ui-feel-real': 2,
   'images-need-containers-not-hope': 2,
