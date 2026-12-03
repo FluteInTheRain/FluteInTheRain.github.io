@@ -1,14 +1,14 @@
 // Quiz player: turns the static markup of /blog/<post>/quiz/ into one-question-at-a-time with immediate grading.
 // All logic that can be tested lives in src/utils/quiz.ts; this file only wires it to the DOM.
 
-import { gradeAnswer, loadProgress, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
+import { gradeAnswer, loadProgress, quizStorageKey, saveProgress, scoreByLevel, type Store } from '../utils/quiz';
 import type { Level } from '../data/quiz/types';
 
 const root = document.querySelector<HTMLElement>('[data-quiz]');
 
 if (root) {
   const slug = root.dataset.post ?? '';
-  const key = `quiz:${slug}`;
+  const key = quizStorageKey(slug, Number(root.dataset.version) || 1);
   let store: Store | null = null;
   try { store = window.localStorage; } catch { store = null; }
 

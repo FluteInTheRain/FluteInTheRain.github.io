@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   validateSet, orderSets, shuffleOptions, gradeAnswer, scoreByLevel,
-  loadProgress, saveProgress, headingSlugPairs, englishAnchors, type Store,
+  loadProgress, saveProgress, headingSlugPairs, englishAnchors, quizStorageKey, mentionsPost, type Store,
 } from './quiz.ts';
 import type { QuizSet, QuizQuestion, Level, Track, QuizDomain } from '../data/quiz/types.ts';
-import { QUIZ_DOMAIN, QUIZ_MATRIX } from '../data/quiz/domains.ts';
+import { QUIZ_DOMAIN, QUIZ_MATRIX, QUIZ_APPLIED } from '../data/quiz/domains.ts';
 import { MATRIX_V2 } from '../data/quiz/matrix.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -322,3 +322,37 @@ for (const size of [40, 20] as const) {
     assert.deepEqual(avg, [...avg].sort((a, b) => a - b), 'sets sorted easy to hard');
   });
 }
+
+// ---- applied quizzes (spec docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md)
+
+test('quizStorageKey keeps the old key for v1 and versions rewritten quizzes', () => {
+  assert.equal(quizStorageKey('spacing-is-a-system'), 'quiz:spacing-is-a-system');
+  assert.equal(quizStorageKey('spacing-is-a-system', 1), 'quiz:spacing-is-a-system');
+  assert.equal(quizStorageKey('spacing-is-a-system', 2), 'quiz:spacing-is-a-system:v2');
+});
+
+test('mentionsPost catches references to the post in EN and VI, not everyday words', () => {
+  for (const t of ['As the post says, spacing groups items', 'This post prefers 16px', 'In the article',
+    'Theo bài, khoảng cách quyết định nhóm', 'Bài khuyên dùng thang', 'Trong bài, tác giả đo', 'Bài viết nói gì']) {
+    assert.equal(mentionsPost(t), true, t);
+  }
+  for (const t of ['Trong bài toán này, thẻ rộng 320px', 'Làm bài tập về lưới', 'Một bài kiểm tra người dùng',
+    'A blog post card has 12px padding', 'Post the form twice']) {
+    assert.equal(mentionsPost(t), false, t);
+  }
+});
+
+test('applied quizzes never point the reader back at the post in stems or scenarios', () => {
+  const bad: string[] = [];
+  for (const slug of Object.keys(QUIZ_APPLIED)) {
+    const dir = path.join(QUIZ_DIR, slug);
+    for (const f of fs.readdirSync(dir).filter((x) => /^set-\d\d\.json$/.test(x)).sort()) {
+      const set = read(path.join(dir, f));
+      for (const lang of ['en', 'vi'] as const) {
+        if (mentionsPost(set.context.text[lang])) bad.push(`${slug} ${set.id} context (${lang})`);
+        for (const q of set.questions) if (mentionsPost(q.stem[lang])) bad.push(`${slug} ${q.id} stem (${lang})`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], 'stems and scenarios must stand on their own, not cite the post');
+});
