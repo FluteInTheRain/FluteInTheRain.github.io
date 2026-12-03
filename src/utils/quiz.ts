@@ -209,8 +209,9 @@ export function scoreByLevel(results: { level: Level; correct: boolean }[]): Rec
 
 const POST_EN = /\b(this (post|article)|in the (post|article)|the (post|article) (says|said|argues|recommends|prefers|shows|suggests|claims|explains))\b/i;
 // `\b` does not see Vietnamese letters such as "ì" as word characters, so use \p{L} lookarounds.
-// "bài toán / bài tập / bài kiểm tra / bài học / bài thi" are everyday words, not the post.
-const POST_VI = /(?<!\p{L})(trong bài|theo bài(?! báo)|bài viết (này|nói|khuyên|cho rằng)|bài nói (rằng|là)|bài khuyên|bài cho rằng|bài này|bài đã|bài đăng)(?!\p{L})(?![  ](toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
+// "bài toán / bài tập / bài kiểm tra / bài học / bài thi" are everyday words, not the post. Bare "bài đăng" is a
+// social-media post (DDIA scenarios); only "bài đăng này" points at the blog post.
+const POST_VI = /(?<!\p{L})(trong bài|theo bài(?! báo)|bài viết (này|nói|khuyên|cho rằng)|bài nói (rằng|là)|bài khuyên|bài cho rằng|bài này|bài đã|bài đăng này)(?!\p{L})(?![  ](toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
 
 /** true when the text points the reader back at the post ("the post says", "trong bài") */
 export function mentionsPost(text: string): boolean {
