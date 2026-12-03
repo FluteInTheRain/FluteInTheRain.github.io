@@ -3,6 +3,18 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-03 — Quiz vận dụng cho 8 bài UI/UX còn lại
+
+- **Đã làm (nhánh `feat/uiux-quiz-applied-rollout`, plan `docs/superpowers/plans/2026-12-03-uiux-quiz-applied-rollout.md`):**
+  - Guard `mentionsPost` bớt chặn nhầm: "the post title", "a blog post card", "thẻ bài viết", "theo bài báo", "bài nói chuyện" giờ qua được; "the post says", "bài viết này", "bài này", "theo bài" vẫn bị chặn. `validateSet` có thêm tham số `allowAiMention`, chỉ bật cho `design-before-you-prompt` (danh sách `QUIZ_AI_MENTION_OK`). Vẫn còn bắt nhầm "this post card", "bài đăng", "thẻ bài này"; brief dặn người viết né.
+  - Viết lại quiz của `design-before-you-prompt`, `visual-hierarchy-rank-before-you-style`, `typography-is-a-scale-not-a-slider`, `color-is-a-palette-not-a-picker`, `depth-is-light-not-drop-shadow`, `images-need-containers-not-hope`, `finishing-touches-that-make-ui-feel-real`, `leveling-up-your-design-eye` (220 câu). Cả 9 bài series giờ nằm trong `QUIZ_APPLIED`, tiến độ lưu dưới `<slug>--v2`.
+  - Nguồn của các bộ kind B: Tailwind font-size (bài 01, 04), Carbon type sets và typography (02, 04), Primer Button (02), Radix Colors (05), Atlassian elevation và Carbon color tokens (06), Material Symbols và Carbon 2x grid (07), Primer Blankslate (08), Carbon Button usage (09).
+  - 8 agent viết song song, mỗi bài một agent soát sự thật. Agent soát bắt được nhiều chỗ dùng lại ví dụ của chính bài viết dù đã đổi số (huy hiệu amber, nút danger chỉ trong dialog, toggle trong form demo, bảng gộp cột, lab copywork). Các bộ đó được viết lại, rồi soát thêm một vòng. Review cuối cả nhánh bắt 6 lỗi Important (đáp án mâu thuẫn với tình huống, phương án đúng dài hơn hẳn, đề còn chép code mẫu của bài), đã sửa ở `9ea3fd9`.
+  - Script tính số nằm ở `scripts/quiz/verify/<slug>.js` cho các bài có số liệu tính ra (01, 02, 04, 05, 07).
+- **Kiểm tra:** `node --test` 567/567, build 218 trang, trang quiz của cả 8 bài có `data-progress="<slug>--v2"`, không còn hình `Uxq*` mồ côi. Đã xem ảnh chụp từng bộ có hình (sáng/tối, EN/VI).
+- **Ai quyết:** user chốt hướng và duyệt plan. AI quyết: tác giả không chạy build song song (8 build cùng lúc đè `dist/`), dùng dev server cổng 4392 (cổng 4391 thuộc worktree `portfolio-ddia-quiz`), soát lại riêng những bộ viết lại sau review, để nguyên nhãn reread "steering AI" ở bài 09 (lấy từ tên mục của bài).
+- **Chưa chốt:** câu s02q2 bài 04 giờ cho ra 540px nên phương án c của s02q4 suy ra được; s02q5 bài 01 có phương án c hơi yếu. Chưa xem ở 360px (chữ hình quiz nhỏ là lỗi chung từ trước). Bài 04 không còn câu nào trỏ về mục AI-và-thang-cỡ của bài. Bộ 06 bài 02 (nút Primer) và bộ 04 bài 09 (nút Carbon) hỏi gần cùng một quy tắc. Bài 05 có 9/36 câu mà phương án đúng là dài nhất, vừa chạm mức một phần tư.
+
 ## 2026-12-03 — Quiz UI/UX chuyển từ nhớ bài sang vận dụng: làm thử bài spacing
 
 - **Vấn đề (user nêu):** câu hỏi ôn tập series UI/UX bám bài quá sát, toàn hỏi lại số, chuyện và ví dụ trong bài (lá phiếu Palm Beach, stylesheet của blog, "Mai" chọn màu, "bài ưa cách nào"). User muốn bài chỉ là lý thuyết, còn câu hỏi bắt người học áp dụng vào tình huống thật.
