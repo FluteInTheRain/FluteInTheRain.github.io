@@ -3,6 +3,18 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-03 — Quiz UI/UX chuyển từ nhớ bài sang vận dụng: làm thử bài spacing
+
+- **Vấn đề (user nêu):** câu hỏi ôn tập series UI/UX bám bài quá sát, toàn hỏi lại số, chuyện và ví dụ trong bài (lá phiếu Palm Beach, stylesheet của blog, "Mai" chọn màu, "bài ưa cách nào"). User muốn bài chỉ là lý thuyết, còn câu hỏi bắt người học áp dụng vào tình huống thật.
+- **Đã chốt (spec `docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md`):** chỉ 5 câu `remember` (3 với bài 20 câu) được hỏi thẳng nguyên lý, và không hỏi chuyện trong bài. Mọi bộ mở bằng tình huống ngoài bài, trộn hai loại: việc của chính người đọc (số tự đặt, nêu giả định trong câu) và sản phẩm hoặc design system có thật (số liệu lấy từ trang đã mở, URL ghi ở `ref`, hình vẽ lại). Bài 40 câu: 6 + 2 bộ; bài 20 câu: 3 + 1 bộ. Riêng `design-before-you-prompt` được nhắc AI trong tình huống và đề (user chọn phương án A), câu hỏi vẫn chấm quyết định thiết kế.
+- **Đã làm (nhánh `feat/uiux-quiz-applied`, plan `docs/superpowers/plans/2026-12-03-uiux-quiz-applied-pilot.md`):**
+  - `QUIZ_APPLIED` trong `domains.ts` (slug → phiên bản). Test `mentionsPost` chặn "the post / trong bài / bài khuyên…" ở đề và tình huống, EN lẫn VI ("bài toán / bài tập" không bị chặn). Khóa `localStorage` thành `quiz:<slug>:v2` để người đọc cũ không thấy đáp án cũ chấm trên câu mới.
+  - Viết lại 40 câu của `spacing-is-a-system`: checkout chật, form của đồng đội, menu hành động bấm nhầm, thẻ giá viết bằng `em`, thẻ cài đặt trải 1440px, bảng hóa đơn chia cột theo %, token spacing của Atlassian, window size class của Android. 6 hình `Uxq03*` mới, xóa 5 hình cũ. Script tính số nằm ở `scripts/quiz/verify/spacing-is-a-system.js`.
+  - Một agent soát sự thật bắt 12 lỗi, đều đã sửa. Bộ 06 bản đầu lặp lại ví dụ sidebar của bài nên viết lại; số câu có đáp án đúng là phương án dài nhất giảm từ 26 xuống 10/40.
+- **Ai quyết:** user chốt hướng, chọn trộn hai loại tình huống, chọn làm thử một bài trước và duyệt bài thử ("OK tốt"). AI quyết: câu lý thuyết chỉ ở ô `remember`, thêm test chặn cụm từ, đổi khóa lưu tiến độ, đưa script tính số vào repo.
+- **Kiểm tra:** `node --test` 215 pass, build 193 trang, `check:quiz-mix` on target; hình xem ở chế độ sáng/tối, EN/VI.
+- **Chưa làm:** 8 bài UI/UX còn lại (plan riêng, gồm ngoại lệ AI trong validator cho `design-before-you-prompt`); chưa xem 360px (chữ hình quiz nhỏ là lỗi chung từ trước).
+
 ## 2026-11-28 — Xuất bản bài 4–22 series AI trading
 
 - **Đã làm (nhánh `content/publish-ai-trading-4-22`):** `draft: true` → `false` cho 19 bài `ai-trading-statistics` … `ai-trading-investment-os`. Series AI trading giờ 22/22 bài đã xuất bản, mỗi bài có quiz 40 câu.
