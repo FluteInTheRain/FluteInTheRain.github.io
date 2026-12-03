@@ -5,7 +5,6 @@ const sc=[4,8,12,16,24,32,48,64];
 console.log('v2:',[11,14,22,26].map(x=>near(x,sc)).join(','));
 const w=[4,8,12,14,16,18,20,24,32];
 console.log('v3:',w.slice(1).map((b,i)=>w[i]+'->'+b+' +'+((b/w[i]-1)*100).toFixed(1)+'%').join(' '));
-const f=(p,l,pad)=>{const lh=p*l;return lh+2*pad*p};
 console.log('v4a: btn desktop',16*1.25+2*0.75*16,'phone',14*1.25+2*0.75*14);
 console.log('v4b: 18px body price',4*18,'pad',2*18,'badge phone',0.75*14,'desktop',0.75*16);
 console.log('v5:',1392-2*24-120-44);

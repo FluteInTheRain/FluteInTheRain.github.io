@@ -84,18 +84,20 @@ figures that no set uses any more are deleted in the same commit.
 
 ## Automatic check (AI's call)
 
-A cheap guard in `src/utils/quiz.test.ts`: for the slugs in a new `APPLIED_QUIZ` list (the UI/UX posts as they are
-rewritten), stems and `context.text` must not match `/\b(the|this) post\b|\bthe article\b/i` (EN) or
-`/(?<![\p{L}])(trong bài|bài viết|bài nói|bài khuyên|bài cho rằng|theo bài)(?![\p{L}])/iu` (VI; `\b` does not treat
-Vietnamese letters like "ì" as word characters, so lookarounds on `\p{L}` are used instead). It catches the wording,
+A cheap guard in `src/utils/quiz.test.ts` (`mentionsPost` in `src/utils/quiz.ts`): for the slugs in `QUIZ_APPLIED`, stems
+and `context.text` must not point the reader back at the post. The match is narrow so ordinary UI words pass ("the post
+title", "a blog post card", "post-launch", "thẻ bài viết", "bài toán"). EN: `this post|article`, `in the post|article`,
+`the post|article says|argues|recommends|...`. VI: `trong bài`, `theo bài` (not `theo bài báo`), `bài viết này|nói|khuyên|
+cho rằng`, `bài nói rằng|là`, `bài này`, `bài đã`, `bài đăng`, and so on, minus `bài toán|tập|kiểm|học|thi`. Lookarounds on
+`\p{L}` replace `\b` because `\b` does not treat Vietnamese letters like "ì" as word characters. It catches the wording,
 not the intent; the human read of the pilot catches the rest.
 
 ## Saved progress (AI's call)
 
-The quiz page stores answers in `localStorage` under `quiz:${slug}`, keyed by question id (`src/scripts/quiz.ts:11`).
-The rewrite keeps ids `s01q1`…, so a returning reader would see old answers marked against new questions. Fix: the
-storage key carries a content version, bumped for the rewritten posts (for example `quiz:${slug}:2`), read from the same
-`APPLIED_QUIZ` list or a per-post field. Old keys are simply ignored. This is a one-line script change, not a UI change.
+The quiz page stores answers in `localStorage` keyed by question id. The rewrite keeps ids `s01q1`…, so a returning
+reader would see old answers marked against new questions. Fix: the progress key is `quizProgressId`, which gives
+`<slug>--v2` for a rewritten post (version from `QUIZ_APPLIED`). The same id is used by the progress Worker and by the
+series counts. Old keys are simply ignored.
 
 ## Approaches considered
 

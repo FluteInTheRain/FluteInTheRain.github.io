@@ -206,6 +206,17 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 // (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
 export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 2, // pilot, 2026-12-03
+  'color-is-a-palette-not-a-picker': 2,
+  'depth-is-light-not-drop-shadow': 2,
+  'design-before-you-prompt': 2,
+  'finishing-touches-that-make-ui-feel-real': 2,
+  'images-need-containers-not-hope': 2,
+  'leveling-up-your-design-eye': 2,
+  'typography-is-a-scale-not-a-slider': 2,
+  'visual-hierarchy-rank-before-you-style': 2,
   // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
   'trade-offs-in-data-systems-architecture': 2,
 };
+
+// Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
+export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
