@@ -216,6 +216,17 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'visual-hierarchy-rank-before-you-style': 2,
   // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
   'trade-offs-in-data-systems-architecture': 2,
+  'reliable-scalable-maintainable-data-systems': 2,
+  'data-models-and-query-languages': 2,
+  'storage-engines-logs-lsm-btree-columns': 2,
+  'sharding-keys-ranges-hashes-hot-spots': 2,
+  'transactions-acid-isolation-anomalies-serializability': 2,
+  'trouble-with-distributed-systems-networks-clocks-fencing': 2,
+  'consistency-consensus-linearizability-logical-clocks-raft': 2,
+  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 2,
+  'stream-processing-event-logs-cdc-windows-joins': 2,
+  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 2,
+  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
 };
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
