@@ -3,6 +3,18 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-03 — Quiz DDIA: viết lại nốt 24 bộ kể lại case của bài (11 bài)
+
+- **Đã làm (nhánh `feat/ddia-quiz-applied-rollout`, worktree `../portfolio-ddia-rollout`, spec và plan như bản thử):**
+  - Viết lại 24 bộ ở 11 bài còn lại (`reliable` 04, `data-models` 06, `storage` 03 08, `sharding` 01 06 07, `transactions` 01 06, `trouble` 02 04 06 08, `consistency` 08, `batch` 01 08, `stream` 02, `unbundling` 02 05 06 07, `ethics` 02 04 07). Mọi câu giữ nguyên slot (`id/level/track/type/difficulty`, số đáp án). Tất cả đều là tình huống tự đặt (kind A), không bộ nào dùng sự cố thật. 24 hình `Dq<NN>*` mới, 24 hình cũ đã xóa.
+  - Một vài tình huống mới: watchlist của app chứng khoán (chép lúc ghi là sai), sổ đăng ký package bắt đầu từ mỗi loại liên kết một bảng, hai lệnh sort làm đầy ổ scratch, sàn xe cũ ghi giá ước tính mỗi đêm, nền tảng lương thiết kế trên ZooKeeper, job hết hạn nhả ghế mà không đổi `modified_at`, uuid4() sinh lại khi replay.
+  - Đăng ký 11 bài vào `QUIZ_APPLIED` (v2): cả 12 bài DDIA đã viết lại giờ lưu tiến độ dưới `<slug>--v2`; `encoding` và `replication` giữ khóa cũ.
+  - Guard `mentionsPost` không còn chặn "bài đăng" (bài đăng mạng xã hội, dùng nhiều trong DDIA); chỉ chặn "bài đăng này".
+  - Sửa 3 lỗi nhỏ còn mở của bản thử `trade-offs` (đáp án dài nhất ở s03q5, "mỗi đêm" lặp ở s04q4, đáp án e dài ở s06q4).
+- **Kiểm tra:** mỗi bài một agent Opus soát sự thật, 1 đến 3 vòng. Vòng đầu, 10/11 bài dính lỗi Critical "case của bài đổi tên" (TAO, Shopify, Twitter timeline, Blackbird, Starbucks, COMPAS, Venice, ví dụ LWW và lease-rồi-pause của bài `trouble`...), tất cả đã viết lại. Cách sửa hiệu quả nhất là chọn tình huống mà cách sửa của bài lại thành phương án sai. Một agent xem 72 ảnh chụp của cả 24 hình (sáng EN, sáng VI, tối VI), bắt được lỗi ở 9 hình, đã sửa hết. Lỗi chính là đặt icon: `DiagramIcon` nhận (x, y) là tâm, nên icon đặt ở góc hộp bị lệch ra viền và đĩa nền tối bị cắt. Đã xem cả 11 bài ở 360px (iframe), không hình nào bị cắt. `node --test` 567 pass, build 221 trang, `slots.ts` / `mp.ts` / `validate.ts` sạch trên 12 bài.
+- **Ai quyết:** user chốt phương án A và duyệt plan từ phiên trước, phiên này bảo làm tiếp. AI quyết: dùng worktree mới (thư mục `../portfolio-ddia-quiz` cũ chỉ còn rác bị ignore), không dùng kind B, nới guard cho "bài đăng", tự sửa các lỗi Minor vòng cuối thay vì gọi thêm vòng soát, giữ kiểu bọc số trong backtick ở bài `consistency` vì các bộ cũ của bài cũng vậy.
+- **Chưa chốt:** chữ trong hình quiz vẫn nhỏ ở 360px (lỗi chung từ trước). Ghi chú review AI trong đề s08q1 bài `storage` là một chuỗi code không song ngữ nên vẫn là tiếng Anh ở bản VI. `ethics` set-04 (tài xế bị gắn cờ nhầm) và `unbundling` set-02 (nhà hàng bị phạt nhầm) cùng mảng giao đồ ăn nhưng khác chuyện. Thư mục `../portfolio-ddia-quiz` cũ có thể xóa.
+
 ## 2026-12-03 — Quiz vận dụng cho 8 bài UI/UX còn lại
 
 - **Đã làm (nhánh `feat/uiux-quiz-applied-rollout`, plan `docs/superpowers/plans/2026-12-03-uiux-quiz-applied-rollout.md`):**
