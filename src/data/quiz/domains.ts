@@ -200,3 +200,10 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'ai-trading-agents': 'v2', // 40 questions
   'ai-trading-investment-os': 'v2', // 40 questions
 };
+
+// Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
+// Their stems and scenarios may not cite the post (quiz.test.ts), and readers' saved progress starts fresh
+// (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
+export const QUIZ_APPLIED: Record<string, number> = {
+  'spacing-is-a-system': 2, // pilot, 2026-12-03
+};

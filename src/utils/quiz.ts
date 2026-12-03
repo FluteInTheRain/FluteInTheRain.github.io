@@ -205,6 +205,28 @@ export function scoreByLevel(results: { level: Level; correct: boolean }[]): Rec
   return out;
 }
 
+// ---- applied quizzes: stems and scenarios stand on their own (spec 2026-12-03-uiux-quiz-applied-design.md)
+
+const POST_EN = /\b(the|this) (post|article)\b/i;
+// `\b` does not see Vietnamese letters such as "ì" as word characters, so use \p{L} lookarounds.
+// "bài toán / bài tập / bài kiểm tra / bài học / bài thi" are everyday words, not the post.
+const POST_VI = /(?<!\p{L})(trong bài|theo bài|bài viết|bài nói|bài khuyên|bài cho rằng|bài này|bài đã|bài đăng)(?!\p{L})(?! (toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
+
+/** true when the text points the reader back at the post ("the post says", "trong bài") */
+export function mentionsPost(text: string): boolean {
+  const t = text.normalize('NFC');
+  return POST_EN.test(t) || POST_VI.test(t);
+}
+
+/**
+ * id a quiz's progress is stored and synced under (localStorage `quiz:<id>` / `quiz-at:<id>`, the progress Worker,
+ * the series page counts). v1 keeps the slug; a rewritten quiz (version >= 2) gets `<slug>--v<n>`, so old answers
+ * are never graded against new questions. Only [a-z0-9-] so the Worker accepts it.
+ */
+export function quizProgressId(slug: string, version?: number): string {
+  return !version || version <= 1 ? slug : `${slug}--v${version}`;
+}
+
 // ---- progress in localStorage (a convenience only: never throws)
 
 export interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
