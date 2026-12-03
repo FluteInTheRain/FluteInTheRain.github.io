@@ -27,7 +27,7 @@ const mentionsAi = (t: string) => AI_ABBR.test(t) || /\b(LLM|ChatGPT|GPT|Claude|
  * `allowThreeOptions`: quiz matrix v2 posts may write a single-answer question with 3 options when only two wrong ideas are plausible
  * (3 options measure as well as 4, see docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md). v1 posts and multi questions keep 4 and 5.
  */
-export function validateSet(set: QuizSet, postAnchors: Set<string>, domain: QuizDomain = 'code', allowThreeOptions = false): string[] {
+export function validateSet(set: QuizSet, postAnchors: Set<string>, domain: QuizDomain = 'code', allowThreeOptions = false, allowAiMention = false): string[] {
   const out: string[] = [];
   const add = (m: string) => out.push(m);
 
@@ -70,7 +70,7 @@ export function validateSet(set: QuizSet, postAnchors: Set<string>, domain: Quiz
       if (AI_TYPES.includes(q.type)) add(`${w}: type "${q.type}" judges AI output, which does not fit a human-skill post; use single, scenario, diagram or multi`);
       if (q.type === 'code-output') add(`${w}: a human-skill post has no code to run; use another type`);
       const text = [q.stem?.en, q.stem?.vi, ...q.options.flatMap((o) => [o.text?.en, o.text?.vi])].join(' ');
-      if (mentionsAi(text)) add(`${w}: the stem or an option mentions AI; a human-skill quiz asks about the skill, not about AI output`);
+      if (!allowAiMention && mentionsAi(text)) add(`${w}: the stem or an option mentions AI; a human-skill quiz asks about the skill, not about AI output`);
     } else if (q.track === 'case') {
       add(`${w}: track "case" is for human-skill posts; a code post uses "interview" or "ai"`);
     }
@@ -207,10 +207,10 @@ export function scoreByLevel(results: { level: Level; correct: boolean }[]): Rec
 
 // ---- applied quizzes: stems and scenarios stand on their own (spec 2026-12-03-uiux-quiz-applied-design.md)
 
-const POST_EN = /\b(the|this) (post|article)\b/i;
+const POST_EN = /\b(this (post|article)|in the (post|article)|the (post|article) (says|said|argues|recommends|prefers|shows|suggests|claims|explains))\b/i;
 // `\b` does not see Vietnamese letters such as "ì" as word characters, so use \p{L} lookarounds.
 // "bài toán / bài tập / bài kiểm tra / bài học / bài thi" are everyday words, not the post.
-const POST_VI = /(?<!\p{L})(trong bài|theo bài|bài viết|bài nói|bài khuyên|bài cho rằng|bài này|bài đã|bài đăng)(?!\p{L})(?! (toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
+const POST_VI = /(?<!\p{L})(trong bài|theo bài(?! báo)|bài viết (này|nói|khuyên|cho rằng)|bài nói (rằng|là)|bài khuyên|bài cho rằng|bài này|bài đã|bài đăng)(?!\p{L})(?![  ](toán|tập|kiểm|học|thi)(?!\p{L}))/iu;
 
 /** true when the text points the reader back at the post ("the post says", "trong bài") */
 export function mentionsPost(text: string): boolean {
