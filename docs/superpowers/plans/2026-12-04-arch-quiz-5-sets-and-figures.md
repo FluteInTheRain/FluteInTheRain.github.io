@@ -50,7 +50,7 @@ figures. Waves keep it to ≤7 parallel agents.
 
 ## Status and handover (2026-12-04)
 
-- Done on branch `feat/arch-quiz-5-sets` (not pushed): `MATRIX_V2[25]` (levels 3/4/7/6/5, kinds basic 4 why 6 predict 4
+- Done on branch `feat/arch-quiz-5-sets` (pushed): `MATRIX_V2[25]` (levels 3/4/7/6/5, kinds basic 4 why 6 predict 4
   diagnose 6 whatif 5, multi 3, interview 12 / second 13; row 5 is the hardest set so sets stay sorted easy to hard);
   tests and `scripts/quiz/mix.ts` accept 20/25/40; spec § 2, `AGENTS.md`, book-to-post skill say 5 sets;
   quiz page intro paragraph removed; set titles are plain names (no ": subtitle") for all 45 titled arch sets.
@@ -60,7 +60,7 @@ figures. Waves keep it to ≤7 parallel agents.
 - Style choices Khang approved: boxes + icons + grey arrows; set map in the left column under the scenario. Open: the red
   word "error" in `Saq11PurchaseLog` may hint at the answer.
 - **Next (step 4):** the other 20 posts in waves of ≤7, Sonnet. Per post: one author with
-  `scratchpad/tools/brief-v4.md` (slug, position NN, `Saq<NN>` prefix, domains to avoid = the post's 4 existing sets plus
+  `docs/superpowers/plans/tools-arch-quiz/brief-v4.md` (copies of gate.sh, review-fix.md and the check scripts sit beside it; the briefs mention a scratchpad `<tools>` folder, use this one) (slug, position NN, `Saq<NN>` prefix, domains to avoid = the post's 4 existing sets plus
   its series neighbours), then one full reviewer (all 25 questions, every figure, `review-fix.md` checks, answer vs
   `whyRight`/`whyWrong`). Then `gate.sh`, `QUIZ_MATRIX` comment `// 25 questions`, build + `node --test`, one commit per
   post, screenshots of the new figures (EN light, VI dark, 360px; `astro dev` because drafts 404 in preview).
