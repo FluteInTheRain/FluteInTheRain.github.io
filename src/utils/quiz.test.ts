@@ -266,8 +266,8 @@ for (const slug of contentDirs) {
   if (QUIZ_MATRIX[slug] === 'v2') {
     test(`content ${slug}: matrix v2 totals`, () => {
       const qs = files.flatMap((f) => read(path.join(dir, f)).questions);
-      assert.ok(qs.length === 40 || qs.length === 20, `${slug}: a v2 quiz has 20 or 40 questions, found ${qs.length}`);
-      const want = MATRIX_V2[qs.length as 20 | 40];
+      assert.ok([40, 25, 20].includes(qs.length), `${slug}: a v2 quiz has 20, 25 or 40 questions, found ${qs.length}`);
+      const want = MATRIX_V2[qs.length as 20 | 25 | 40];
       assert.equal(files.length, want.sets, `${slug}: ${qs.length} questions are ${want.sets} sets`);
       const count = (get: (q: QuizQuestion) => string) => {
         const m: Record<string, number> = {};
@@ -282,7 +282,7 @@ for (const slug of contentDirs) {
       near(count((q) => q.kind as string), want.kinds, 'kind');
       const tr = count((q) => q.track);
       const second = domainOf(slug) === 'human' ? (tr.case ?? 0) : (tr.ai ?? 0);
-      assert.ok(Math.abs((tr.interview ?? 0) - want.perTrack) <= 1 && Math.abs(second - want.perTrack) <= 1, `${slug}: tracks ${JSON.stringify(tr)}, target ${want.perTrack} each`);
+      assert.ok(Math.abs((tr.interview ?? 0) - want.perTrack) <= 1 && Math.abs(second - (qs.length - want.perTrack)) <= 1, `${slug}: tracks ${JSON.stringify(tr)}, target ${want.perTrack} interview`);
       assert.ok(Math.abs(qs.filter((q) => q.type === 'multi').length - want.multi) <= 1, `${slug}: multi-select count`);
     });
   } else if (files.length === 8) {
@@ -309,7 +309,7 @@ for (const slug of contentDirs) {
 }
 
 // ---- quiz matrix v2: the recommended slot tables must add up to the targets exactly
-for (const size of [40, 20] as const) {
+for (const size of [40, 25, 20] as const) {
   test(`matrix v2 ${size}: slot tables add up to the targets`, () => {
     const m = MATRIX_V2[size];
     const slots = m.slots.flat();
@@ -321,7 +321,7 @@ for (const size of [40, 20] as const) {
     assert.deepEqual(tally((s) => s.kind), m.kinds);
     const tracks = tally((s) => s.track);
     assert.equal(tracks.interview, m.perTrack);
-    assert.equal(tracks.second, m.perTrack);
+    assert.equal(tracks.second, size - m.perTrack);
     assert.equal(slots.filter((s) => s.multi).length, m.multi);
     assert.equal(Object.values(m.levels).reduce((a, b) => a + b, 0), size);
     // inside a set the levels never go down, and every set mixes at least three kinds

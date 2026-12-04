@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-04 — Quiz chuẩn 5 bộ / 25 câu có sơ đồ hệ thống (nền + bài thử)
+
+- **Đã làm (nhánh `feat/arch-quiz-5-sets`, plan `docs/superpowers/plans/2026-12-04-arch-quiz-5-sets-and-figures.md`):** thêm `MATRIX_V2[25]` (test và `scripts/quiz/mix.ts` nhận 20/25/40 câu), đổi spec, `AGENTS.md`, skill `book-to-post` sang chuẩn 5 bộ, mỗi bộ mở bằng sơ đồ hệ thống của tình huống và khoảng 5 câu có hình riêng. Trang quiz bỏ đoạn giới thiệu đầu trang; tên tình huống của 45 bộ Architecture bỏ phần phụ sau dấu hai chấm. Bài thử `arch-service-based` (bài 11) có bộ 5 (bảo tàng), 5 sơ đồ bối cảnh và 5 hình câu hỏi, dùng bộ dựng chung `Saq11Frame/Node/Edge`.
+- **Ai quyết:** Khang: 5 bộ là chuẩn cho mọi series, hình nghĩa là hình trong quiz, bộ "1 sơ đồ mỗi bộ + ~5 hình câu hỏi", duyệt kiểu hình bài thử, merge. AI: ma trận 25 câu, bộ dựng hình.
+- **Chưa chốt:** 20 bài Architecture còn lại vẫn 4 bộ (làm đợt sau, một nhánh mới, theo plan); chữ "error" đỏ trong `Saq11PurchaseLog` có thể gợi ý đáp án.
+
 ## 2026-12-04 — Software Architecture bài 19–21 theo khuôn mới (quiz 4 bộ + khối cuối bài)
 
 - **Đã làm (nhánh `feat/arch-posts-19-21`):** bài 19 `teams-negotiation-leadership` có quiz lần đầu (4 bộ: cổng dịch vụ công, SaaS hóa đơn, khám từ xa, startup logistics). Bài 20 `intersections-and-laws` bỏ 8 bộ cũ (đều kể lại kata, GitHub 2018), viết 4 bộ mới (drone giao hàng, ảnh vệ tinh, xe điện chia sẻ, thẻ thành viên siêu thị) với hình `Saq20LawsTraffic`, `Saq20LawsWeights`. Bài 21 `summary` viết 4 bộ mới (điều phối cứu hỏa, ký túc xá, phòng vé nhà hát, bến du thuyền) với hình `Saq21QuantaDb`, `Saq21SharedBerths`. Xóa các hình `Saq19*`, `Saq20*` không còn dùng. Cuối cả ba bài có `Cần nhớ / Tự ôn / Câu hỏi phỏng vấn`. Bài 19 thêm một câu vào mục "Developers and peer architects": làm cả hai chỉ dành cho lựa chọn khó quay lại. Mỗi bài một commit.

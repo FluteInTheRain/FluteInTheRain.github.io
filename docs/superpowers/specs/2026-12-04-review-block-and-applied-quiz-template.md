@@ -1,4 +1,4 @@
-# Template: end-of-post review block and 4-set applied quiz (all series)
+# Template: end-of-post review block and 5-set applied quiz (all series)
 
 Date: 2026-12-04. Decided by Khang after the Software Architecture rollout (PR #108, posts 01 to 15). This is the
 standard for every new post and for every existing series when it is reworked. Worked example:
@@ -20,9 +20,9 @@ They replace "Key takeaways" and "Review questions". Exact headings, in this ord
   order, what pinning a version protects against). Do not retell the post's case or kata as the hint's example.
 - VI is written natively, not word for word. Keep the headings exactly as above.
 
-## 2. The quiz: 4 sets, 20 questions, applied situations
+## 2. The quiz: 5 sets, 25 questions, applied situations, with system maps
 
-- Size: `MATRIX_V2[20]` (4 sets of 5). Mark the post `'v2', // 20 questions` in `QUIZ_MATRIX` and check with
+- Size (Khang, 2026-12-04: 4 → 5 sets): `MATRIX_V2[25]` (5 sets of 5). Mark the post `'v2', // 25 questions` in `QUIZ_MATRIX` and check with
   `npm run check:quiz-mix <slug>` ("on target"). This replaces the old "important posts get 40" rule.
 - Every set starts from a situation the reader meets at work, outside the post and outside its series:
   - no case, worked example, demo or Check-yourself question of the post with new names (same trigger, same failure
@@ -32,7 +32,14 @@ They replace "Key takeaways" and "Review questions". Exact headings, in this ord
   - the quickest route to a new scenario: one where the post's own fix is the wrong answer.
 - Scenario kinds: A, invented and concrete, every invented number stated as an assumption in the sentence; B, a real
   public write-up no post of the series uses, every fact from the opened page, that URL as `ref`. At most half kind B.
-- The 4 sets use 4 different domains, and avoid domains other posts of the series already use.
+- The 5 sets use 5 different domains, and avoid domains other posts of the series already use.
+- Figures (Khang, 2026-12-04: architecture quizzes need system diagrams): every set whose scenario has parts that talk to
+  each other opens with a **set map** in `context.media`, a `Saq<NN>Ctx<Name>.astro` drawing of the company's setup (boxes,
+  labelled arrows, `DiagramIcon` icons). It shows the setup, never the fault or the answer; its `alt` describes shape only.
+  On top of the maps, about 5 questions per quiz carry their own figure (spot the fault, predict the flow, read a chart),
+  counting those already there: ~10 of 25 questions visual. Posts about people or process, not systems, may use a
+  different visual (a table, a timeline, a chart) as the set map.
+- A set's `title` is the plain name of the situation ("A city museum"), with no ": subtitle" and no hint of the topic. The quiz page has no intro paragraph.
 - Domain rules stay: `code` posts keep the AI track, `human` posts use `case` and never mention AI
   (`2026-11-24-quiz-ai-track-by-domain.md`). Existing quiz rules stay (key not visibly the longest, letters spread,
   each `whyWrong` names a real misconception, difficulty never drops inside a set, `verifiedBy` for computed values,
@@ -46,7 +53,7 @@ They replace "Key takeaways" and "Review questions". Exact headings, in this ord
   `npm run build`.
 - Every `](#…)` link in the end block resolves to a heading id.
 - No figure left unreferenced (a figure imported by another figure counts as used).
-- A fact review of **all 20 questions and the whole end block**, never only flagged items. Read the option texts:
+- A fact review of **all 25 questions and the whole end block**, never only flagged items. Read the option texts:
   `answer` must be the option `whyRight` explains and each `whyWrong[x]` must discuss option x. Reshuffling options can
   break this while the id test still passes.
 - Screenshots of new or changed figures (light EN, dark VI) and of the end block at 1280 and 360 px.

@@ -106,7 +106,7 @@ sources:
    - Each web article you used has `title` and `url`.
 3. Quotes stay short: a sentence or two, in quotation marks, attributed in the text (for example "as Kleppmann puts it in chapter 5").
 4. MDX traps: `{`, `}` and `<` in prose are parsed as JSX, so put them in inline code or code blocks. HTML comments (`<!-- -->`) do not work; leave them out.
-5. End the post with the review block from `docs/superpowers/specs/2026-12-04-review-block-and-applied-quiz-template.md` § 1, in EN and VI: `## Remember this` / `## Cần nhớ` (core-term table + `**Rules of thumb**` / `**Quy tắc ngón tay cái**`), `## Check yourself` / `## Tự ôn` (about 5 questions, each linking its section), `## Asked in interviews` / `## Câu hỏi phỏng vấn` (5 `<InterviewQ>` with 3-bullet hints; import `InterviewQ` from `../../components/mdx/InterviewQ.astro`). The post's quiz, when written, follows § 2 of the same file (4 sets, 20 questions, situations outside the post).
+5. End the post with the review block from `docs/superpowers/specs/2026-12-04-review-block-and-applied-quiz-template.md` § 1, in EN and VI: `## Remember this` / `## Cần nhớ` (core-term table + `**Rules of thumb**` / `**Quy tắc ngón tay cái**`), `## Check yourself` / `## Tự ôn` (about 5 questions, each linking its section), `## Asked in interviews` / `## Câu hỏi phỏng vấn` (5 `<InterviewQ>` with 3-bullet hints; import `InterviewQ` from `../../components/mdx/InterviewQ.astro`). The post's quiz, when written, follows § 2 of the same file (5 sets, 25 questions, situations outside the post, a system map per set).
 6. Run the self-check at the end of `style-guide.md` and fix every miss before Step 7.
 
 ## Step 6: Make the diagrams and fetch real-world images / videos
