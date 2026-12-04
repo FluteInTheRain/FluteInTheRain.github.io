@@ -3,12 +3,19 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-04 — Software Architecture bài 19–21 theo khuôn mới (quiz 4 bộ + khối cuối bài)
+
+- **Đã làm (nhánh `feat/arch-posts-19-21`):** bài 19 `teams-negotiation-leadership` có quiz lần đầu (4 bộ: cổng dịch vụ công, SaaS hóa đơn, khám từ xa, startup logistics). Bài 20 `intersections-and-laws` bỏ 8 bộ cũ (đều kể lại kata, GitHub 2018), viết 4 bộ mới (drone giao hàng, ảnh vệ tinh, xe điện chia sẻ, thẻ thành viên siêu thị) với hình `Saq20LawsTraffic`, `Saq20LawsWeights`. Bài 21 `summary` viết 4 bộ mới (điều phối cứu hỏa, ký túc xá, phòng vé nhà hát, bến du thuyền) với hình `Saq21QuantaDb`, `Saq21SharedBerths`. Xóa các hình `Saq19*`, `Saq20*` không còn dùng. Cuối cả ba bài có `Cần nhớ / Tự ôn / Câu hỏi phỏng vấn`. Bài 19 thêm một câu vào mục "Developers and peer architects": làm cả hai chỉ dành cho lựa chọn khó quay lại. Mỗi bài một commit.
+- **Kiểm tra:** soát toàn bộ 20 câu + khối cuối bài từng bài. Đã sửa: câu kể lại ví dụ của bài (pluralistic ignorance, chuyện error budget của Google, Silicon Sandwiches mua chuỗi), số sai (hàng đợi 6.000 vé cho nhà hát 900 ghế, "1%" thay vì "một phần mười"), gợi ý phỏng vấn trả lời sẵn câu quiz, chữ trong `Saq21SharedBerths` đè mũi tên bản VI. `node --test` 613/613, build 218 trang, ảnh chụp 4 hình mới (EN + VI) đã xem.
+- **Ai quyết:** Khang yêu cầu đưa bài đã viết sang khuôn mới. AI chọn bối cảnh, verdict từng câu, thêm câu giới hạn ở bài 19.
+- **Chưa chốt:** bài 13–15 vẫn là nháp (chưa kiểm ảnh bìa). Khang yêu cầu đăng bài 16–21 ("giờ cho nó hiện lên").
+
 ## 2026-12-04 — Software Architecture bài 16–18 sang khuôn mới (quiz 4 bộ + khối cuối bài)
 
 - **Đã làm (nhánh `feat/arch-posts-16-18`, PR #103):** bài 16 `decisions-and-adrs`, 17 `risk-matrix-and-risk-storming`, 18 `diagramming-c4` bỏ 8 bộ cũ (phần lớn kể lại case của bài), viết 4 bộ / 20 câu tình huống mới, mỗi bộ một bối cảnh khác. Cuối bài có `Cần nhớ / Tự ôn / Câu hỏi phỏng vấn`. Bài 16 và 17 không còn hình trong quiz (xóa toàn bộ `Saq16*`, `Saq17*`). Bài 18 vẽ mới `Saq18Mixed`, `Saq18Tints`, giữ `Saq18Frame`. Ba slug vào `QUIZ_APPLIED`, chú thích `QUIZ_MATRIX` thành 20 câu. Mỗi bài một commit.
 - **Kiểm tra:** mỗi bài một agent viết và một agent soát toàn bộ 20 câu cùng khối cuối bài. Lỗi đã sửa: 4 bộ của bài 17 có `context.text` chỉ là chữ "en"/"vi"; bảng chấm điểm câu cần mà đề không cho; vài câu là ví dụ của bài đổi tên (bài 16 s01q4, s04q1; bài 17 s01q5; bài 18 s03q1, s04q4); alt của `Saq18Tints` lộ đáp án; một câu dựa vào quy tắc bài chưa dạy (thêm một ý vào Quy tắc ngón tay cái của bài 17). `node --test` 647/647, build 218 trang, ảnh chụp hai hình mới của bài 18 đã xem.
 - **Ai quyết:** Khang yêu cầu đưa các bài đã viết sang khuôn mới. AI chọn bối cảnh, verdict từng câu, giữ vài câu Minor sát ý bài nhưng khác bối cảnh.
-- **Chưa chốt:** ba bài vẫn `draft: true`.
+- **Chưa chốt:** không còn; đã đăng cùng bài 19–21.
 
 ## 2026-12-04 — Khuôn cuối bài + quiz vận dụng thành quy ước chung cho mọi series
 

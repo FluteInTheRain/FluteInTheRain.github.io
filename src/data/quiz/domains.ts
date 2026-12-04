@@ -31,6 +31,9 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'arch-decisions-and-adrs': 'human',
   'arch-risk-matrix-and-risk-storming': 'human',
   'arch-diagramming-c4': 'human',
+  'arch-teams-negotiation-leadership': 'human',
+  'arch-intersections-and-laws': 'human',
+  'arch-summary': 'human',
   // Backend series (Python FastAPI): the reader writes and reviews service code
   'backend-http-request-lifecycle': 'code',
   'backend-rest-api-design': 'code',
@@ -147,6 +150,9 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-decisions-and-adrs': 'v2', // 20 questions
   'arch-risk-matrix-and-risk-storming': 'v2', // 20 questions
   'arch-diagramming-c4': 'v2', // 20 questions
+  'arch-teams-negotiation-leadership': 'v2', // 20 questions
+  'arch-intersections-and-laws': 'v2', // 20 questions
+  'arch-summary': 'v2', // 20 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions
@@ -238,6 +244,9 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'arch-diagramming-c4': 2,
   'arch-risk-matrix-and-risk-storming': 2,
   'arch-decisions-and-adrs': 2,
+  'arch-summary': 2,
+  'arch-teams-negotiation-leadership': 2,
+  'arch-intersections-and-laws': 2,
   'arch-choosing-a-style-and-patterns': 2,
   'arch-space-based-load-spikes': 2,
   'arch-event-driven-broker-mediator': 2,
