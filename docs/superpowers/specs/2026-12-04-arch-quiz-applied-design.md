@@ -168,3 +168,20 @@ Khang changed the plan after the pilot, before wave 1 ran (the 7 wave-1 agents w
 
 Pilot v2 (post 02): kept rewritten sets 01, 02, 06, 08 as 01 to 04 (bike-share, Etsy feed, marathon, airline roster);
 their slots match the 20-question targets exactly. Five figures deleted. The review block is written in EN and VI.
+
+## Rollout notes (2026-12-04)
+
+All 15 posts now have the 4-set quiz and the end-of-post block, one commit each. What the reviews caught, for the
+next series:
+
+- **Renamed post examples** were the most common finding (1 to 4 per post): a stem that copies a demo with new nouns,
+  or numbers that match the post's demo (3,000 queued / 10 s lag). Read every stem against the post's demos.
+- **Key/explanation drift after a reshuffle:** in one post 4 questions had `answer` on one option while `whyRight` and
+  `whyWrong` explained another. The id-set test passes on this; only reading the option texts catches it. A word-overlap
+  heuristic was tried and gave mostly false positives.
+- **A partial review is not a review:** one first pass checked only the flagged items; the full pass later found an
+  unstated assumption. Ask for all 20 questions and the end block every time.
+- **Pre-assigned domain pools** kept seven parallel authors from picking the same scenarios.
+- **Interview hints** went wrong in ways a quiz never does: "pin exact versions" for left-pad (the pinned version was the
+  one removed), a saga undo order that refunds a card never charged, an example that retold a series case.
+- Review agents renamed the VI "Quy tắc ngón tay cái" heading twice; the heading stays as specified.
