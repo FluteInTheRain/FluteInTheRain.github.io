@@ -9,7 +9,7 @@ The reader is a developer new to the topic. They should understand each idea on 
 
 - [ ] **Every `##` section carries at least one visual: a diagram, a table, a code block or a `Callout`.**
 - [ ] **Every `##` section that introduces new terms ends with a `<Concepts>` box explaining them in plain words (EN and VI).**
-  The two closing sections ("Key takeaways", "Review questions") are lists by design and are exempt.
+  The three closing sections ("Remember this", "Check yourself", "Asked in interviews") are exempt.
 
 - [ ] **Which visual for what: a chart, distribution, formula or timeline → on-page Astro SVG component; an architecture or request flow → on-page SVG component or `<AnimatedFlow />`; a parameter the reader should play with → React island; a hand-drawn mental model → Excalidraw (no generated infographic PNGs, see SKILL.md Step 6 B); a real benchmark chart, external architecture figure, live UI/docs screenshot, or real-world photograph → Real image (`fetch_real_image.py` + `sourceTitle`/`sourceUrl` on `Figure`); a conference talk explanation (`30s–5min`) → Timestamped `<YouTube start={...} end={...} />`; a short visual demo (`5–15s`, `< 2MB`) → `<Video autoplay loop />`; real open-source code → `<GitHubCode />`; community discussion or engineer insight → `<QuoteCard />`; external reference card → `<LinkCard />`; real local measurement/stdout → `<TerminalOutput />`; a comparison or trade-off → table; a warning or tip → `Callout`.**
   Example: "how a write travels from client to replicas" is a diagram; "Cloudflare's p99 latency spike during leader election" is a real chart extracted from their post with `sourceTitle`/`sourceUrl`; "Martin Kleppmann explaining write skew at QCon" is `<YouTube start={...} end={...} />`; "how Postgres implements it" is `<GitHubCode />`; "what engineers ran into on HN" is `<QuoteCard />`; "actual query plan timings" is `<TerminalOutput />`.
@@ -18,10 +18,11 @@ The reader is a developer new to the topic. They should understand each idea on 
 - [ ] **Short paragraphs (≤ 4 sentences), short sentences, terms defined on first use.**
   Example: "An idempotent operation (one you can run twice with the same result as once) …". Define the term in the same sentence, not three sections later.
 
-- [ ] **A one-paragraph "TL;DR" at the top; "Key takeaways" and "Review questions" at the end.**
+- [ ] **A one-paragraph "TL;DR" at the top; the three-part review block at the end** (spec: `docs/superpowers/specs/2026-12-04-review-block-and-applied-quiz-template.md` § 1).
   - TL;DR: a `<Callout type="note" title="TL;DR">` right after the imports, with the open and close tags each on their own line. One paragraph: the problem, the answer, why it matters.
-  - `## Key takeaways`: 3–5 bullets, each a full sentence a reader could act on.
-  - `## Review questions`: 3–5 numbered questions that test understanding, not recall ("Why would…", "What breaks if…"). Name the section that answers each one.
+  - `## Remember this`: a `| Idea | In one line |` table of the post's 6–9 core terms, then `**Rules of thumb**`: 3–5 bullets, each a full sentence a reader could act on.
+  - `## Check yourself`: about 5 numbered questions; they may use the post's own cases. Each ends with a link to the section that answers it: `([Heading](#slug))`.
+  - `## Asked in interviews`: 5 common interview questions on the topic, each `<InterviewQ q="…">` with 3 bullets (what to say first, an example, the trade-off). VI uses `label="Gợi ý trả lời"`.
 
 ## Post shape
 
@@ -39,8 +40,9 @@ Opening: 1–2 short paragraphs. Real-world incident (e.g. Prime Video, 37signal
 
 ## Concise H2 Title (One section per idea)
 ## Next Concise H2 Title
-## Key takeaways
-## Review questions
+## Remember this
+## Check yourself
+## Asked in interviews
 
 </En>
 
@@ -55,8 +57,9 @@ Mở đầu: 1–2 đoạn ngắn kịch tính (sự cố sập hệ thống, qu
 
 ## Tiêu đề H2 ngắn gọn (Mục tương ứng tiếng Việt)
 ## Tiêu đề H2 tiếp theo
-## Điểm rút ra (Key takeaways)
-## Câu hỏi ôn tập (Review questions)
+## Cần nhớ
+## Tự ôn
+## Câu hỏi phỏng vấn
 
 </Vi>
 ```
@@ -156,10 +159,10 @@ Go through the draft and fix every "no":
 - [ ] All diagrams pass the **Anti-Collision Rule**: no text over boxes, lines or other text, nothing cut at the edge, in EN and VI; Python/Graphviz diagrams have `nodesep: 0.9` and `ranksep: 1.2`.
 - [ ] Callout titles, Concepts titles and every label inside figures are sentence case, plain and human: no Title Case, ALL CAPS, emoji or hype words, and the Vietnamese reads naturally. Flow nodes use colour icons (logos / colour pictograms), not line icons.
 - [ ] No generated infographic PNGs; every chart/diagram is an on-page component (or Excalidraw / mingrammer where SKILL.md Step 6 B allows), checked by screenshot in light, dark, VI and phone width.
-- [ ] Every `##` section (except the two closing ones) has a visual (real-world `<Figure />`, on-page Astro SVG before/after, interactive `<DemoFrame>`, `<AnimatedFlow />`, table, code block, or `Callout`), and the post meets the visual-density target (**3–5 real-world images/screenshots/metaphors**, **4–6 on-page figures**, **1–2 interactive demos** — upper end for `ui-ux` / `frontend`), mirrored symmetrically in both `<En>` and `<Vi>`.
+- [ ] Every `##` section (except the three closing ones) has a visual (real-world `<Figure />`, on-page Astro SVG before/after, interactive `<DemoFrame>`, `<AnimatedFlow />`, table, code block, or `Callout`), and the post meets the visual-density target (**3–5 real-world images/screenshots/metaphors**, **4–6 on-page figures**, **1–2 interactive demos** — upper end for `ui-ux` / `frontend`), mirrored symmetrically in both `<En>` and `<Vi>`.
 - [ ] No paragraph is over 4 sentences. No sentence needs a second read.
 - [ ] Every term is defined where it first appears.
-- [ ] "Key takeaways" and "Review questions" at the end.
+- [ ] "Remember this", "Check yourself" and "Asked in interviews" (VI: "Cần nhớ", "Tự ôn", "Câu hỏi phỏng vấn") at the end; every `#slug` link resolves.
 - [ ] No quote is longer than two sentences; each is in quotation marks and attributed.
 - [ ] Nothing reads like the chapter file reworded. Nothing redraws a book figure.
 - [ ] Every claim with a number comes from the book, a listed source, or Khang.
