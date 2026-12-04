@@ -39,6 +39,7 @@ They replace "Key takeaways" and "Review questions". Exact headings, in this ord
   On top of the maps, about 5 questions per quiz carry their own figure (spot the fault, predict the flow, read a chart),
   counting those already there: ~10 of 25 questions visual. Posts about people or process, not systems, may use a
   different visual (a table, a timeline, a chart) as the set map.
+- A set's `title` is the plain name of the situation ("A city museum"), with no ": subtitle" and no hint of the topic. The quiz page has no intro paragraph.
 - Domain rules stay: `code` posts keep the AI track, `human` posts use `case` and never mention AI
   (`2026-11-24-quiz-ai-track-by-domain.md`). Existing quiz rules stay (key not visibly the longest, letters spread,
   each `whyWrong` names a real misconception, difficulty never drops inside a set, `verifiedBy` for computed values,
