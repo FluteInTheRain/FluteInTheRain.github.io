@@ -34,11 +34,11 @@ diagrams; one set map per set plus ~5 question figures; pilot one post first, th
 
 ## Steps
 
-- [ ] 1. Matrix and tests: add `MATRIX_V2[25]`, update `quiz.test.ts`, `scripts/quiz/mix.ts` if needed; build + test.
-- [ ] 2. Spec and docs: template spec §2 (5 sets, set map + ~5 question figures), `AGENTS.md`,
+- [x] 1. Matrix and tests: add `MATRIX_V2[25]`, update `quiz.test.ts`, `scripts/quiz/mix.ts` if needed; build + test.
+- [x] 2. Spec and docs: template spec §2 (5 sets, set map + ~5 question figures), `AGENTS.md`,
       `.claude/skills/book-to-post/SKILL.md`, `style-guide.md`, `_TEMPLATE.md.txt` where they say 4 sets / 20.
-- [ ] 3. Pilot `arch-service-based`: write `set-05`, draw 5 set maps, top question figures up to ~5, full review,
-      screenshots (EN light, VI dark, 360px). **Stop for Khang's review of the figure style.**
+- [x] 3. Pilot `arch-service-based`: write `set-05`, draw 5 set maps, top question figures up to ~5, full review,
+      screenshots (EN light, VI dark, 360px). **Stop for Khang's review of the figure style.** Approved by Khang 2026-12-04 (commits 30bed3e, efac0c5, 0b89f78).
 - [ ] 4. Roll out the other 20 posts in waves of ≤7 (one author + one full reviewer per post, Sonnet), gate and commit
       per post, screenshot every new figure.
 - [ ] 5. CHANGELOG, push, PR to `main`, wait for Khang to merge.
@@ -47,3 +47,22 @@ diagrams; one set map per set plus ~5 question figures; pilot one post first, th
 
 The 4 existing sets of each post stay. New work: 105 questions (one set per post), ~105 set maps and ~60 question
 figures. Waves keep it to ≤7 parallel agents.
+
+## Status and handover (2026-12-04)
+
+- Done on branch `feat/arch-quiz-5-sets` (not pushed): `MATRIX_V2[25]` (levels 3/4/7/6/5, kinds basic 4 why 6 predict 4
+  diagnose 6 whatif 5, multi 3, interview 12 / second 13; row 5 is the hardest set so sets stay sorted easy to hard);
+  tests and `scripts/quiz/mix.ts` accept 20/25/40; spec § 2, `AGENTS.md`, book-to-post skill say 5 sets;
+  quiz page intro paragraph removed; set titles are plain names (no ": subtitle") for all 45 titled arch sets.
+- Pilot `arch-service-based` (position 11): set-05 (city museum), 5 set maps, 5 question figures, `QUIZ_MATRIX` comment
+  `// 25 questions`. Figure kit to copy for other posts: `Saq11Frame` (tokens + sr-only label), `Saq11Node` (box + 28px
+  `DiagramIcon` + bold name, throws at build if a name is too long), `Saq11Edge` (one grey arrow style + optional label).
+- Style choices Khang approved: boxes + icons + grey arrows; set map in the left column under the scenario. Open: the red
+  word "error" in `Saq11PurchaseLog` may hint at the answer.
+- **Next (step 4):** the other 20 posts in waves of ≤7, Sonnet. Per post: one author with
+  `scratchpad/tools/brief-v4.md` (slug, position NN, `Saq<NN>` prefix, domains to avoid = the post's 4 existing sets plus
+  its series neighbours), then one full reviewer (all 25 questions, every figure, `review-fix.md` checks, answer vs
+  `whyRight`/`whyWrong`). Then `gate.sh`, `QUIZ_MATRIX` comment `// 25 questions`, build + `node --test`, one commit per
+  post, screenshots of the new figures (EN light, VI dark, 360px; `astro dev` because drafts 404 in preview).
+  Posts 13-15 stay drafts. Then step 5: CHANGELOG, push, PR, wait for Khang to merge.
+- Figure positions come from `src/data/series.ts` order (01 thinking-like-an-architect ... 21 summary).
