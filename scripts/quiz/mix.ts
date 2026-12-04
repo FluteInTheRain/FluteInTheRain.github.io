@@ -22,12 +22,12 @@ for (const slug of posts) {
   console.log(`${slug}: ${files.length} sets, ${qs.length} questions | level ${JSON.stringify(lv)} | track ${JSON.stringify(tr)} | kind ${JSON.stringify(kd)}`);
   if (!asV2 && QUIZ_MATRIX[slug] !== 'v2') { console.log('  (v1 mix: not checked against v2; use --v2 to compare anyway)'); continue; }
   const target = (MATRIX_V2 as any)[qs.length];
-  if (!target) { console.log('  (not 20 or 40 questions: no v2 target)'); continue; }
+  if (!target) { console.log('  (not 20, 25 or 40 questions: no v2 target)'); continue; }
   const off: string[] = [];
   const near = (got: Record<string, number>, want: Record<string, number>, label: string) => { for (const [k, w] of Object.entries(want)) if (Math.abs((got[k] ?? 0) - w) > 1) off.push(`${label} ${k} ${got[k] ?? 0}/${w}`); };
   near(lv, target.levels, 'level'); near(kd, target.kinds, 'kind');
   const second = (tr.ai ?? 0) + (tr.case ?? 0);
-  if (Math.abs((tr.interview ?? 0) - target.perTrack) > 1 || Math.abs(second - target.perTrack) > 1) off.push(`track interview ${tr.interview ?? 0} / second ${second}, target ${target.perTrack} each`);
+  if (Math.abs((tr.interview ?? 0) - target.perTrack) > 1 || Math.abs(second - (qs.length - target.perTrack)) > 1) off.push(`track interview ${tr.interview ?? 0} / second ${second}, target ${target.perTrack} / ${qs.length - target.perTrack}`);
   const multi = qs.filter((q) => q.type === 'multi').length;
   if (Math.abs(multi - target.multi) > 1) off.push(`multi ${multi}/${target.multi}`);
   const noKind = qs.filter((q) => !q.kind).length;

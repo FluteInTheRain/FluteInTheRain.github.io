@@ -1,5 +1,5 @@
 // Quiz matrix v2: target mix for NEW quiz posts (older posts stay on v1, see QUIZ_MATRIX in domains.ts).
-// Two sizes: 40 questions (8 sets x 5) for big or important posts, 20 (4 sets x 5) for light, basic ones.
+// Sizes: 25 questions (5 sets x 5) is the standard from 2026-12-04; 40 (8 sets) and 20 (4 sets) stay for quizzes already written.
 // Design and the evidence behind it: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md (or docs/quiz-design.md in kmm-study).
 //
 // level = how deep the thinking is; kind = what the question is for; the two are independent axes.
@@ -14,7 +14,7 @@ export interface MatrixV2 {
   sets: number;
   levels: Record<Level, number>;
   kinds: Record<QKind, number>;
-  /** questions per track: interview and the second track are equal */
+  /** questions on the interview track; the second track has the rest (equal, or one more for an odd total) */
   perTrack: number;
   multi: number;
   slots: Slot[][];
@@ -24,7 +24,7 @@ const s = (level: Level, kind: QKind, track: SlotTrack, multi = false): Slot => 
 const R = 'remember', U = 'understand', A = 'apply', N = 'analyze', E = 'evaluate';
 const I = 'interview', X = 'second';
 
-export const MATRIX_V2: Record<20 | 40, MatrixV2> = {
+export const MATRIX_V2: Record<20 | 25 | 40, MatrixV2> = {
   40: {
     sets: 8,
     levels: { remember: 5, understand: 8, apply: 12, analyze: 9, evaluate: 6 },
@@ -40,6 +40,20 @@ export const MATRIX_V2: Record<20 | 40, MatrixV2> = {
       [s(U, 'whatif', I), s(A, 'predict', X), s(A, 'diagnose', I), s(N, 'diagnose', X, true), s(E, 'whatif', X)],
       [s(A, 'why', I), s(A, 'predict', X), s(N, 'predict', I), s(N, 'diagnose', X, true), s(E, 'why', I)],
       [s(A, 'why', I), s(A, 'diagnose', X), s(N, 'why', X), s(E, 'whatif', X), s(E, 'whatif', I, true)],
+    ],
+  },
+  25: {
+    sets: 5,
+    levels: { remember: 3, understand: 4, apply: 7, analyze: 6, evaluate: 5 },
+    kinds: { basic: 4, why: 6, predict: 4, diagnose: 6, whatif: 5 },
+    perTrack: 12,
+    multi: 3,
+    slots: [
+      [s(R, 'basic', I), s(R, 'basic', I), s(U, 'why', I), s(A, 'predict', X), s(N, 'diagnose', X)],
+      [s(R, 'basic', I), s(U, 'basic', I), s(A, 'predict', I), s(A, 'diagnose', X), s(N, 'why', X)],
+      [s(U, 'why', I), s(U, 'whatif', I), s(A, 'why', X), s(N, 'diagnose', X, true), s(E, 'whatif', X)],
+      [s(A, 'predict', X), s(A, 'diagnose', I), s(N, 'diagnose', X), s(E, 'whatif', X), s(E, 'whatif', I, true)],
+      [s(A, 'predict', X), s(N, 'diagnose', I), s(N, 'why', X), s(E, 'whatif', X), s(E, 'why', I, true)],
     ],
   },
   20: {
