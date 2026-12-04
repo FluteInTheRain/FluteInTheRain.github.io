@@ -134,7 +134,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-quantum-scope': 'v2', // 20 questions
   'arch-component-based-thinking': 'v2', // 20 questions
   'arch-monolith-or-distributed': 'v2', // 20 questions
-  'arch-layered-and-modular-monolith': 'v2', // 40 questions
+  'arch-layered-and-modular-monolith': 'v2', // 20 questions
   'arch-pipeline-and-microkernel': 'v2', // 20 questions
   'arch-service-based': 'v2', // 20 questions
   'arch-event-driven-broker-mediator': 'v2', // 40 questions
@@ -229,6 +229,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
   // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
   'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
+  'arch-layered-and-modular-monolith': 2,
   'arch-service-based': 2,
   'arch-pipeline-and-microkernel': 2,
   'arch-soa-and-microservices': 2,
