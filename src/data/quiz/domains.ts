@@ -227,6 +227,8 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'stream-processing-event-logs-cdc-windows-joins': 2,
   'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 2,
   'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
+  // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
+  'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
 };
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
