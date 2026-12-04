@@ -125,3 +125,20 @@ UI/UX and DDIA.
    `npm run check:quiz-mix <slug>`, `node --test`, `npm run build`, screenshots of new figures (light EN, light VI,
    dark VI, one at 360px).
 4. One PR for the branch; CHANGELOG entry.
+
+## Pilot notes (2026-12-04)
+
+Post 02 shipped as `fd0a5b7`: 7 sets rewritten (bike-share cache, Etsy's feed via boringtechnology.club, e-book
+lending costs, vineyard irrigation, marathon results, game-studio build farm, airline roster cutover), set 05 patched.
+Khang read it and approved without changes. What the fact review caught, now in the authoring brief:
+
+- **Scenario and key must agree to the letter.** "A retry passes" in the context while the key computed 1/0.8 builds
+  per merge; controllers "offline all week" that still sent reports; "loans start at 20,000" while the formula made
+  month 1 = 25,000. State every assumption a computed key relies on, exactly.
+- **Each `whyWrong` must answer its own option.** Two were swapped in one question.
+- **Alt text prints as a visible caption.** An alt that lists every value gives away a computed answer; describe the
+  figure's shape and axes instead.
+- **VI must not add meaning.** Four VI options carried an extra clause the EN lacked.
+- **A kind B `ref` only on questions the page supports.** A habit question carried the Etsy URL; "installs in
+  minutes" and "monitoring, backups" were not on the page.
+- **Spread long keys across sets.** The quiz-wide third held, but one set had the longest key in 3 of 5 questions.
