@@ -126,7 +126,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
-  'arch-big-picture': 'v2', // 40 questions
+  'arch-big-picture': 'v2', // 20 questions
   'arch-thinking-like-an-architect': 'v2', // 20 questions
   'arch-modularity-cohesion-coupling-connascence': 'v2', // 20 questions
   'arch-characteristics-defining-and-finding': 'v2', // 20 questions
@@ -229,6 +229,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
   // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
   'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
+  'arch-big-picture': 2,
   'arch-modularity-cohesion-coupling-connascence': 2,
   'arch-monolith-or-distributed': 2,
   'arch-component-based-thinking': 2,
