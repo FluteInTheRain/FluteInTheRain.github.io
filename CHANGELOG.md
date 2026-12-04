@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-04 — Khuôn cuối bài + quiz vận dụng thành quy ước chung cho mọi series
+
+- **Đã làm (nhánh `chore/review-block-template`):** viết spec khuôn `docs/superpowers/specs/2026-12-04-review-block-and-applied-quiz-template.md` (khối `Cần nhớ / Tự ôn / Câu hỏi phỏng vấn`, quiz 4 bộ 20 câu tình huống ngoài bài, các bước kiểm tra, cách làm lại cả một series). `AGENTS.md` thêm quy ước này, bỏ quy tắc "bài lớn 40 câu". Skill `book-to-post` (SKILL.md, style-guide.md) và `_TEMPLATE.md.txt` đổi sang ba mục mới thay cho "Key takeaways" + "Review questions".
+- **Ai quyết:** Khang chốt áp dụng khuôn của Software Architecture (PR #108) cho mọi bài mới và các series khác. AI soạn spec, chọn chỗ sửa.
+- **Chưa chốt:** DDIA, UI/UX, Go, Backend, AI trading, cổ phiếu chưa làm lại; mỗi series một nhánh, theo § 4 của spec. Bài 19–21 của Software Architecture (đang viết ở checkout chính) cần theo khuôn trước khi đăng.
+
 ## 2026-12-04 — Software Architecture: quiz còn 4 bộ tình huống thật, cuối bài có khối ôn tập (bài 01–15)
 
 - **Đã làm (nhánh `feat/arch-quiz-applied`, worktree `../portfolio-arch-quiz`, spec `docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md`, audit `…-audit.md`, plan `docs/superpowers/plans/2026-12-04-arch-quiz-applied.md`):**
