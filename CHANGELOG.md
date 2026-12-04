@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-04 — Software Architecture bài 19–21 theo khuôn mới (quiz 4 bộ + khối cuối bài)
+
+- **Đã làm (nhánh `feat/arch-posts-19-21`):** bài 19 `teams-negotiation-leadership` có quiz lần đầu (4 bộ: cổng dịch vụ công, SaaS hóa đơn, khám từ xa, startup logistics). Bài 20 `intersections-and-laws` bỏ 8 bộ cũ (đều kể lại kata, GitHub 2018), viết 4 bộ mới (drone giao hàng, ảnh vệ tinh, xe điện chia sẻ, thẻ thành viên siêu thị) với hình `Saq20LawsTraffic`, `Saq20LawsWeights`. Bài 21 `summary` viết 4 bộ mới (điều phối cứu hỏa, ký túc xá, phòng vé nhà hát, bến du thuyền) với hình `Saq21QuantaDb`, `Saq21SharedBerths`. Xóa các hình `Saq19*`, `Saq20*` không còn dùng. Cuối cả ba bài có `Cần nhớ / Tự ôn / Câu hỏi phỏng vấn`. Bài 19 thêm một câu vào mục "Developers and peer architects": làm cả hai chỉ dành cho lựa chọn khó quay lại. Mỗi bài một commit.
+- **Kiểm tra:** soát toàn bộ 20 câu + khối cuối bài từng bài. Đã sửa: câu kể lại ví dụ của bài (pluralistic ignorance, chuyện error budget của Google, Silicon Sandwiches mua chuỗi), số sai (hàng đợi 6.000 vé cho nhà hát 900 ghế, "1%" thay vì "một phần mười"), gợi ý phỏng vấn trả lời sẵn câu quiz, chữ trong `Saq21SharedBerths` đè mũi tên bản VI. `node --test` 613/613, build 218 trang, ảnh chụp 4 hình mới (EN + VI) đã xem.
+- **Ai quyết:** Khang yêu cầu đưa bài đã viết sang khuôn mới. AI chọn bối cảnh, verdict từng câu, thêm câu giới hạn ở bài 19.
+- **Chưa chốt:** ba bài vẫn `draft: true`.
+
 ## 2026-12-04 — Khuôn cuối bài + quiz vận dụng thành quy ước chung cho mọi series
 
 - **Đã làm (nhánh `chore/review-block-template`):** viết spec khuôn `docs/superpowers/specs/2026-12-04-review-block-and-applied-quiz-template.md` (khối `Cần nhớ / Tự ôn / Câu hỏi phỏng vấn`, quiz 4 bộ 20 câu tình huống ngoài bài, các bước kiểm tra, cách làm lại cả một series). `AGENTS.md` thêm quy ước này, bỏ quy tắc "bài lớn 40 câu". Skill `book-to-post` (SKILL.md, style-guide.md) và `_TEMPLATE.md.txt` đổi sang ba mục mới thay cho "Key takeaways" + "Review questions".
