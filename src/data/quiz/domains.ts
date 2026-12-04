@@ -146,7 +146,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-choosing-a-style-and-patterns': 'v2', // 20 questions
   'arch-teams-negotiation-leadership': 'v2', // 20 questions
   'arch-intersections-and-laws': 'v2', // 20 questions
-  'arch-summary': 'v2', // 40 questions
+  'arch-summary': 'v2', // 20 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions
@@ -235,6 +235,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
   // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
   'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
+  'arch-summary': 2,
   'arch-teams-negotiation-leadership': 2,
   'arch-intersections-and-laws': 2,
   'arch-choosing-a-style-and-patterns': 2,
