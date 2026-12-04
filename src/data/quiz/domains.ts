@@ -129,21 +129,21 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
-  'arch-big-picture': 'v2', // 40 questions
-  'arch-thinking-like-an-architect': 'v2', // 40 questions
-  'arch-modularity-cohesion-coupling-connascence': 'v2', // 40 questions
-  'arch-characteristics-defining-and-finding': 'v2', // 40 questions
-  'arch-fitness-functions-governance': 'v2', // 40 questions
-  'arch-quantum-scope': 'v2', // 40 questions
-  'arch-component-based-thinking': 'v2', // 40 questions
-  'arch-monolith-or-distributed': 'v2', // 40 questions
-  'arch-layered-and-modular-monolith': 'v2', // 40 questions
-  'arch-pipeline-and-microkernel': 'v2', // 40 questions
-  'arch-service-based': 'v2', // 40 questions
-  'arch-event-driven-broker-mediator': 'v2', // 40 questions
-  'arch-space-based-load-spikes': 'v2', // 40 questions
-  'arch-soa-and-microservices': 'v2', // 40 questions
-  'arch-choosing-a-style-and-patterns': 'v2', // 40 questions
+  'arch-big-picture': 'v2', // 20 questions
+  'arch-thinking-like-an-architect': 'v2', // 20 questions
+  'arch-modularity-cohesion-coupling-connascence': 'v2', // 20 questions
+  'arch-characteristics-defining-and-finding': 'v2', // 20 questions
+  'arch-fitness-functions-governance': 'v2', // 20 questions
+  'arch-quantum-scope': 'v2', // 20 questions
+  'arch-component-based-thinking': 'v2', // 20 questions
+  'arch-monolith-or-distributed': 'v2', // 20 questions
+  'arch-layered-and-modular-monolith': 'v2', // 20 questions
+  'arch-pipeline-and-microkernel': 'v2', // 20 questions
+  'arch-service-based': 'v2', // 20 questions
+  'arch-event-driven-broker-mediator': 'v2', // 20 questions
+  'arch-space-based-load-spikes': 'v2', // 20 questions
+  'arch-soa-and-microservices': 'v2', // 20 questions
+  'arch-choosing-a-style-and-patterns': 'v2', // 20 questions
   'arch-teams-negotiation-leadership': 'v2', // 40 questions
   'arch-intersections-and-laws': 'v2', // 40 questions
   'arch-summary': 'v2', // 40 questions
@@ -206,3 +206,50 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'ai-trading-agents': 'v2', // 40 questions
   'ai-trading-investment-os': 'v2', // 40 questions
 };
+
+// Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
+// Their stems and scenarios may not cite the post (quiz.test.ts), and readers' saved progress starts fresh
+// (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
+export const QUIZ_APPLIED: Record<string, number> = {
+  'spacing-is-a-system': 2, // pilot, 2026-12-03
+  'color-is-a-palette-not-a-picker': 2,
+  'depth-is-light-not-drop-shadow': 2,
+  'design-before-you-prompt': 2,
+  'finishing-touches-that-make-ui-feel-real': 2,
+  'images-need-containers-not-hope': 2,
+  'leveling-up-your-design-eye': 2,
+  'typography-is-a-scale-not-a-slider': 2,
+  'visual-hierarchy-rank-before-you-style': 2,
+  // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
+  'trade-offs-in-data-systems-architecture': 2,
+  'reliable-scalable-maintainable-data-systems': 2,
+  'data-models-and-query-languages': 2,
+  'storage-engines-logs-lsm-btree-columns': 2,
+  'sharding-keys-ranges-hashes-hot-spots': 2,
+  'transactions-acid-isolation-anomalies-serializability': 2,
+  'trouble-with-distributed-systems-networks-clocks-fencing': 2,
+  'consistency-consensus-linearizability-logical-clocks-raft': 2,
+  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 2,
+  'stream-processing-event-logs-cdc-windows-joins': 2,
+  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 2,
+  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
+  // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
+  'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
+  'arch-choosing-a-style-and-patterns': 2,
+  'arch-space-based-load-spikes': 2,
+  'arch-event-driven-broker-mediator': 2,
+  'arch-layered-and-modular-monolith': 2,
+  'arch-service-based': 2,
+  'arch-pipeline-and-microkernel': 2,
+  'arch-soa-and-microservices': 2,
+  'arch-big-picture': 2,
+  'arch-modularity-cohesion-coupling-connascence': 2,
+  'arch-monolith-or-distributed': 2,
+  'arch-component-based-thinking': 2,
+  'arch-quantum-scope': 2,
+  'arch-fitness-functions-governance': 2,
+  'arch-characteristics-defining-and-finding': 2,
+};
+
+// Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
+export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);

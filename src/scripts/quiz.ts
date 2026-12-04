@@ -13,7 +13,9 @@ const root = document.querySelector<HTMLElement>('[data-quiz]');
 
 if (root) {
   const slug = root.dataset.post ?? '';
-  const key = `quiz:${slug}`;
+  // rewritten quizzes keep their progress under a new id (quizProgressId), set by the page
+  const progressId = root.dataset.progress || slug;
+  const key = `quiz:${progressId}`;
   let store: Store | null = null;
   try { store = window.localStorage; } catch { store = null; }
 
@@ -34,7 +36,7 @@ if (root) {
   const optionsOf = (q: HTMLElement) => [...q.querySelectorAll<HTMLButtonElement>('.quiz-opt')];
   const isAnswered = (q: HTMLElement) => Boolean(progress[q.dataset.q ?? '']);
   const setOf = (q: HTMLElement) => q.closest<HTMLElement>('.quiz-set')!;
-  const timesKey = `quiz-at:${slug}`;
+  const timesKey = `quiz-at:${progressId}`;
   const times = loadTimes(store, timesKey);
   const save = () => { saveProgress(store, key, progress); saveTimes(store, timesKey, times); };
 
@@ -60,7 +62,7 @@ if (root) {
       // it is the only way back to the data; the request just counts as failed and the status says Offline
     };
     api = mine;
-    push = createPushQueue(mine, slug);
+    push = createPushQueue(mine, progressId);
     panel.render('wait');
     return mine;
   }
@@ -296,11 +298,11 @@ if (root) {
   /** merge with the server after the first render: newer server answers come in, newer local ones go out */
   async function sync() {
     if (!api) return;
-    const all = await fetchAll(api, undefined, slug);
+    const all = await fetchAll(api, undefined, progressId);
     if (!api) return; // the key was dropped meanwhile
     panel.render(all !== null ? 'ok' : 'off');
     if (!all) return;
-    const server = all[slug] ?? {};
+    const server = all[progressId] ?? {};
     const incoming = winners(server, fromLegacy(progress, times));
     if (Object.keys(incoming).length) {
       for (const [id, e] of Object.entries(incoming)) {

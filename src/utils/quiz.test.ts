@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   validateSet, orderSets, shuffleOptions, gradeAnswer, scoreByLevel,
-  loadProgress, saveProgress, headingSlugPairs, englishAnchors, type Store,
+  loadProgress, saveProgress, headingSlugPairs, englishAnchors, quizProgressId, mentionsPost, type Store,
 } from './quiz.ts';
 import type { QuizSet, QuizQuestion, Level, Track, QuizDomain } from '../data/quiz/types.ts';
-import { QUIZ_DOMAIN, QUIZ_MATRIX } from '../data/quiz/domains.ts';
+import { QUIZ_DOMAIN, QUIZ_MATRIX, QUIZ_APPLIED, QUIZ_AI_MENTION_OK } from '../data/quiz/domains.ts';
 import { MATRIX_V2 } from '../data/quiz/matrix.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -208,6 +208,20 @@ test('a human-skill quiz rejects an option or stem that mentions AI', () => {
   assert.ok(has(validateSet(s, anchors(), 'human'), /mentions AI/));
 });
 
+test('allowAiMention lets a human post mention AI but keeps the other human-domain checks', () => {
+  const s = clone(fixture());
+  for (const q of s.questions) { q.track = 'case'; q.type = 'scenario'; }
+  s.questions[0].stem.en = 'An AI assistant says the dividend yield is 12%. What do you check first?';
+  assert.ok(has(validateSet(s, anchors(), 'human', false, false), /mentions AI/));
+  assert.ok(!has(validateSet(s, anchors(), 'human', false, true), /mentions AI/));
+  s.questions[0].type = 'ai-review';
+  assert.ok(has(validateSet(s, anchors(), 'human', false, true), /judges AI output/));
+});
+
+test('only design-before-you-prompt may mention AI', () => {
+  assert.deepEqual([...QUIZ_AI_MENTION_OK], ['design-before-you-prompt']);
+});
+
 test('a human-skill quiz allows the Vietnamese word "ai" (who)', () => {
   const s = clone(fixture());
   for (const q of s.questions) { q.track = 'case'; q.type = 'scenario'; }
@@ -245,7 +259,7 @@ for (const slug of contentDirs) {
     for (const f of files) {
       const s = read(path.join(dir, f));
       assert.equal(`${s.id}.json`, f, `${f}: id does not match the file name`);
-      assert.deepEqual(validateSet(s, a, domainOf(slug), QUIZ_MATRIX[slug] === 'v2'), [], f);
+      assert.deepEqual(validateSet(s, a, domainOf(slug), QUIZ_MATRIX[slug] === 'v2', QUIZ_AI_MENTION_OK.has(slug)), [], f);
     }
   });
 
@@ -322,3 +336,44 @@ for (const size of [40, 20] as const) {
     assert.deepEqual(avg, [...avg].sort((a, b) => a - b), 'sets sorted easy to hard');
   });
 }
+
+// ---- applied quizzes (spec docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md)
+
+test('quizProgressId keeps the slug for v1 and versions rewritten quizzes in a server-safe form', () => {
+  assert.equal(quizProgressId('spacing-is-a-system'), 'spacing-is-a-system');
+  assert.equal(quizProgressId('spacing-is-a-system', 1), 'spacing-is-a-system');
+  assert.equal(quizProgressId('spacing-is-a-system', 2), 'spacing-is-a-system--v2');
+  // the progress Worker only stores ids matching its SLUG_PATTERN
+  assert.match(quizProgressId('spacing-is-a-system', 2), /^[a-z0-9-]{1,100}$/);
+});
+
+test('mentionsPost catches references to the post in EN and VI, not everyday words', () => {
+  for (const t of ['As the post says, spacing groups items', 'This post prefers 16px', 'In the article',
+    'Theo bài, khoảng cách quyết định nhóm', 'Bài khuyên dùng thang', 'Trong bài, tác giả đo', 'Bài viết nói gì',
+    'Bài này cho rằng thang 4px là đủ', 'Như bài đã nói, khoảng trống quyết định nhóm', 'Bài đăng này dùng 16px',
+    'As this article shows, spacing groups items', 'Bài viết nói gì'.normalize('NFD'), 'The post says 16px', 'Bài viết này cho rằng']) {
+    assert.equal(mentionsPost(t), true, t);
+  }
+  for (const t of ['Trong bài toán này, thẻ rộng 320px', 'Làm bài tập về lưới', 'Một bài kiểm tra người dùng',
+    'A blog post card has 12px padding', 'Post the form twice', 'The post title sits 8px above the excerpt',
+    'The post-launch review found 3 issues', 'Thẻ bài viết trên blog có padding 12px', 'Theo bài báo của Nielsen Norman Group',
+    'Một bài nói chuyện ở hội thảo', 'Trong bài\u00a0toán này, thẻ rộng 320px',
+    'Mỗi người dùng có các bài đăng mới nhất', 'Worker thấy bài đăng của Alice trước sự kiện hủy kết bạn']) {
+    assert.equal(mentionsPost(t), false, t);
+  }
+});
+
+test('applied quizzes never point the reader back at the post in stems or scenarios', () => {
+  const bad: string[] = [];
+  for (const slug of Object.keys(QUIZ_APPLIED)) {
+    const dir = path.join(QUIZ_DIR, slug);
+    for (const f of fs.readdirSync(dir).filter((x) => /^set-\d\d\.json$/.test(x)).sort()) {
+      const set = read(path.join(dir, f));
+      for (const lang of ['en', 'vi'] as const) {
+        if (mentionsPost(set.context.text[lang])) bad.push(`${slug} ${set.id} context (${lang})`);
+        for (const q of set.questions) if (mentionsPost(q.stem[lang])) bad.push(`${slug} ${q.id} stem (${lang})`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], 'stems and scenarios must stand on their own, not cite the post');
+});
