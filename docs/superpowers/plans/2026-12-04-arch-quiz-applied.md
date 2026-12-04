@@ -19,7 +19,7 @@
 - No post/book references in `context.text`, stems or options, EN and VI (list in spec § Rules).
 - Figures `Saq<NN><Name>.astro`, CSS tokens only, bilingual, never print the answer; unreferenced old figures deleted.
 - Every string `{ en, vi }`, VI native; agents run the `humanizer` skill on their prose; no "illustrative / minh họa".
-- Subagents use Sonnet for authoring and Opus for fact review (as on DDIA). Agents touch only their post's set files and their own figures; they do not stage, commit or switch branches. Only the controller edits `domains.ts`, commits, and runs the full build.
+- Subagents (authoring and fact review) use Sonnet (project memory rule). Agents touch only their post's set files and their own figures; they do not stage, commit or switch branches. Only the controller edits `domains.ts`, commits, and runs the full build.
 - Each task ends with `node --test` and `npm run build` clean and one commit ending with the `Co-Authored-By` line.
 
 ## Review Focus
