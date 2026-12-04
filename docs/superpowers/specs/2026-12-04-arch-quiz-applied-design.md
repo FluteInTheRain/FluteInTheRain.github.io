@@ -142,3 +142,29 @@ Khang read it and approved without changes. What the fact review caught, now in 
 - **A kind B `ref` only on questions the page supports.** A habit question carried the Etsy URL; "installs in
   minutes" and "monitoring, backups" were not on the page.
 - **Spread long keys across sets.** The quiz-wide third held, but one set had the longest key in 3 of 5 questions.
+
+## Revision (2026-12-04, Khang): 4 sets per quiz, recall moves into the post
+
+Khang changed the plan after the pilot, before wave 1 ran (the 7 wave-1 agents were stopped before writing anything):
+
+1. **Every Software Architecture quiz drops to 4 sets (20 questions)**, matrix v2 size 20 (`MATRIX_V2[20]`). Pick the
+   best 4 per post: CLEAN sets first, then PARTIAL sets that can be patched, then write new ones to fill. Slots are no
+   longer frozen against `main`: the 4 kept sets are renumbered `set-01`…`set-04` (question ids follow) and their
+   `level` / `kind` / `track` are adjusted so `npm run check:quiz-mix <slug>` is on target. Figures used only by dropped
+   sets are deleted. The `QUIZ_MATRIX` comment says `// 20 questions`.
+2. **Each post ends with a three-part review block**, replacing "Key takeaways" and "Review questions" (EN and VI):
+   - `## Remember this` / `## Cần nhớ`: a two-column table of the post's core terms, one line each, then a bold
+     "Rules of thumb" / "Quy tắc ngón tay cái" list (the old takeaways).
+   - `## Check yourself` / `## Tự ôn`: about 5 questions that may use the post's own cases and examples (this is where
+     recall belongs now), each ending with a link to its section (`[Heading](#slug)`; VI headings keep their accents
+     in the slug, e.g. `#hai-loại-câu-hỏi`).
+   - `## Asked in interviews` / `## Câu hỏi phỏng vấn`: about 5 common interview questions on the post's topic, no
+     source needed, each in `<InterviewQ q="…">` (VI: `label="Gợi ý trả lời"`) with a 3-bullet hint: what to say first,
+     an example to give, the trade-off to name. No full model answers.
+   `src/components/mdx/InterviewQ.astro` is a `<details>` element (works without JavaScript), styled in
+   `src/styles/style.css` next to `.concepts` with tokens only.
+3. Scope: Software Architecture first (posts 01 to 15 here; posts 16 to 21 adopt the same block and 4-set quiz when
+   written). Other series follow later on their own branches.
+
+Pilot v2 (post 02): kept rewritten sets 01, 02, 06, 08 as 01 to 04 (bike-share, Etsy feed, marathon, airline roster);
+their slots match the 20-question targets exactly. Five figures deleted. The review block is written in EN and VI.

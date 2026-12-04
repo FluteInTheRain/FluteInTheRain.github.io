@@ -77,3 +77,14 @@
 - [ ] **Step 1:** CHANGELOG entry (Vietnamese, newest on top): audit numbers, sets rewritten and patched, posts registered, who decided what (Khang: scope, "the book" rule, pilot; AI: per-set verdicts, kind B cap, domain variety rule), checks run, what is still open (posts 16 to 21, other series).
 - [ ] **Step 2:** `node --test` and `npm run build` one last time; commit `docs: changelog for arch applied quizzes`.
 - [ ] **Step 3:** Push with the FluteInTheRain gh account, open a PR into `main` (description through `humanizer`), wait for Khang to merge.
+
+---
+
+## Revision 2026-12-04: 4-set quizzes and the end-of-post review block
+
+Spec § Revision supersedes Tasks 3 and 4 above. New rollout, per post (01, 03 to 15), one Sonnet agent each, waves of 7:
+
+- [ ] Choose 4 sets (CLEAN first, then patchable PARTIAL, then new); rewrite or patch them to the spec rules; renumber to `set-01`…`set-04`; adjust labels until `check:quiz-mix` is on target; delete figures no set uses.
+- [ ] Replace "Key takeaways" + "Review questions" (EN and VI) with the three-part block; import `InterviewQ`.
+- [ ] Checks: `mp.ts`, `validate.ts`, `check:quiz-mix`, `longest.py`, `node --test src/utils/quiz.test.ts`.
+- [ ] Controller: one fact-review agent per post (quiz and review block), apply verified fixes, register in `QUIZ_APPLIED`, set the `QUIZ_MATRIX` comment, `node --test` + `npm run build`, screenshots (quiz sets with figures; end block at 1280 and 360, light EN and dark VI), one commit per post.
