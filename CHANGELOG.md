@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-07 — Thêm dự án graph-semantic-image-editing vào Projects
+
+- **Đã làm (nhánh `feat/project-graph-xai-retrieval`):** thêm mục đầu danh sách Personal projects (EN + VI) cho đồ án truy vấn ảnh bằng đồ thị có giải thích, kèm ảnh `public/assets/projects/graph-xai-retrieval.webp`. Số liệu lấy từ `results/tables/` của repo đồ án; nói rõ ablation (đồ thị xáo gần bằng đồ thị thật). Build + `node --test` sạch (694 pass).
+- **Ai quyết:** Khang yêu cầu thêm dự án; AI chọn nội dung và cách nêu số liệu.
+- **Chưa chốt:** Khang xem lại ảnh demo và câu chữ trước khi push/PR; chưa merge.
+
 ## 2026-12-04 — Quiz chuẩn 5 bộ / 25 câu có sơ đồ hệ thống (nền + bài thử)
 
 - **Đã làm (nhánh `feat/arch-quiz-5-sets`, plan `docs/superpowers/plans/2026-12-04-arch-quiz-5-sets-and-figures.md`):** thêm `MATRIX_V2[25]` (test và `scripts/quiz/mix.ts` nhận 20/25/40 câu), đổi spec, `AGENTS.md`, skill `book-to-post` sang chuẩn 5 bộ, mỗi bộ mở bằng sơ đồ hệ thống của tình huống và khoảng 5 câu có hình riêng. Trang quiz bỏ đoạn giới thiệu đầu trang; tên tình huống của 45 bộ Architecture bỏ phần phụ sau dấu hai chấm. Bài thử `arch-service-based` (bài 11) có bộ 5 (bảo tàng), 5 sơ đồ bối cảnh và 5 hình câu hỏi, dùng bộ dựng chung `Saq11Frame/Node/Edge`.
