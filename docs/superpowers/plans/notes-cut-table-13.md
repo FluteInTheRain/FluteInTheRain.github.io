@@ -29,17 +29,20 @@ The old post's links to the ten absorbed slugs are replaced by links to the 13-p
 
 ## Old quiz topics (8 sets, 40 questions) and where they went
 
-| Old set | Topics | Decision |
-|---|---|---|
-| set-01 | slice header, defer argument timing, why append reaches another slice, append with full capacity, a copy that is not a copy | kept as ideas: set 1 (slice/defer facts), set 2 (new append predict), set 3 (new `b[:i]` + append bug) |
-| set-02 | nil map operations, defer in a loop, deferred args vs closures, zero value not ready | kept: set 1 nil map, set 2 named result + defer; "zero value not ready" folded into the Stats value-receiver bug (set 3) |
-| set-03 | what an interface holds, why `err == nil` is false, typed nil fixes, returning the concrete type | kept as a direct question in set 1 (receivers/interface); the fix variants dropped (covered in the structs post quiz) |
-| set-04 | which select case runs, priority, select predict, missing second `ctx.Err()` check, dropping select | dropped: select is the goroutines post quiz; set 5 keeps one context question (CPU loop ignores cancel) |
-| set-05 | loop variable and `go` line, pointers to the loop variable, raising the go line | dropped from the quiz; stays in predict card 5 in the post |
-| set-06 | fake clock, token refill arithmetic, first fetcher at scale, delete under read lock, sleeping in a test | kept: expiry cache deleting under `RLock` (set 3), sleeping/clock idea (set 1 testing question) |
-| set-07 | `results[i]` needs no lock, unprotected counter, defer + loop var + go line, appending from goroutines, exact-count test | kept: appending from goroutines (set 3), ordering/own-slot idea (set 1) |
-| set-08 | refill vs ticker, limiter that starts a goroutine, sharding a hot cache, one limiter per client, `Wait(ctx)` | cut with the token bucket task; shard/limiter follow-ups live in the task text |
-| all | 20 `ai` track questions | dropped (no `ai-review` / `ai-advice` in an interview quiz) |
+| Old topic | Decision |
+|---|---|
+| Slice header, append into spare capacity, a copy that is not a copy | kept as ideas with new code: set 2 q1 (sub-slice append), set 3 q3 (`b[:i]` then append, full slice expression) |
+| Nil map operations, zero value not ready | set 1 q1 (which nil value panics); the Stats value-receiver bug is set 3 q2 |
+| Defer argument timing, defer in a loop, defer vs closures | set 1 q2 (argument timing), set 2 q2 (defer changes a named result) |
+| Interface holds type+value, `err == nil` false, typed nil fixes | kept in the post (card 4, Q3); quiz asks the pointer-receiver/method-set fact (set 1 q3) and `%w` vs `%v` (set 1 q4) |
+| Select: which case runs, priority, dropping select, second `ctx.Err()` check | dropped (belongs to the goroutines post quiz); context ideas kept in set 4 q5 and set 5 q4, q5 |
+| Loop variable and the `go` line | dropped from the quiz; stays in predict card 5 of the post |
+| Fake clock, sleeping in a test | dropped with the expiry-cache task; the expiry cache bug (delete under `RLock`) is set 3 q4 |
+| `results[i]` needs no lock, unprotected counter, appending from goroutines | set 3 q1 (appending from goroutines), set 3 q2 (copied mutex) |
+| Token refill arithmetic, refill vs ticker, limiter goroutine, per-client limiters, `Wait(ctx)` | cut with the token-bucket task (now a follow-up in task 2) |
+| Sharding a hot cache | cut; kept as a follow-up line in task 3 |
+| 20 `ai` track questions | dropped (no `ai-review` / `ai-advice` in an interview quiz) |
 
-The five new sets are grouped by question style: core concepts, predict the output, find the bug, small design choices,
-trade-offs and what-ifs. The `MATRIX_V2[25]` level and kind totals still apply across the whole quiz.
+New sets, grouped by question style: set 1 core concepts, set 2 predict the output, set 3 find the bug, set 4 small design
+choices (once, de-dup order, bounded queue, tie-break, one deadline), set 5 trade-offs and what-ifs (workers vs cores, two
+closers, owner goroutine, cancel in a CPU loop, skipped `cancel`). Level and kind totals match `MATRIX_V2[25]`.

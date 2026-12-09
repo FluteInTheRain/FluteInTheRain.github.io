@@ -125,7 +125,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-observability-metrics-microbenchmarks-benchstat': 'code',
   'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'code',
   'go-three-rs-optimization-patterns-streaming-pooling': 'code',
-  'go-interview-questions-output-live-coding': 'code',
+  'go-interview-questions-output-live-coding': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
