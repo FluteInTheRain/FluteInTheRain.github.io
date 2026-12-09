@@ -113,10 +113,11 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-errors-defer-panic': 'interview',
   'go-testing-table-tests': 'interview',
   'go-goroutines-channels-select': 'interview',
-  'go-runtime-scheduler-memory-gc': 'interview',
+  'go-benchmarking-and-profiling': 'interview',
   'go-context-timeouts-mutexes': 'interview',
   'go-concurrency-patterns-worker-pools-pipelines': 'interview',
   'go-http-service-net-http-json-middleware': 'interview',
+  'go-runtime-scheduler-memory-gc': 'interview',
   'go-memory-data-types-slices-maps-strings': 'code',
   'go-abstractions-interfaces-generics-errors': 'code',
   'go-concurrency-scheduler-channels-context-mutexes': 'code',
@@ -180,6 +181,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'go-errors-defer-panic': 'v2', // 20 questions
   'go-testing-table-tests': 'v2', // 20 questions
   'go-goroutines-channels-select': 'v2', // 25 questions
+  'go-benchmarking-and-profiling': 'v2', // 25 questions
   'go-runtime-scheduler-memory-gc': 'v2', // 25 questions
   'go-context-timeouts-mutexes': 'v2', // 20 questions
   'go-concurrency-patterns-worker-pools-pipelines': 'v2', // 20 questions
