@@ -107,7 +107,6 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'margin-trading-risks-beginner-psychology': 'human',
   'portfolio-dca-first-investment-plan': 'human',
   'go-first-program-modules-packages': 'interview',
-  'go-variables-types-pointers-functions': 'code',
   'go-slices-maps-strings': 'interview',
   'go-structs-methods-interfaces': 'interview',
   'go-errors-defer-panic': 'interview',
@@ -118,16 +117,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-concurrency-patterns-worker-pools-pipelines': 'interview',
   'go-http-service-net-http-json-middleware': 'interview',
   'go-runtime-scheduler-memory-gc': 'interview',
-  'go-memory-data-types-slices-maps-strings': 'code',
-  'go-abstractions-interfaces-generics-errors': 'code',
-  'go-concurrency-scheduler-channels-context-mutexes': 'code',
-  'go-production-stdlib-cpu-cache-gc-kubernetes': 'code',
-  'go-efficiency-workflow-raer-tfbo-hardware-memory': 'code',
-  'go-hardware-cpu-caches-virtual-memory-gc-allocator': 'code',
-  'go-observability-metrics-microbenchmarks-benchstat': 'code',
-  'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'code',
-  'go-three-rs-optimization-patterns-streaming-pooling': 'code',
-  'go-interview-questions-output-live-coding': 'code',
+  'go-interview-questions-output-live-coding': 'interview',
   'go-optimization-when-and-how': 'interview',
 };
 
@@ -175,29 +165,19 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'macro-industry-what-moves-stock-prices': 'v2', // 40 questions
   'margin-trading-risks-beginner-psychology': 'v2', // 40 questions
   'portfolio-dca-first-investment-plan': 'v2', // 40 questions
-  'go-first-program-modules-packages': 'v2', // 20 questions
-  'go-variables-types-pointers-functions': 'v2', // 20 questions
-  'go-slices-maps-strings': 'v2', // 20 questions
-  'go-structs-methods-interfaces': 'v2', // 20 questions
-  'go-errors-defer-panic': 'v2', // 20 questions
-  'go-testing-table-tests': 'v2', // 20 questions
+  'go-first-program-modules-packages': 'v2', // 25 questions
+  'go-slices-maps-strings': 'v2', // 25 questions
+  'go-structs-methods-interfaces': 'v2', // 25 questions
+  'go-errors-defer-panic': 'v2', // 25 questions
+  'go-testing-table-tests': 'v2', // 25 questions
   'go-goroutines-channels-select': 'v2', // 25 questions
   'go-benchmarking-and-profiling': 'v2', // 25 questions
   'go-runtime-scheduler-memory-gc': 'v2', // 25 questions
-  'go-context-timeouts-mutexes': 'v2', // 20 questions
-  'go-concurrency-patterns-worker-pools-pipelines': 'v2', // 20 questions
-  'go-http-service-net-http-json-middleware': 'v2', // 20 questions
-  'go-memory-data-types-slices-maps-strings': 'v2', // 40 questions
-  'go-abstractions-interfaces-generics-errors': 'v2', // 40 questions
-  'go-concurrency-scheduler-channels-context-mutexes': 'v2', // 40 questions
-  'go-production-stdlib-cpu-cache-gc-kubernetes': 'v2', // 40 questions
-  'go-efficiency-workflow-raer-tfbo-hardware-memory': 'v2', // 40 questions
-  'go-hardware-cpu-caches-virtual-memory-gc-allocator': 'v2', // 40 questions
-  'go-observability-metrics-microbenchmarks-benchstat': 'v2', // 40 questions
-  'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'v2', // 40 questions
-  'go-three-rs-optimization-patterns-streaming-pooling': 'v2', // 40 questions
+  'go-context-timeouts-mutexes': 'v2', // 25 questions
+  'go-concurrency-patterns-worker-pools-pipelines': 'v2', // 25 questions
+  'go-http-service-net-http-json-middleware': 'v2', // 25 questions
   'go-optimization-when-and-how': 'v2', // 25 questions
-  'go-interview-questions-output-live-coding': 'v2', // 40 questions
+  'go-interview-questions-output-live-coding': 'v2', // 25 questions
   'ai-trading-statistics': 'v2', // 40 questions
   'ai-trading-regime': 'v2', // 40 questions
   'ai-trading-factors': 'v2', // 40 questions
