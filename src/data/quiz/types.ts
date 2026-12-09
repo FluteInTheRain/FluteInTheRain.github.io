@@ -7,7 +7,8 @@ export type Level = 'remember' | 'understand' | 'apply' | 'analyze' | 'evaluate'
 /** `ai` = review or verify AI-written code (code posts only); `case` = judge a real situation (human-skill posts) */
 export type Track = 'interview' | 'ai' | 'case';
 /** `code`: the skill is writing or reviewing code, so AI-output questions fit. `human`: judgement skills (investing, UX), so they do not. */
-export type QuizDomain = 'code' | 'human';
+export type QuizDomain = 'code' | 'human' | 'interview';
+// `interview`: a code post whose quiz is only interview-style questions (every question on the `interview` track, no AI-output questions).
 /** why the question exists, independent of its level: a Why question can sit at Understand, Apply, Analyze or Evaluate */
 export type QKind = 'basic' | 'why' | 'predict' | 'diagnose' | 'whatif';
 export type QType = 'single' | 'scenario' | 'diagram' | 'code-output' | 'ai-review' | 'ai-advice' | 'multi';

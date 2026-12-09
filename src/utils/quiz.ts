@@ -71,6 +71,9 @@ export function validateSet(set: QuizSet, postAnchors: Set<string>, domain: Quiz
       if (q.type === 'code-output') add(`${w}: a human-skill post has no code to run; use another type`);
       const text = [q.stem?.en, q.stem?.vi, ...q.options.flatMap((o) => [o.text?.en, o.text?.vi])].join(' ');
       if (!allowAiMention && mentionsAi(text)) add(`${w}: the stem or an option mentions AI; a human-skill quiz asks about the skill, not about AI output`);
+    } else if (domain === 'interview') {
+      if (q.track !== 'interview') add(`${w}: track "${q.track}" is not allowed in an interview quiz; every question uses "interview"`);
+      if (AI_TYPES.includes(q.type)) add(`${w}: type "${q.type}" judges AI output, which does not fit an interview quiz; use single, scenario, code-output, diagram or multi`);
     } else if (q.track === 'case') {
       add(`${w}: track "case" is for human-skill posts; a code post uses "interview" or "ai"`);
     }

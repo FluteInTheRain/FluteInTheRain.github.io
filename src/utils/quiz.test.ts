@@ -239,6 +239,27 @@ test('a code quiz keeps the ai track and rejects the case track', () => {
   assert.ok(has(validateSet(s, anchors(), 'code'), /track "case" is for human-skill posts/));
 });
 
+test('an interview-domain quiz rejects track "ai" and track "case"', () => {
+  for (const track of ['ai', 'case'] as const) {
+    const s = clone(fixture());
+    s.questions[0].track = track;
+    assert.ok(has(validateSet(s, anchors(), 'interview'), new RegExp(`track "${track}" is not allowed in an interview quiz`)));
+  }
+});
+
+test('an interview-domain quiz with every question on the interview track has no track problem', () => {
+  const s = clone(fixture());
+  for (const q of s.questions) { q.track = 'interview'; if (q.type === 'ai-review' || q.type === 'ai-advice') q.type = 'single'; }
+  assert.ok(!has(validateSet(s, anchors(), 'interview'), /not allowed in an interview quiz|judges AI output/));
+});
+
+test('an interview-domain quiz rejects AI question types', () => {
+  const s = clone(fixture());
+  s.questions[0].track = 'interview';
+  s.questions[0].type = 'ai-review';
+  assert.ok(has(validateSet(s, anchors(), 'interview'), /judges AI output/));
+});
+
 // ---- content on disk
 const contentDirs = fs.existsSync(QUIZ_DIR)
   ? fs.readdirSync(QUIZ_DIR, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('_')).map((d) => d.name)
@@ -281,8 +302,12 @@ for (const slug of contentDirs) {
       near(count((q) => q.level), want.levels, 'level');
       near(count((q) => q.kind as string), want.kinds, 'kind');
       const tr = count((q) => q.track);
-      const second = domainOf(slug) === 'human' ? (tr.case ?? 0) : (tr.ai ?? 0);
-      assert.ok(Math.abs((tr.interview ?? 0) - want.perTrack) <= 1 && Math.abs(second - (qs.length - want.perTrack)) <= 1, `${slug}: tracks ${JSON.stringify(tr)}, target ${want.perTrack} interview`);
+      if (domainOf(slug) === 'interview') {
+        assert.equal(tr.interview ?? 0, qs.length, `${slug}: an interview quiz has every question on the interview track, got ${JSON.stringify(tr)}`);
+      } else {
+        const second = domainOf(slug) === 'human' ? (tr.case ?? 0) : (tr.ai ?? 0);
+        assert.ok(Math.abs((tr.interview ?? 0) - want.perTrack) <= 1 && Math.abs(second - (qs.length - want.perTrack)) <= 1, `${slug}: tracks ${JSON.stringify(tr)}, target ${want.perTrack} interview`);
+      }
       assert.ok(Math.abs(qs.filter((q) => q.type === 'multi').length - want.multi) <= 1, `${slug}: multi-select count`);
     });
   } else if (files.length === 8) {

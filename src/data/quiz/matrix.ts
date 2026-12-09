@@ -72,9 +72,9 @@ export const MATRIX_V2: Record<20 | 25 | 40, MatrixV2> = {
 };
 
 /** which question types fit a slot: ai-review finds a flaw in AI work, ai-advice judges an AI's recommendation */
-export function typeHint(slot: Slot, domain: 'code' | 'human' = 'code'): string {
+export function typeHint(slot: Slot, domain: 'code' | 'human' | 'interview' = 'code'): string {
   if (slot.multi) return 'multi';
-  if (slot.track === 'interview') return slot.kind === 'basic' ? 'single' : 'single | scenario';
+  if (slot.track === 'interview' || domain === 'interview') return slot.kind === 'basic' ? 'single' : 'single | scenario';
   if (domain === 'human') return 'single | scenario | diagram';
   return slot.kind === 'predict' || slot.kind === 'diagnose' ? 'ai-review' : 'ai-advice';
 }

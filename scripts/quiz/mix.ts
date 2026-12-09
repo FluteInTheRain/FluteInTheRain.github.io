@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MATRIX_V2 } from '../../src/data/quiz/matrix.ts';
-import { QUIZ_MATRIX } from '../../src/data/quiz/domains.ts';
+import { QUIZ_DOMAIN, QUIZ_MATRIX } from '../../src/data/quiz/domains.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const DIR = path.join(ROOT, 'src/data/quiz');
@@ -27,7 +27,8 @@ for (const slug of posts) {
   const near = (got: Record<string, number>, want: Record<string, number>, label: string) => { for (const [k, w] of Object.entries(want)) if (Math.abs((got[k] ?? 0) - w) > 1) off.push(`${label} ${k} ${got[k] ?? 0}/${w}`); };
   near(lv, target.levels, 'level'); near(kd, target.kinds, 'kind');
   const second = (tr.ai ?? 0) + (tr.case ?? 0);
-  if (Math.abs((tr.interview ?? 0) - target.perTrack) > 1 || Math.abs(second - (qs.length - target.perTrack)) > 1) off.push(`track interview ${tr.interview ?? 0} / second ${second}, target ${target.perTrack} / ${qs.length - target.perTrack}`);
+  if (QUIZ_DOMAIN[slug] === 'interview') { if ((tr.interview ?? 0) !== qs.length) off.push(`track interview ${tr.interview ?? 0}/${qs.length}, an interview quiz is all interview`); }
+  else if (Math.abs((tr.interview ?? 0) - target.perTrack) > 1 || Math.abs(second - (qs.length - target.perTrack)) > 1) off.push(`track interview ${tr.interview ?? 0} / second ${second}, target ${target.perTrack} / ${qs.length - target.perTrack}`);
   const multi = qs.filter((q) => q.type === 'multi').length;
   if (Math.abs(multi - target.multi) > 1) off.push(`multi ${multi}/${target.multi}`);
   const noKind = qs.filter((q) => !q.kind).length;
