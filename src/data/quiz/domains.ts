@@ -108,7 +108,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'portfolio-dca-first-investment-plan': 'human',
   'go-first-program-modules-packages': 'code',
   'go-variables-types-pointers-functions': 'code',
-  'go-slices-maps-strings': 'code',
+  'go-slices-maps-strings': 'interview',
   'go-structs-methods-interfaces': 'code',
   'go-errors-defer-panic': 'code',
   'go-testing-table-tests': 'code',
