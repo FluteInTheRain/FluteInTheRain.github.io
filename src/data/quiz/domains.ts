@@ -106,16 +106,18 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'macro-industry-what-moves-stock-prices': 'human',
   'margin-trading-risks-beginner-psychology': 'human',
   'portfolio-dca-first-investment-plan': 'human',
-  'go-first-program-modules-packages': 'code',
+  'go-first-program-modules-packages': 'interview',
   'go-variables-types-pointers-functions': 'code',
-  'go-slices-maps-strings': 'code',
-  'go-structs-methods-interfaces': 'code',
-  'go-errors-defer-panic': 'code',
-  'go-testing-table-tests': 'code',
+  'go-slices-maps-strings': 'interview',
+  'go-structs-methods-interfaces': 'interview',
+  'go-errors-defer-panic': 'interview',
+  'go-testing-table-tests': 'interview',
   'go-goroutines-channels-select': 'interview',
-  'go-context-timeouts-mutexes': 'code',
-  'go-concurrency-patterns-worker-pools-pipelines': 'code',
-  'go-http-service-net-http-json-middleware': 'code',
+  'go-benchmarking-and-profiling': 'interview',
+  'go-context-timeouts-mutexes': 'interview',
+  'go-concurrency-patterns-worker-pools-pipelines': 'interview',
+  'go-http-service-net-http-json-middleware': 'interview',
+  'go-runtime-scheduler-memory-gc': 'interview',
   'go-memory-data-types-slices-maps-strings': 'code',
   'go-abstractions-interfaces-generics-errors': 'code',
   'go-concurrency-scheduler-channels-context-mutexes': 'code',
@@ -125,7 +127,8 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-observability-metrics-microbenchmarks-benchstat': 'code',
   'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'code',
   'go-three-rs-optimization-patterns-streaming-pooling': 'code',
-  'go-interview-questions-output-live-coding': 'interview',
+  'go-interview-questions-output-live-coding': 'code',
+  'go-optimization-when-and-how': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -179,6 +182,8 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'go-errors-defer-panic': 'v2', // 20 questions
   'go-testing-table-tests': 'v2', // 20 questions
   'go-goroutines-channels-select': 'v2', // 25 questions
+  'go-benchmarking-and-profiling': 'v2', // 25 questions
+  'go-runtime-scheduler-memory-gc': 'v2', // 25 questions
   'go-context-timeouts-mutexes': 'v2', // 20 questions
   'go-concurrency-patterns-worker-pools-pipelines': 'v2', // 20 questions
   'go-http-service-net-http-json-middleware': 'v2', // 20 questions
@@ -191,6 +196,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'go-observability-metrics-microbenchmarks-benchstat': 'v2', // 40 questions
   'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'v2', // 40 questions
   'go-three-rs-optimization-patterns-streaming-pooling': 'v2', // 40 questions
+  'go-optimization-when-and-how': 'v2', // 25 questions
   'go-interview-questions-output-live-coding': 'v2', // 40 questions
   'ai-trading-statistics': 'v2', // 40 questions
   'ai-trading-regime': 'v2', // 40 questions

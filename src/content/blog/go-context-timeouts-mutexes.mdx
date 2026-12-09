@@ -1,8 +1,8 @@
 ---
-title: "Context and locks"
-title_vi: "Context và khóa trong Go"
-description: "How Go code stops work that is no longer wanted (context: timeout, cancel, values) and protects shared data (Mutex, RWMutex, WaitGroup), with the mistakes that bite newcomers."
-description_vi: "Cách code Go dừng việc không còn cần (context: timeout, cancel, values) và bảo vệ dữ liệu dùng chung (Mutex, RWMutex, WaitGroup), cùng các lỗi người mới hay dính."
+title: "Context, mutex, sync"
+title_vi: "Context, mutex và sync"
+description: "The context and sync questions Go interviewers ask most: cancel, timeout, values, data race, Mutex vs RWMutex, WaitGroup, Once, atomic, lock-ordering deadlocks."
+description_vi: "Những câu hỏi về context và sync mà người phỏng vấn Go hay hỏi nhất: cancel, timeout, values, data race, Mutex và RWMutex, WaitGroup, Once, atomic, deadlock do thứ tự khóa."
 date: 2026-11-23
 category: "backend"
 tags: ["golang", "context", "mutex", "concurrency", "100-go-mistakes"]
@@ -10,28 +10,26 @@ cover: "../../assets/series/golang/go-gopher-pencil-helmet.jpg"
 cover_alt: "Pencil drawing of the Go gopher wearing a helmet, drawn by Renee French"
 draft: false
 sources:
-  - { title: "100 Go Mistakes and How to Avoid Them", author: "Teiva Harsanyi", chapters: "Mistakes #60, #61, #70, #71, #74", url: "https://100go.co/" }
+  - { title: "100 Go Mistakes and How to Avoid Them", author: "Teiva Harsanyi", chapters: "Mistakes #58, #60, #61, #70, #71, #74", url: "https://100go.co/" }
   - { title: "golang/go issue #30287: Parent context unexpectedly expires with child", author: "inliquid and odeke-em (GitHub)", url: "https://github.com/golang/go/issues/30287" }
+  - { title: "etcd-io/etcd issue #11817: deadlock between Restore and compaction", author: "etcd contributors (GitHub)", url: "https://github.com/etcd-io/etcd/issues/11817" }
   - { title: "context package documentation", author: "The Go Authors", url: "https://pkg.go.dev/context" }
   - { title: "net/http: Request.Context", author: "The Go Authors", url: "https://pkg.go.dev/net/http#Request.Context" }
   - { title: "sync package documentation", author: "The Go Authors", url: "https://pkg.go.dev/sync" }
+  - { title: "Data Race Detector", author: "The Go Authors", url: "https://go.dev/doc/articles/race_detector" }
   - { title: "Go Concurrency Patterns: Context", author: "Sameer Ajmani (The Go Blog)", url: "https://go.dev/blog/context" }
   - { title: "Contexts and structs", author: "Jean de Klerk and Matt T. Proud (The Go Blog)", url: "https://go.dev/blog/context-and-structs" }
   - { title: "IRONHORSE vs Polish Sports Challenge (public domain, U.S. Army)", author: "U.S. Army 1BCT-1CD, Staff Sgt. Christopher Hammond", url: "https://commons.wikimedia.org/wiki/File:IRONHORSE_vs_Polish_Sports_Challenge_(6621676).jpg" }
   - { title: "Go gopher pencil helmet (CC BY 3.0), used as the cover", author: "Renee French", url: "https://commons.wikimedia.org/wiki/File:Go_gopher_pencil_helmet.jpg" }
 ---
 
-import Callout from '../../components/mdx/Callout.astro';
-import Concepts from '../../components/mdx/Concepts.astro';
 import En from '../../components/mdx/En.astro';
 import Figure from '../../components/mdx/Figure.astro';
 import GoP08BackgroundTimeline from '../../components/mdx/GoP08BackgroundTimeline.astro';
 import GoP08ContextTree from '../../components/mdx/GoP08ContextTree.astro';
-import GoP08MapHeaders from '../../components/mdx/GoP08MapHeaders.astro';
 import GoP08MutexTimeline from '../../components/mdx/GoP08MutexTimeline.astro';
-import GoP08RequestEnd from '../../components/mdx/GoP08RequestEnd.astro';
 import GoP08ValueReceiver from '../../components/mdx/GoP08ValueReceiver.astro';
-import GoTimeoutCascadeDemo from '../../components/mdx/GoTimeoutCascadeDemo.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
 import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
 import Vi from '../../components/mdx/Vi.astro';
 import heroBaton from '../../assets/blog/go-context-timeouts-mutexes/relay-baton-exchange.jpg';
@@ -40,1064 +38,914 @@ import heroBaton from '../../assets/blog/go-context-timeouts-mutexes/relay-baton
 
 <Figure src={heroBaton} alt="Two soldiers in running gear pass a relay baton from one hand to the other on a track" caption="In a relay, the baton goes from runner to runner and every runner knows the same race is still on. A Go context is passed down the same way." sourceTitle="Wikimedia Commons: IRONHORSE vs Polish Sports Challenge (public domain, U.S. Army)" sourceUrl="https://commons.wikimedia.org/wiki/File:IRONHORSE_vs_Polish_Sports_Challenge_(6621676).jpg" />
 
-> "A Context carries a deadline, a cancellation signal, and other values across API boundaries."
-> &mdash; *the `context` package documentation*
+After goroutines and channels, interviews ask two things: how do you stop work nobody wants any more, and how do you keep shared data correct. The first is `context`, the second is the `sync` package. Each section below is one likely question: a short answer, a small program, then the trap. Every program and output was run on Go 1.27.1. The [goroutines and channels post](/blog/go-goroutines-channels-select/) comes first.
 
-### The request is over, but your background work still thinks it is running
+## What is a context for, and where does it go?
 
-The `net/http` documentation says that the context of an incoming request is canceled "when the client's connection closes, the request is canceled (with HTTP/2), or when the ServeHTTP method returns." The last case is the one that surprises people. A handler writes its answer, returns, and any goroutine it started with that context is told to stop, even if it was meant to finish a job after the response.
-
-<GoP08RequestEnd />
-
-This is a real mistake that real developers make. In Go issue [#30287](https://github.com/golang/go/issues/30287), "Parent context unexpectedly expires with child", a user ran `go next.ServeHTTP(w, r)` in a goroutine and found that the request context was canceled as soon as `ServeHTTP` returned. The reply from a Go maintainer: "If you'd like to spawn background work, please derive a new context". It was a question from a developer, not an outage, and the behavior was by design.
-
-That sentence is the whole story of the first half of this post: Go passes a small object called a context down through your calls, and it carries the "please stop now" signal. The second half is about the other danger in concurrent code: two goroutines changing the same data at once. Go's answer there is the mutex, a lock that lets one goroutine at a time in.
-
-You should already know goroutines and channels from [the previous post](/blog/go-goroutines-channels-select/). Here we use them without re-explaining them.
-
-<Callout type="note" title="TL;DR">
-Pass a `context.Context` as the first parameter of any function that waits, and give it a deadline with `context.WithTimeout`. Always call the `cancel` function you get back (use `defer`). Do not use a request's context for work that must outlive the request; `context.WithoutCancel` is for that. Protect shared maps and slices with a `sync.Mutex`, never copy a type from the `sync` package, and call `wg.Add` before starting the goroutine, not inside it.
-</Callout>
-
-<Concepts>
-
-- **Context**: a value of type `context.Context` that carries a deadline, a cancel signal and optional values through a chain of function calls.
-- **Deadline / timeout**: the moment after which the context cancels itself. A timeout is a deadline expressed as "this long from now".
-- **Mutex**: short for "mutual exclusion", a lock. Only one goroutine can hold it at a time.
-- **Critical section**: the code between `Lock()` and `Unlock()`.
-- **Data race**: two goroutines touch the same memory at the same time and at least one of them writes.
-
-</Concepts>
-
----
-
-## context: passing "stop" down the call chain
-
-A context is built once, near the start of a job (usually where a request arrives), and passed as the first argument to every function that does slow work. It is a convention in Go: the first parameter is named `ctx`. A function that gets a context checks `ctx.Done()`, a channel that is closed when the context is canceled or its deadline passes. If you read the [channels and select post](/blog/go-goroutines-channels-select/), you already know the tool for this: `select`.
-
-### A timeout that reaches the innermost call
-
-Three functions call each other: `handle` calls `loadUser`, which calls `queryDB`. The database call is pretend: it takes 400 ms. `handle` creates the context with a 150 ms timeout. Two new pieces of syntax first. `context.WithTimeout(parent, d)` returns a new context and a `cancel` function. `context.Background()` is the empty context you start from when nothing better exists. The `%w` verb wraps an error so the message grows as it travels up (see [the errors post](/blog/go-errors-defer-panic/)).
+**Short answer.** A `context.Context` carries a cancel signal, an optional deadline and a few request-scoped values through the calls of one job. Create the root once: `context.Background()` in `main` or where a job starts, `context.TODO()` as a marker for "not decided yet". Every function that waits or does I/O takes `ctx` as its **first parameter**. It listens on `ctx.Done()`, a channel that closes when the context ends, and `ctx.Err()` says why.
 
 ```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"time"
-)
-
-func queryDB(ctx context.Context) error {
+func fetch(ctx context.Context) error {
 	select {
-	case <-time.After(400 * time.Millisecond): // pretend the query takes 400ms
+	case <-time.After(300 * time.Millisecond): // a slow call
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func loadUser(ctx context.Context) error {
-	if err := queryDB(ctx); err != nil {
-		return fmt.Errorf("loadUser: %w", err)
-	}
-	return nil
-}
-
-func handle(ctx context.Context) error {
-	if err := loadUser(ctx); err != nil {
-		return fmt.Errorf("handle: %w", err)
-	}
-	return nil
-}
-
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
-	err := handle(ctx)
-	fmt.Println("error:", err)
-	fmt.Println("took about:", time.Since(start).Round(50*time.Millisecond))
+	err := fetch(ctx)
+	fmt.Println(err, time.Since(start).Round(50*time.Millisecond))
+	fmt.Println(err == context.DeadlineExceeded)
 }
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The call gave up after about 150 ms, not 400 ms. ctx.Err() says why: the deadline passed. The two wrapped prefixes show the path the error took.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The call gave up after about 100 ms, not 300 ms. Err returned the sentinel context.DeadlineExceeded; a manual cancel gives context.Canceled.">
 ```text
-error: handle: loadUser: context deadline exceeded
-took about: 150ms
+context deadline exceeded 100ms
+true
 ```
 </TerminalOutput>
 
-Look at what did not happen: `handle` and `loadUser` never mention time. They only pass `ctx` along. The only function that reacts is `queryDB`, the one that actually waits, and it reacts in one place: the `select`. Without the `<-ctx.Done()` case the program would still wait the full 400 ms, because a context only carries the signal. Someone has to listen.
+**The traps.** A context only carries the signal; a function that never reads `ctx.Done()` keeps working. Do not store a context in a struct: it belongs to one call chain, so pass it as an argument. Never pass `nil` as a context; use `context.TODO()`.
 
-<GoTimeoutCascadeDemo />
+## WithCancel, WithTimeout, WithDeadline: which one, and why `defer cancel()`?
 
-Now the `defer cancel()` line. `WithTimeout` starts a timer, and the `cancel` function releases it. The `context` documentation is blunt about this: "Failing to call the CancelFunc leaks the child and its children until the parent is canceled." Calling `cancel` after the work is done is always safe, and `go vet` warns you if you forget. Make `defer cancel()` the line right after `WithTimeout`, every time.
+**Short answer.** All three derive a child context and return a `cancel` function. `WithCancel` ends when you call `cancel`. `WithTimeout(parent, d)` also ends after a duration. `WithDeadline(parent, t)` ends at a clock time; a timeout is just a deadline of "now plus d". Write `defer cancel()` on the very next line, every time. Cancel frees the timer and the link to the parent. The `context` documentation says forgetting it "leaks the child and its children until the parent is canceled", and `go vet` reports a missing one.
 
-### Canceling on demand
+**The traps.** Calling `cancel` only on the error path. Calling it twice is harmless, so there is no reason to skip it. And `defer cancel()` inside a long `for` loop piles up until the function returns; wrap the loop body in a function, or call `cancel()` at the end of each turn.
 
-A timeout is one way to stop. The other is to say "stop" yourself, with `context.WithCancel`. Here two workers loop until the context is canceled. `sync.WaitGroup` (from the previous post) lets `main` wait until both have printed their goodbye.
+## How does cancellation travel through a tree of contexts?
+
+**Short answer.** Downwards only. Cancelling a context cancels all of its descendants, and cancelling a child never touches its parent. A child cannot outlive its parent's deadline: ask for an hour under a parent that has 50 ms and you get 50 ms.
 
 <GoP08ContextTree />
 
 ```go
-package main
+parent, cancelParent := context.WithTimeout(context.Background(), 50*time.Millisecond)
+defer cancelParent()
+child, cancelChild := context.WithTimeout(parent, time.Hour)
+defer cancelChild()
 
-import (
-	"context"
-	"fmt"
-	"sync"
-	"time"
-)
+d, _ := child.Deadline()
+pd, _ := parent.Deadline()
+fmt.Println("child deadline = parent deadline:", d.Equal(pd))
 
-func worker(ctx context.Context, id int, wg *sync.WaitGroup) {
-	defer wg.Done()
-	for {
-		select {
-		case <-ctx.Done():
-			fmt.Println("worker", id, "stopping:", ctx.Err())
-			return
-		case <-time.After(30 * time.Millisecond):
-		}
-	}
-}
+grand, cancelGrand := context.WithCancel(child)
+defer cancelGrand()
+cancelGrand()
+fmt.Println("grandchild:", grand.Err(), "| child:", child.Err(), "| parent:", parent.Err())
 
-func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go worker(ctx, 1, &wg)
-	go worker(ctx, 2, &wg)
-
-	time.Sleep(100 * time.Millisecond)
-	cancel() // one call stops both workers
-	wg.Wait()
-	fmt.Println("all stopped")
-}
+<-child.Done()
+fmt.Println("child after 50ms:", child.Err())
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="One cancel() reached both workers. They stop in no fixed order, so on another run worker 1 may print first.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Cancelling the grandchild left child and parent alone. When the parent's 50 ms ran out, the child ended too, with the same error.">
 ```text
-worker 2 stopping: context canceled
-worker 1 stopping: context canceled
-all stopped
+child deadline = parent deadline: true
+grandchild: context canceled | child: <nil> | parent: <nil>
+child after 50ms: context deadline exceeded
 ```
 </TerminalOutput>
 
-Contexts form a tree. When you derive a child with `WithTimeout`, `WithCancel` or `WithValue`, canceling the parent also cancels every child. That is why one `cancel()` in `main` is enough, and why a request-level timeout also stops everything started below it. This is the habit that stops goroutine leaks: every goroutine that can wait should be listening to a context.
+**The trap.** "Cancelled" does not mean "stopped". Go cannot kill a goroutine; it closes `Done`, and the goroutine has to notice and return, then the owner has to wait for it (the previous post showed the `stopped` channel for that).
 
-### Values: use sparingly
+## How do you tell why a context ended?
 
-A context can also carry key-value pairs with `context.WithValue`. The documentation says to use them "only for request-scoped data that transits processes and APIs, not for passing optional parameters to functions". A request ID that every log line should print is the textbook case. A database handle or a feature flag is not.
-
-The key should be a type you define yourself and do not export, so that two packages cannot collide by both using the string `"id"`. Here `type ctxKey string` makes a new type; `requestID` is a constant of that type.
+**Short answer.** `ctx.Err()` gives only `context.Canceled` or `context.DeadlineExceeded`, and `nil` while the context is alive. To carry a real reason, create the context with `WithCancelCause` (or `WithTimeoutCause`, `WithDeadlineCause`), pass the reason to `cancel(err)`, and read it with `context.Cause(ctx)`. On a plain `WithCancel`, `Cause` falls back to `Err`.
 
 ```go
-package main
+ctx, cancel := context.WithCancelCause(context.Background())
+cancel(errors.New("upstream said stop"))
+fmt.Println(ctx.Err())
+fmt.Println(context.Cause(ctx))
+```
 
-import (
-	"context"
-	"fmt"
-)
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Err stays the generic sentinel; Cause holds the reason the caller gave.">
+```text
+context canceled
+upstream said stop
+```
+</TerminalOutput>
 
+**The trap.** Errors from deep calls are usually wrapped, so test with `errors.Is(err, context.DeadlineExceeded)`, not `==`.
+
+## What belongs in `WithValue`, and what does not?
+
+**Short answer.** Only request-scoped data that crosses API boundaries and that no function needs in order to work: a trace or request ID, the authenticated identity. Not optional parameters, not a database handle, not configuration. `Value` returns `any`, so the compiler cannot check it, and a missing key gives `nil` with no error. The key must be your own unexported type, so another package's `"traceID"` cannot collide with yours.
+
+```go
 type ctxKey string
 
-const requestID ctxKey = "requestID"
+const traceID ctxKey = "traceID"
 
-func logLine(ctx context.Context, msg string) {
-	fmt.Println(ctx.Value(requestID), msg)
-}
-
-func main() {
-	ctx := context.WithValue(context.Background(), requestID, "req-42")
-	logLine(ctx, "start")
-	fmt.Println(context.Background().Value(requestID))
-}
+ctx := context.WithValue(context.Background(), traceID, "t-7")
+fmt.Println(ctx.Value(traceID))
+fmt.Println(ctx.Value("traceID")) // plain string key: a different key
+child := context.WithValue(ctx, traceID, "t-8")
+fmt.Println(child.Value(traceID), ctx.Value(traceID))
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The value travels with ctx. A context that never had it returns nil, with no error, so a missing value is easy to miss.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="A plain string does not match a ctxKey, even with the same text. The child shadows the parent without changing it.">
 ```text
-req-42 start
+t-7
 <nil>
+t-8 t-7
 ```
 </TerminalOutput>
 
-`Value` returns an `any`, so the compiler cannot check that the value exists or has the type you expect. That is why the values are a last resort: things a function needs to work should be normal parameters.
+**The trap.** Using the context as a hidden parameter bag. If a function breaks without the value, make it an argument.
 
-### The wrong context: background work that dies with the request
+## Why did my background work die when the request ended?
 
-Back to the opening. A handler answers the client, but also wants to kick off background work, for example publishing an event to a message broker. The tempting code starts a goroutine and passes it `r.Context()`, the request's context. Per the `net/http` documentation, that context is canceled the moment the handler returns.
-
-The program below starts a test server (`httptest.NewServer` from the standard library runs a real HTTP server on your machine for the length of the program), sends one request to it, and has the background goroutine report what it sees 50 ms later. (`http.HandlerFunc` turns a plain function into the handler type the server expects, and `fmt.Fprintln(w, ...)` writes a line into the response.)
-
-```go
-package main
-
-import (
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"time"
-)
-
-var seen = make(chan string)
-
-func handler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	go func() {
-		time.Sleep(50 * time.Millisecond) // background work, e.g. publish an event
-		seen <- fmt.Sprint("background work sees: ", ctx.Err())
-	}()
-	fmt.Fprintln(w, "done")
-}
-
-func main() {
-	srv := httptest.NewServer(http.HandlerFunc(handler))
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	resp.Body.Close()
-	fmt.Println("client got its response")
-	fmt.Println(<-seen)
-}
-```
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The handler had already returned, so its context was canceled before the background work looked at it. A call that takes ctx would have given up immediately.">
-```text
-client got its response
-background work sees: context canceled
-```
-</TerminalOutput>
-
-The fix depends on what the background work needs. If it needs nothing from the request, start it from a fresh `context.Background()`. If it still wants the request's values (a request ID for the logs, say), use `context.WithoutCancel(r.Context())`. It keeps the values and drops the cancellation. The only change to the program is that one line:
-
-```go
-ctx := context.WithoutCancel(r.Context()) // keeps values, drops cancellation
-```
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Same program with that one line changed (and an import of context). The background work now sees no error.">
-```text
-client got its response
-background work sees: <nil>
-```
-</TerminalOutput>
+**Short answer.** In `net/http`, `r.Context()` is cancelled when the client goes away or when `ServeHTTP` returns. A goroutine that outlives the handler and still uses that context is told to stop the moment the response is written. In Go issue #30287 a developer ran `go next.ServeHTTP(w, r)` in a goroutine and found the context cancelled as soon as `ServeHTTP` returned. The maintainer's answer: "If you'd like to spawn background work, please derive a new context". It was by design.
 
 <GoP08BackgroundTimeline />
 
-*100 Go Mistakes* walks through this scenario with a message-broker publish after an HTTP response. Its fix is to write a small custom context type by hand; `context.WithoutCancel` is the standard library's answer to the same need. One warning: work with no cancellation also has no deadline. Give it its own `WithTimeout` so it cannot run forever.
-
----
-
-## Locks: one goroutine at a time
-
-Two goroutines writing to the same map is a bug. Go's map is not safe for that, and since the runtime notices, it does not quietly lose data like a plain counter would. It stops the whole program. This program starts 100 goroutines that each add 1,000 times to a counter in a map:
+Two fixes. If the work needs nothing from the request, start from a fresh `context.Background()`. If it still wants the values (a trace ID for the logs), use `context.WithoutCancel(r.Context())`, from Go 1.21: it keeps the values and drops the cancellation.
 
 ```go
-package main
-
-import (
-	"fmt"
-	"sync"
-)
-
-func main() {
-	counts := map[string]int{}
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 1000; j++ {
-				counts["hits"]++
-			}
-		}()
-	}
-	wg.Wait()
-	fmt.Println(counts["hits"])
-}
+detached, stop := context.WithCancel(ctx) // ctx from the previous program
+bg := context.WithoutCancel(detached)
+stop()
+fmt.Println(detached.Err(), bg.Err(), bg.Value(traceID))
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The first lines of the crash. It happens on nearly every run, but not on every run, because it depends on timing. File path shortened.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The cancelled context reports an error; the detached one does not, and still carries the value.">
 ```text
-fatal error: concurrent map writes
-
-goroutine 9 [running]:
-internal/runtime/maps.fatal({0x104f5307b?, 0x1050098e8?})
-	.../runtime/panic.go:1195 +0x20
-main.main.func1()
-	.../main.go:16 +0x68
-created by main.main in goroutine 1
+context canceled <nil> t-7
 ```
 </TerminalOutput>
 
-A `sync.Mutex` fixes this. `mu.Lock()` waits until nobody else holds the lock, then takes it. `mu.Unlock()` gives it back. Everything between the two calls (the critical section) runs for one goroutine at a time. The zero value of a `Mutex` is ready to use, so `var mu sync.Mutex` is all you need.
+**The trap.** No cancellation also means no deadline. Give detached work its own `WithTimeout` so it cannot run forever.
+
+## What is the difference between a data race and a race condition?
+
+**Short answer.** A **data race**: two goroutines touch the same memory at the same time, at least one writes, and nothing orders them. It is a precise, detectable bug. A **race condition**: the result depends on timing or order, even when every single access is synchronised. You can have either one without the other.
+
+```go
+var n int
+var wg sync.WaitGroup
+for range 1000 {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		n++ // read, add, write: three steps
+	}()
+}
+wg.Wait()
+fmt.Println(n)
+```
+
+<TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Without -race two runs printed 953 and 929, never 1000. With -race the detector reports the unsynchronised read and write and the program exits with status 66.">
+```text
+WARNING: DATA RACE
+Read at 0x00c000012148 by goroutine 10:
+  main.main.func1()
+Previous write at 0x00c000012148 by goroutine 7:
+  main.main.func1()
+...
+Found 2 data race(s)
+exit status 66
+```
+</TerminalOutput>
+
+Wrapping `n++` in a mutex or using an atomic removes the data race. A race condition survives a mutex, because the lock guards each access, not the logic:
+
+```go
+func (a *Account) Balance() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.balance
+}
+func (a *Account) Withdraw(n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.balance -= n
+}
+
+// two goroutines, balance starts at 150:
+if acc.Balance() >= 100 { // check
+	time.Sleep(time.Millisecond) // the other goroutine gets in here
+	acc.Withdraw(100) // act
+}
+```
+
+<TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Both goroutines pass the check, both withdraw. The balance is -50 and the race detector says nothing: every access was locked.">
+```text
+-50
+```
+</TerminalOutput>
+
+**The trap.** "I used a mutex, so there is no race." Check and act belong in one critical section, such as a single `TryWithdraw` method that tests and subtracts under one lock.
+
+## Mutex, RWMutex and `defer Unlock`: how do you protect shared state?
+
+**Short answer.** `sync.Mutex` lets one goroutine in at a time; its zero value is ready to use. `sync.RWMutex` lets many readers in together (`RLock`/`RUnlock`) or one writer (`Lock`/`Unlock`). Always write `defer mu.Unlock()` straight after `Lock()`, so an early return or a panic cannot leave the lock held.
 
 <GoP08MutexTimeline />
 
 ```go
-package main
+type Stats struct {
+	mu   sync.RWMutex
+	hits map[string]int
+}
 
-import (
-	"fmt"
-	"sync"
-)
+func (s *Stats) Inc(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hits[key]++
+}
 
-func main() {
-	counts := map[string]int{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 1000; j++ {
-				mu.Lock()
-				counts["hits"]++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	fmt.Println(counts["hits"])
+func (s *Stats) Get(key string) int {
+	s.mu.RLock() // many readers may hold this together
+	defer s.mu.RUnlock()
+	return s.hits[key]
 }
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="100 goroutines times 1,000 increments is exactly 100000, because only one goroutine at a time reaches the increment.">
-```text
-100000
-```
-</TerminalOutput>
+Fifty goroutines each calling `Inc("home")` 1,000 times printed `50000` under `-race`. Without the lock, the runtime itself stops the program with `fatal error: concurrent map writes`, which `recover` cannot catch.
 
-In real code the map and its mutex live together in a struct, and the methods take the lock. Use `defer mu.Unlock()` right after `Lock()` so that an early `return` or a panic cannot leave the lock held forever. If reads are much more common than writes, `sync.RWMutex` lets many readers in together: `RLock`/`RUnlock` for reads, `Lock`/`Unlock` for writes (struct methods are in [the structs post](/blog/go-structs-methods-interfaces/)).
+**The traps.**
 
-```go
-package main
+- A mutex is not reentrant. Locking twice in the same goroutine hangs with `goroutine 1 [sync.Mutex.Lock]`, and the runtime reports a deadlock if nothing else runs.
+- With `RWMutex`, never take `RLock` twice in one goroutine. If a writer queues between the two calls, the second `RLock` waits behind the writer, and the writer waits for the first `RLock`. Run, that is `goroutine 1 [sync.RWMutex.RLock]` and a deadlock.
+- `RWMutex` is not automatically faster. It pays off when reads dominate and the critical section is not tiny; otherwise start with `Mutex`.
+- Assigning a map or slice copies only its header. `m2 := m` under a lock, then reading `m2` outside it, is still a data race.
+- Do not hold a lock across a slow call, a channel wait or an RPC.
 
-import (
-	"fmt"
-	"sync"
-)
+## Why must a mutex never be copied?
 
-type Cache struct {
-	mu       sync.RWMutex
-	balances map[string]float64
-}
-
-func (c *Cache) Add(id string, balance float64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.balances[id] = balance
-}
-
-func (c *Cache) Average() float64 {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	sum := 0.0
-	for _, b := range c.balances {
-		sum += b
-	}
-	return sum / float64(len(c.balances))
-}
-
-func main() {
-	c := &Cache{balances: map[string]float64{}}
-	c.Add("a", 10)
-	c.Add("b", 20)
-	fmt.Println(c.Average())
-}
-```
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The average of 10 and 20. The interesting part is that every method that touches balances holds the lock.">
-```text
-15
-```
-</TerminalOutput>
-
-### A copy of a map is not a copy of its data
-
-A common attempt to keep the lock short is to copy the map inside the lock and loop over the copy outside it:
-
-```go
-c.mu.RLock()
-balances := c.balances // looks like a copy
-c.mu.RUnlock()
-for _, b := range balances { // still the same map
-    // ...
-}
-```
-
-This is still a data race. Assigning a map (or a slice) copies only the small header that points to the data, as in the slices example in [the collections post](/blog/go-slices-maps-strings/). `balances` and `c.balances` are the same map, so the loop reads while another goroutine writes. There are two honest fixes, both from *100 Go Mistakes*: hold the lock for the whole loop, as `Average` does above, or build a real copy (`make` a new map and copy the entries in a loop) and loop over that. The second one only pays off when the work inside the loop is slow, such as calling a database.
-
-<GoP08MapHeaders />
-
-### Never copy a sync type
-
-Every type in the `sync` package (`Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool`, `Map`) must not be copied after first use. A copy has its own separate lock state, so two goroutines holding "the lock" are holding two different locks. The easy way to copy one by accident is a method with a value receiver, which copies the struct on every call.
+**Short answer.** A copy has its own lock state, so two goroutines that think they hold "the lock" hold two different locks. This applies to every `sync` type: `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool`. The usual accident is a method with a value receiver, which copies the struct on every call.
 
 <GoP08ValueReceiver />
 
 ```go
-package main
-
-import (
-	"fmt"
-	"sync"
-)
-
 type Counter struct {
 	mu sync.Mutex
 	n  int
 }
 
-func (c Counter) Inc() { // value receiver: every call gets its own copy of mu
+func (c Counter) Inc() { // value receiver: a copy of mu on every call
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.n++
 }
-
-func main() {
-	var c Counter
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c.Inc()
-		}()
-	}
-	wg.Wait()
-	fmt.Println("n =", c.n)
-}
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Not 100: the program ran without crashing and printed 0, because each call incremented its own copy of the struct. The mutex was copied too, so it protected nothing.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="After one call to Inc on a Counter in main, c.n is still 0. Then go vet names the problem.">
 ```text
-n = 0
+0
+main.go:13:9: Inc passes lock by value: x.Counter contains sync.Mutex
 ```
 </TerminalOutput>
 
-`go vet` catches this one for you, which is a good reason to run it (as the first post set up):
+**The rule.** A struct that contains a `sync` type gets pointer receivers on all methods and travels as a pointer. `go vet` (the `copylocks` check) catches most copies, so run it in CI.
 
-<TerminalOutput command="go vet main.go" label="Go 1.27.1 · darwin/arm64" caption="The vet message names the method, the problem and the field. Line 13 is the func Inc line.">
-```text
-main.go:13:9: Inc passes lock by value: command-line-arguments.Counter contains sync.Mutex
-```
-</TerminalOutput>
+## What are the WaitGroup pitfalls?
 
-The fix is a pointer receiver, `func (c *Counter) Inc()`, so every call works on the one shared struct. As a rule, if a struct contains a `sync` type, give all of its methods pointer receivers and pass it around as a pointer.
-
-### WaitGroup: Add before `go`, not inside
-
-A `sync.WaitGroup` is a counter. `Add(n)` raises it, `Done()` lowers it, and `Wait()` blocks until it is back to zero. The bug is to call `Add` inside the new goroutine. Then `Wait` can run before any goroutine has had a chance to call `Add`, sees zero, and returns at once.
+**Short answer.** `Add` before `go`, never inside the goroutine, and pass `*sync.WaitGroup`, never a copy; both were covered in the [goroutines post](/blog/go-goroutines-channels-select/). Since Go 1.25, `wg.Go(f)` does the `Add(1)`, the `go` and the deferred `Done` in one call, which removes the first two mistakes.
 
 ```go
-package main
-
-import (
-	"fmt"
-	"sync"
-	"sync/atomic"
-)
-
-func main() {
-	var wg sync.WaitGroup
-	var v atomic.Int64
-
-	for i := 0; i < 3; i++ {
-		go func() {
-			wg.Add(1) // too late: Wait may already have returned
-			v.Add(1)
-			wg.Done()
-		}()
-	}
-
-	wg.Wait()
-	fmt.Println(v.Load())
+var wg sync.WaitGroup
+var hits atomic.Int64
+for range 100 {
+	wg.Go(func() { hits.Add(1) }) // Add(1), go, and defer Done in one call
 }
+wg.Wait()
+fmt.Println(hits.Load())
 ```
 
-`atomic.Int64` is a number that is safe to change from several goroutines at once, so the only bug here is the `Add`. The expected answer is 3.
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Ten runs of the built program printed 0 every time on this machine. The answer can be anything from 0 to 3, depending on timing, which is what makes this bug hard to see.">
+<TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="100 goroutines, one atomic counter, a clean race-detector run.">
 ```text
-0 0 0 0 0 0 0 0 0 0
+100
 ```
 </TerminalOutput>
 
-`go vet` flags this too: `main.go:15:10: WaitGroup.Add called from inside new goroutine`. The fix is to put `wg.Add(1)` before the `go` statement (or `wg.Add(3)` once before the loop), and keep `wg.Done()` inside the goroutine, preferably as `defer wg.Done()`.
+**The traps.** A `Done` too many drives the counter below zero and panics with `sync: negative WaitGroup counter`. Reuse a `WaitGroup` only after `Wait` has returned. `Wait` takes no context and collects no errors: to wait with a timeout, wait inside a goroutine that closes a channel and `select` on it with `ctx.Done()`; to collect the first error, use `errgroup` from `golang.org/x/sync`.
 
-### Channel or mutex?
+## How do `sync.Once` and `sync/atomic` work?
 
-Both are correct tools. They answer different questions:
+**Short answer.** `once.Do(f)` runs `f` exactly once, however many goroutines call it, and every caller waits until it has finished. It is the tool for lazy initialisation. `sync.OnceValue(f)` (Go 1.21) wraps the same idea for a function that returns a result.
 
-| Situation | Reach for | Why |
-|---|---|---|
-| Handing a value or a result from one goroutine to another | channel | the data moves, and only one goroutine owns it at a time |
-| Telling goroutines to stop | `context` | one signal reaches a whole tree of callers |
-| Several goroutines read and update the same map, counter or cache | mutex | the data stays in place, and the lock guards each access |
-| Wait until N goroutines finish | `WaitGroup` | a counter, with no data to pass |
+```go
+var once sync.Once
+try := func() {
+	defer func() { fmt.Println("recovered:", recover()) }()
+	once.Do(func() { panic("setup failed") })
+}
+try()
+once.Do(func() { fmt.Println("second Do runs?") })
+fmt.Println("done")
+```
 
-If you are passing ownership, use a channel. If you are guarding a shared structure, use a mutex. A struct holding a mutex and a map is the ordinary way to build a cache in Go.
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="The panic counts as the one run. The second Do does nothing, and nothing says initialisation failed.">
+```text
+recovered: setup failed
+done
+```
+</TerminalOutput>
 
----
+**The Once trap.** `Once` never retries. If initialisation can fail, keep the error next to the result (`sync.OnceValues`) or do not use `Once`.
 
-## Key takeaways
+`sync/atomic` (`atomic.Int64`, `atomic.Bool`, `atomic.Pointer[T]`) makes one variable safe to read and write from many goroutines without a lock: `Add`, `Load`, `Store`, `Swap`, `CompareAndSwap`. `CompareAndSwap(old, new)` sets the value only if it still equals `old` and reports whether it did. Run twice on a fresh `atomic.Bool` with `(false, true)`, `started.CompareAndSwap(false, true)` printed `true` the first time and `false` the second.
 
-- A context carries a deadline, a cancel signal and a few values down a chain of calls. Make it the first parameter, named `ctx`, and let only the functions that actually wait react to `ctx.Done()`.
-- `defer cancel()` goes on the line after every `WithTimeout` or `WithCancel`. Forgetting it leaks the timer until the parent is canceled.
-- Canceling a context cancels all its children, which is what lets one signal stop a whole tree of goroutines.
-- An HTTP request's context is canceled when the handler returns. For work that must outlive the request, use `context.WithoutCancel(r.Context())` and give it its own timeout.
-- Guard shared maps and slices with a `Mutex` (or `RWMutex`) and `defer Unlock()`. Assigning a map or slice does not copy its data.
-- Never copy a `sync` type: use pointer receivers. Call `wg.Add` before the `go` statement. `go vet` catches both.
+**The atomic traps.** Two atomic variables do not make a consistent pair: an invariant over two fields needs a mutex. And mixing atomic writes with plain reads of the same variable is still a data race.
 
-## Review questions
+## What does the race detector find, and what does it miss?
 
-1. `handle` and `loadUser` never mention time, yet the program stopped after about 150 ms. Which function made that happen, and what would change if it lacked the `<-ctx.Done()` case? (See "A timeout that reaches the innermost call".)
-2. A handler starts a goroutine with `r.Context()` to publish an event. Why does the publish fail intermittently, and what are two ways to fix it? (See "The wrong context".)
-3. You copy a map into a local variable inside `RLock` and loop over it after `RUnlock`. Why is that still a race? (See "A copy of a map is not a copy of its data".)
-4. A struct has a `sync.Mutex` and a method with a value receiver. What does the program print, and which tool warns you? (See "Never copy a sync type".)
-5. Why can `wg.Add(1)` inside the goroutine make `Wait` return too early? (See "WaitGroup: Add before go, not inside".)
+**Short answer.** Build, run or test with `-race` (`go test -race ./...`). The compiler instruments every memory access, and the program reports each data race it actually **executes**. A report is a real race, so there are no false alarms, but a clean run only proves that this run had none. The Go documentation puts the cost at 5 to 10 times the memory and 2 to 20 times the CPU time, so use it in tests and CI and in staging, not by default in production.
 
-### Coming later in the series
+**The traps.** It finds data races, not race conditions: the withdraw program above stayed silent. It also needs a test that makes the goroutines overlap, so tests that run work in parallel are what let it earn its keep. A fix that "makes `-race` quiet" with a `time.Sleep` fixes nothing.
 
-Running a group of goroutines with shared cancellation and error handling (`errgroup`), worker pools and pipelines are in the [concurrency patterns post](/blog/go-concurrency-patterns-worker-pools-pipelines/). How the scheduler runs goroutines and how the race detector finds races are in the [concurrency deep dive](/blog/go-concurrency-scheduler-channels-context-mutexes/).
+## What is a lock-ordering deadlock, and what is `sync.Cond` for?
+
+**Short answer.** Goroutine one holds lock `a` and wants `b`; goroutine two holds `b` and wants `a`. Neither can move. The fix is a fixed global order: every code path takes the locks in the same order, and nobody holds a lock while waiting for something that needs the same lock.
+
+```go
+go func() { // order: a then b
+	a.Lock()
+	defer a.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	b.Lock()
+	defer b.Unlock()
+}()
+go func() { // order: b then a
+	b.Lock()
+	defer b.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	a.Lock()
+	defer a.Unlock()
+}()
+wg.Wait()
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Main waits on the WaitGroup and both goroutines sit on a Mutex, so the runtime sees that everything is blocked. In a server other goroutines keep running and nothing is reported.">
+```text
+fatal error: all goroutines are asleep - deadlock!
+
+goroutine 1 [sync.WaitGroup.Wait]:
+```
+</TerminalOutput>
+
+The same cycle can hide inside a call chain. In etcd issue #11817, `store.Restore` held the store's lock and waited for the scheduler to stop its workers, while a running worker needed that same lock before it checked whether it had been told to stop. Moving the `Lock` after the stop check broke the cycle. Read the goroutine dump (`/debug/pprof/goroutine?debug=2`) to see who waits on what.
+
+**`sync.Cond`.** It is for goroutines that wait for a condition on shared state, with a repeated wake-up for many of them. A closed channel wakes everyone, but only once.
+
+```go
+cond := sync.NewCond(&mu)
+// waiter:
+mu.Lock()
+for !ready { // always a loop: re-check after every wake-up
+	cond.Wait() // unlocks mu while asleep, locks it again before returning
+}
+mu.Unlock()
+// notifier:
+mu.Lock()
+ready = true
+mu.Unlock()
+cond.Broadcast() // wakes every waiter; Signal wakes one
+```
+
+Three waiters and one `Broadcast` printed `all three released` on two runs under `-race`. **The traps.** Wrap `Wait` in a `for` loop, never an `if`. A `Signal` or `Broadcast` with nobody waiting is lost, so test the state first. Most code is simpler with a channel; reach for `Cond` only for repeated broadcasts.
+
+## Should I use a channel or a mutex?
+
+**Short answer.** Pick by what you are doing, not by habit.
+
+| You want to... | Use |
+|---|---|
+| hand a value or a result to another goroutine | channel |
+| tell a whole call tree to stop | `context` |
+| guard a map, a struct, a cache | `Mutex` / `RWMutex` |
+| count or flag one variable | `sync/atomic` |
+| run an initialisation once | `sync.Once` |
+| wait for N goroutines | `WaitGroup` |
+| wake many waiters again and again on a state change | `sync.Cond` |
+
+**The trap.** Pushing a shared counter through a channel is slower and harder to read than a lock; a mutex cannot say "your result is ready".
+
+## Remember this
+
+| Idea | In one line |
+|---|---|
+| `Background` / `TODO` | The roots; `TODO` marks "not decided"; never pass `nil`. |
+| `ctx` parameter | First parameter, named `ctx`; not stored in a struct. |
+| `cancel` | Always `defer cancel()` right after `WithCancel`/`WithTimeout`/`WithDeadline`. |
+| Propagation | Parent cancels children; a child never cancels its parent or outlives its deadline. |
+| `Err` vs `Cause` | `Err` is `Canceled` or `DeadlineExceeded`; `Cause` holds the reason from `WithCancelCause`. |
+| `WithValue` | Request-scoped data only, with an unexported key type; not parameters. |
+| `WithoutCancel` | Keeps values, drops cancel and deadline: for work that outlives the request. |
+| Data race | Unsynchronised access with a write; `-race` finds it. |
+| Race condition | Result depends on order; `-race` stays quiet. |
+| `RWMutex` | Many readers or one writer; no double `RLock`; not always faster. |
+| Copying `sync` types | Copies the lock state; pointer receivers, `go vet` copylocks. |
+| `sync.Once` | Runs once, even if it panics; never retries. |
+| `sync/atomic` | One variable at a time; two atomics are not an invariant. |
+| Lock order | Same order everywhere; no lock held across a wait. |
+
+**Rules of thumb**
+
+- Every function that waits takes `ctx` first and listens to `ctx.Done()`.
+- `defer cancel()` and `defer Unlock()` on the line after the call that needs them.
+- Check and act in one critical section.
+- A struct with a `sync` field uses pointer receivers.
+- Detached work gets `WithoutCancel` and its own timeout.
+- Run tests with `-race`, and read a clean run as "not seen", not "not there".
+
+## Asked in interviews
+
+<InterviewQ q="Why do you always call cancel, even when the context will time out anyway?">
+- `WithCancel`, `WithTimeout` and `WithDeadline` register the child with its parent and may start a timer; `cancel` releases both.
+- Without it, the child lives until the parent ends, which in a long-running process can mean forever. `go vet` flags the missing call.
+- Say how: `defer cancel()` on the very next line. Calling it again is harmless.
+</InterviewQ>
+
+<InterviewQ q="What would you put in context.WithValue, and what would you keep out?">
+- In: request-scoped data that crosses API boundaries, such as a trace or request ID.
+- Out: optional parameters, a database handle, configuration. `Value` returns `any`, a missing key gives `nil`, and the dependency is hidden.
+- Mention the key: an unexported custom type, so no other package can collide with it.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between a data race and a race condition, and how do you find each?">
+- Data race: unsynchronised access to the same memory with at least one write. `go test -race` finds it when the run exercises it.
+- Race condition: the outcome depends on timing, even with every access locked (a check and an act under separate locks). The detector cannot see it; you find it by reasoning about the invariant.
+- Close with the fix: one critical section for check and act.
+</InterviewQ>
+
+<InterviewQ q="When would you use RWMutex instead of Mutex, and can you copy a mutex?">
+- `RWMutex` when reads far outnumber writes and the critical section is not tiny; otherwise `Mutex` is simpler and often as fast.
+- Name the trap: a second `RLock` in the same goroutine can deadlock behind a queued writer.
+- No copying: a copy has its own lock state. Use pointer receivers; `go vet` catches value copies.
+</InterviewQ>
+
+<InterviewQ q="Two goroutines deadlock on two mutexes. How do you find it and how do you prevent it?">
+- Find: the runtime reports it only if every goroutine is blocked; in a server read a goroutine dump and look for goroutines waiting on `sync.Mutex.Lock`.
+- Cause: opposite lock order, or a lock held while waiting for work that needs the same lock.
+- Prevent: one global lock order, short critical sections, no lock held across a channel wait, an RPC or a call back into your own code.
+</InterviewQ>
 
 </En>
 
 <Vi>
 
-<Figure src={heroBaton} alt="Hai người mặc đồ chạy trao gậy tiếp sức từ tay này sang tay kia trên đường đua" caption="Trong chạy tiếp sức, gậy chuyền từ người này sang người khác và ai cũng biết cuộc đua vẫn đang diễn ra. Context trong Go được truyền xuống theo cách tương tự." sourceTitle="Wikimedia Commons: IRONHORSE vs Polish Sports Challenge (phạm vi công cộng, U.S. Army)" sourceUrl="https://commons.wikimedia.org/wiki/File:IRONHORSE_vs_Polish_Sports_Challenge_(6621676).jpg" />
+<Figure src={heroBaton} alt="Hai người mặc đồ chạy trao gậy tiếp sức từ tay này sang tay kia trên đường đua" caption="Trong chạy tiếp sức, chiếc gậy truyền từ người này sang người kia và ai cũng biết cuộc đua vẫn đang diễn ra. Context trong Go được truyền xuống theo cùng cách." sourceTitle="Wikimedia Commons: IRONHORSE vs Polish Sports Challenge (public domain, U.S. Army)" sourceUrl="https://commons.wikimedia.org/wiki/File:IRONHORSE_vs_Polish_Sports_Challenge_(6621676).jpg" />
 
-> "A Context carries a deadline, a cancellation signal, and other values across API boundaries."
-> &mdash; *tài liệu của package `context`*
+Sau goroutine và channel, phỏng vấn hỏi hai chuyện: dừng việc không ai cần nữa thế nào, và giữ dữ liệu dùng chung đúng ra sao. Chuyện đầu là `context`, chuyện sau là gói `sync`. Mỗi mục dưới đây là một câu hay gặp: trả lời ngắn, một chương trình nhỏ, rồi cái bẫy. Mọi chương trình và kết quả đều đã chạy trên Go 1.27.1. Bài [goroutine và channel](/blog/go-goroutines-channels-select/) nên đọc trước.
 
-### Request đã xong, nhưng việc chạy nền vẫn tưởng mình còn sống
+## Context dùng để làm gì, và đặt ở đâu?
 
-Tài liệu `net/http` nói rằng context của một request đến sẽ bị hủy "khi client đóng kết nối, khi request bị hủy (với HTTP/2), hoặc khi ServeHTTP trả về". Trường hợp cuối là chỗ hay gây bất ngờ. Handler viết xong câu trả lời rồi return, và mọi goroutine nó đã khởi động bằng context đó bị báo dừng, kể cả khi nó được định sẵn để làm nốt việc sau khi đã trả lời.
-
-<GoP08RequestEnd />
-
-Đây là lỗi có thật mà lập trình viên thật hay mắc. Trong issue Go [#30287](https://github.com/golang/go/issues/30287), "Parent context unexpectedly expires with child", một người dùng chạy `go next.ServeHTTP(w, r)` trong goroutine và thấy context của request bị hủy ngay khi `ServeHTTP` trả về. Maintainer của Go trả lời: "If you'd like to spawn background work, please derive a new context" (nếu muốn chạy việc nền, hãy tạo một context mới từ context cũ). Đây là câu hỏi của một lập trình viên chứ không phải sự cố, và hành vi đó là có chủ đích.
-
-Câu đó là toàn bộ câu chuyện của nửa đầu bài: Go truyền một object nhỏ gọi là context xuống qua các lời gọi hàm, và nó mang theo tín hiệu "dừng lại đi". Nửa sau nói về mối nguy còn lại của code đồng thời: hai goroutine sửa cùng một dữ liệu cùng lúc. Cách Go xử lý là mutex, một cái khóa chỉ cho một goroutine vào mỗi lần.
-
-Bạn nên đã biết goroutine và channel từ [bài trước](/blog/go-goroutines-channels-select/). Ở đây mình dùng chúng mà không giải thích lại.
-
-<Callout type="note" title="TL;DR">
-Truyền `context.Context` làm tham số đầu tiên cho mọi hàm có chờ đợi, và đặt deadline bằng `context.WithTimeout`. Luôn gọi hàm `cancel` nhận về (dùng `defer`). Đừng dùng context của request cho việc phải sống lâu hơn request; dùng `context.WithoutCancel`. Bảo vệ map và slice dùng chung bằng `sync.Mutex`, không bao giờ copy kiểu thuộc package `sync`, và gọi `wg.Add` trước khi chạy goroutine chứ không phải bên trong nó.
-</Callout>
-
-<Concepts>
-
-- **Context**: giá trị kiểu `context.Context` mang deadline, tín hiệu hủy và các giá trị tùy chọn đi qua một chuỗi lời gọi hàm.
-- **Deadline / timeout**: thời điểm context tự hủy. Timeout là deadline viết dưới dạng "sau chừng này thời gian".
-- **Mutex**: viết tắt của "mutual exclusion" (loại trừ lẫn nhau), tức một cái khóa. Mỗi lúc chỉ một goroutine giữ được.
-- **Critical section** (vùng găng): đoạn code nằm giữa `Lock()` và `Unlock()`.
-- **Data race**: hai goroutine cùng chạm vào một vùng nhớ cùng lúc và ít nhất một bên ghi.
-
-</Concepts>
-
----
-
-## context: truyền "dừng" xuống chuỗi lời gọi
-
-Context được tạo một lần, gần đầu một công việc (thường là chỗ request đến), rồi truyền làm tham số đầu tiên cho mọi hàm làm việc chậm. Đây là quy ước của Go: tham số đầu tiên tên là `ctx`. Hàm nhận context sẽ kiểm tra `ctx.Done()`, một channel bị đóng khi context bị hủy hoặc quá deadline. Nếu bạn đã đọc [bài về channel và select](/blog/go-goroutines-channels-select/), bạn biết công cụ để làm việc này: `select`.
-
-### Timeout chạm tới lời gọi trong cùng
-
-Ba hàm gọi nhau: `handle` gọi `loadUser`, `loadUser` gọi `queryDB`. Lời gọi database là giả: nó mất 400 ms. `handle` tạo context với timeout 150 ms. Có hai cú pháp mới. `context.WithTimeout(parent, d)` trả về một context mới và một hàm `cancel`. `context.Background()` là context rỗng để bắt đầu khi chưa có gì tốt hơn. Verb `%w` bọc một lỗi để thông báo dài ra khi đi lên (xem [bài về lỗi](/blog/go-errors-defer-panic/)).
+**Trả lời ngắn.** `context.Context` mang theo tín hiệu hủy, deadline tùy chọn và vài giá trị gắn với một request, đi qua các lời gọi của một việc. Tạo gốc một lần: `context.Background()` trong `main` hoặc nơi việc bắt đầu, `context.TODO()` là dấu "chưa quyết định". Mọi hàm chờ hoặc làm I/O nhận `ctx` làm **tham số đầu tiên**. Hàm lắng nghe `ctx.Done()`, channel đóng khi context kết thúc, còn `ctx.Err()` cho biết vì sao.
 
 ```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"time"
-)
-
-func queryDB(ctx context.Context) error {
+func fetch(ctx context.Context) error {
 	select {
-	case <-time.After(400 * time.Millisecond): // pretend the query takes 400ms
+	case <-time.After(300 * time.Millisecond): // a slow call
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func loadUser(ctx context.Context) error {
-	if err := queryDB(ctx); err != nil {
-		return fmt.Errorf("loadUser: %w", err)
-	}
-	return nil
-}
-
-func handle(ctx context.Context) error {
-	if err := loadUser(ctx); err != nil {
-		return fmt.Errorf("handle: %w", err)
-	}
-	return nil
-}
-
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
-	err := handle(ctx)
-	fmt.Println("error:", err)
-	fmt.Println("took about:", time.Since(start).Round(50*time.Millisecond))
+	err := fetch(ctx)
+	fmt.Println(err, time.Since(start).Round(50*time.Millisecond))
+	fmt.Println(err == context.DeadlineExceeded)
 }
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Lời gọi bỏ cuộc sau khoảng 150 ms, không phải 400 ms. ctx.Err() cho biết lý do: đã quá deadline. Hai tiền tố được bọc cho thấy đường đi của lỗi.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Lời gọi bỏ cuộc sau khoảng 100 ms, không phải 300 ms. Err trả về giá trị mẫu context.DeadlineExceeded; hủy bằng tay thì ra context.Canceled.">
 ```text
-error: handle: loadUser: context deadline exceeded
-took about: 150ms
+context deadline exceeded 100ms
+true
 ```
 </TerminalOutput>
 
-Hãy để ý điều không xảy ra: `handle` và `loadUser` không hề nhắc đến thời gian. Chúng chỉ chuyển `ctx` đi tiếp. Hàm duy nhất phản ứng là `queryDB`, hàm thật sự chờ, và nó phản ứng ở đúng một chỗ: câu `select`. Nếu thiếu nhánh `<-ctx.Done()`, chương trình vẫn chờ đủ 400 ms, vì context chỉ mang tín hiệu. Phải có ai đó lắng nghe.
+**Các cái bẫy.** Context chỉ mang tín hiệu; hàm không đọc `ctx.Done()` vẫn cứ chạy. Đừng cất context trong struct: nó thuộc về một chuỗi lời gọi, nên hãy truyền làm tham số. Đừng bao giờ truyền `nil` làm context; dùng `context.TODO()`.
 
-<GoTimeoutCascadeDemo />
+## WithCancel, WithTimeout, WithDeadline: chọn cái nào, và vì sao `defer cancel()`?
 
-Giờ đến dòng `defer cancel()`. `WithTimeout` bật một bộ đếm giờ, và hàm `cancel` giải phóng nó. Tài liệu `context` nói rất thẳng: "Failing to call the CancelFunc leaks the child and its children until the parent is canceled." Gọi `cancel` sau khi xong việc luôn an toàn, và `go vet` sẽ cảnh báo nếu bạn quên. Hãy luôn viết `defer cancel()` ngay dòng sau `WithTimeout`.
+**Trả lời ngắn.** Cả ba sinh ra context con và trả về hàm `cancel`. `WithCancel` kết thúc khi bạn gọi `cancel`. `WithTimeout(parent, d)` còn kết thúc sau một khoảng thời gian. `WithDeadline(parent, t)` kết thúc vào một giờ cụ thể; timeout chỉ là deadline kiểu "bây giờ cộng d". Viết `defer cancel()` ngay dòng kế tiếp, lần nào cũng vậy. `cancel` giải phóng timer và liên kết với cha. Tài liệu `context` nói quên nó sẽ "leaks the child and its children until the parent is canceled", và `go vet` báo khi thiếu.
 
-### Hủy khi cần
+**Các cái bẫy.** Chỉ gọi `cancel` ở nhánh lỗi. Gọi hai lần không sao, nên không có lý do bỏ qua. Và `defer cancel()` trong vòng `for` dài sẽ dồn lại đến khi hàm return; hãy bọc thân vòng lặp trong một hàm, hoặc gọi `cancel()` ở cuối mỗi vòng.
 
-Timeout là một cách dừng. Cách kia là tự nói "dừng", bằng `context.WithCancel`. Ở đây hai worker lặp cho tới khi context bị hủy. `sync.WaitGroup` (từ bài trước) cho `main` chờ đến khi cả hai in xong lời chào tạm biệt.
+## Việc hủy đi qua cây context thế nào?
+
+**Trả lời ngắn.** Chỉ đi xuống. Hủy một context thì mọi con cháu bị hủy, còn hủy con không động tới cha. Con không thể sống lâu hơn deadline của cha: xin một giờ dưới cha chỉ còn 50 ms thì bạn nhận 50 ms.
 
 <GoP08ContextTree />
 
 ```go
-package main
+parent, cancelParent := context.WithTimeout(context.Background(), 50*time.Millisecond)
+defer cancelParent()
+child, cancelChild := context.WithTimeout(parent, time.Hour)
+defer cancelChild()
 
-import (
-	"context"
-	"fmt"
-	"sync"
-	"time"
-)
+d, _ := child.Deadline()
+pd, _ := parent.Deadline()
+fmt.Println("child deadline = parent deadline:", d.Equal(pd))
 
-func worker(ctx context.Context, id int, wg *sync.WaitGroup) {
-	defer wg.Done()
-	for {
-		select {
-		case <-ctx.Done():
-			fmt.Println("worker", id, "stopping:", ctx.Err())
-			return
-		case <-time.After(30 * time.Millisecond):
-		}
-	}
-}
+grand, cancelGrand := context.WithCancel(child)
+defer cancelGrand()
+cancelGrand()
+fmt.Println("grandchild:", grand.Err(), "| child:", child.Err(), "| parent:", parent.Err())
 
-func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go worker(ctx, 1, &wg)
-	go worker(ctx, 2, &wg)
-
-	time.Sleep(100 * time.Millisecond)
-	cancel() // one call stops both workers
-	wg.Wait()
-	fmt.Println("all stopped")
-}
+<-child.Done()
+fmt.Println("child after 50ms:", child.Err())
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Một lần cancel() tới được cả hai worker. Chúng dừng không theo thứ tự cố định, nên lần chạy khác worker 1 có thể in trước.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Hủy context cháu không ảnh hưởng con và cha. Khi 50 ms của cha hết, con cũng kết thúc, với cùng lỗi.">
 ```text
-worker 2 stopping: context canceled
-worker 1 stopping: context canceled
-all stopped
+child deadline = parent deadline: true
+grandchild: context canceled | child: <nil> | parent: <nil>
+child after 50ms: context deadline exceeded
 ```
 </TerminalOutput>
 
-Context tạo thành một cái cây. Khi bạn tạo context con bằng `WithTimeout`, `WithCancel` hay `WithValue`, hủy context cha sẽ hủy mọi context con. Vì vậy một lần `cancel()` trong `main` là đủ, và timeout ở mức request cũng dừng mọi thứ được khởi động bên dưới. Đây là thói quen giúp tránh rò rỉ goroutine: mọi goroutine có thể phải chờ đều nên lắng nghe một context.
+**Cái bẫy.** "Đã hủy" không có nghĩa là "đã dừng". Go không giết được goroutine; nó đóng `Done`, goroutine phải tự nhận ra và return, rồi bên sở hữu phải chờ nó (bài trước đã cho thấy channel `stopped` cho việc này).
 
-### Values: dùng ít thôi
+## Làm sao biết context kết thúc vì lý do gì?
 
-Context còn mang được cặp key-value bằng `context.WithValue`. Tài liệu bảo chỉ dùng chúng cho "only for request-scoped data that transits processes and APIs, not for passing optional parameters to functions". Request ID mà mọi dòng log đều cần in là ví dụ điển hình. Database handle hay feature flag thì không.
-
-Key nên là kiểu bạn tự định nghĩa và không export, để hai package không thể va nhau khi cùng dùng chuỗi `"id"`. Ở đây `type ctxKey string` tạo một kiểu mới; `requestID` là hằng số thuộc kiểu đó.
+**Trả lời ngắn.** `ctx.Err()` chỉ cho `context.Canceled` hoặc `context.DeadlineExceeded`, và `nil` khi context còn sống. Muốn mang lý do thật, tạo context bằng `WithCancelCause` (hoặc `WithTimeoutCause`, `WithDeadlineCause`), truyền lý do vào `cancel(err)`, rồi đọc bằng `context.Cause(ctx)`. Với `WithCancel` thường, `Cause` trả về `Err`.
 
 ```go
-package main
+ctx, cancel := context.WithCancelCause(context.Background())
+cancel(errors.New("upstream said stop"))
+fmt.Println(ctx.Err())
+fmt.Println(context.Cause(ctx))
+```
 
-import (
-	"context"
-	"fmt"
-)
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Err vẫn là giá trị mẫu chung; Cause giữ lý do mà bên gọi đưa vào.">
+```text
+context canceled
+upstream said stop
+```
+</TerminalOutput>
 
+**Cái bẫy.** Lỗi từ các lời gọi sâu thường bị bọc, nên kiểm bằng `errors.Is(err, context.DeadlineExceeded)`, không dùng `==`.
+
+## Cái gì nên bỏ vào `WithValue`, cái gì không?
+
+**Trả lời ngắn.** Chỉ dữ liệu gắn với request, đi qua ranh giới API, và không hàm nào cần nó để chạy: trace ID hoặc request ID, danh tính đã xác thực. Không phải tham số tùy chọn, không phải handle database, không phải cấu hình. `Value` trả về `any`, nên compiler không kiểm được, và key không có thì ra `nil`, không có lỗi. Key phải là kiểu của riêng bạn, không export, để `"traceID"` của package khác không đụng của bạn.
+
+```go
 type ctxKey string
 
-const requestID ctxKey = "requestID"
+const traceID ctxKey = "traceID"
 
-func logLine(ctx context.Context, msg string) {
-	fmt.Println(ctx.Value(requestID), msg)
-}
-
-func main() {
-	ctx := context.WithValue(context.Background(), requestID, "req-42")
-	logLine(ctx, "start")
-	fmt.Println(context.Background().Value(requestID))
-}
+ctx := context.WithValue(context.Background(), traceID, "t-7")
+fmt.Println(ctx.Value(traceID))
+fmt.Println(ctx.Value("traceID")) // plain string key: a different key
+child := context.WithValue(ctx, traceID, "t-8")
+fmt.Println(child.Value(traceID), ctx.Value(traceID))
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Giá trị đi cùng ctx. Context chưa từng có nó trả về nil, không báo lỗi, nên thiếu giá trị rất dễ bị bỏ sót.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Chuỗi thường không khớp với ctxKey dù cùng chữ. Context con che giá trị của cha mà không sửa nó.">
 ```text
-req-42 start
+t-7
 <nil>
+t-8 t-7
 ```
 </TerminalOutput>
 
-`Value` trả về `any`, nên compiler không kiểm tra được giá trị có tồn tại hay đúng kiểu bạn mong. Vì thế values là phương án cuối: thứ hàm cần để chạy nên là tham số bình thường.
+**Cái bẫy.** Biến context thành cái túi tham số ngầm. Nếu hàm hỏng khi thiếu giá trị đó, hãy biến nó thành đối số.
 
-### Sai context: việc chạy nền chết cùng request
+## Vì sao việc chạy nền chết khi request kết thúc?
 
-Quay lại phần mở đầu. Handler trả lời client, nhưng cũng muốn chạy nền một việc, ví dụ publish một event lên message broker. Đoạn code dễ nghĩ ra là khởi động goroutine và truyền cho nó `r.Context()`, context của request. Theo tài liệu `net/http`, context đó bị hủy ngay khi handler return.
-
-Chương trình dưới đây khởi động một test server (`httptest.NewServer` của thư viện chuẩn chạy một HTTP server thật trên máy bạn trong suốt chương trình), gửi một request tới nó, và để goroutine chạy nền báo lại nó thấy gì sau 50 ms. (`http.HandlerFunc` biến một hàm thường thành kiểu handler mà server cần, còn `fmt.Fprintln(w, ...)` ghi một dòng vào response.)
-
-```go
-package main
-
-import (
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"time"
-)
-
-var seen = make(chan string)
-
-func handler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	go func() {
-		time.Sleep(50 * time.Millisecond) // background work, e.g. publish an event
-		seen <- fmt.Sprint("background work sees: ", ctx.Err())
-	}()
-	fmt.Fprintln(w, "done")
-}
-
-func main() {
-	srv := httptest.NewServer(http.HandlerFunc(handler))
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	resp.Body.Close()
-	fmt.Println("client got its response")
-	fmt.Println(<-seen)
-}
-```
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Handler đã return, nên context bị hủy trước khi việc chạy nền kịp nhìn. Một lời gọi nhận ctx sẽ bỏ cuộc ngay.">
-```text
-client got its response
-background work sees: context canceled
-```
-</TerminalOutput>
-
-Cách sửa tùy việc chạy nền cần gì. Nếu nó không cần gì từ request, hãy khởi động từ một `context.Background()` mới. Nếu nó vẫn cần các giá trị của request (ví dụ request ID cho log), dùng `context.WithoutCancel(r.Context())`: giữ values, bỏ việc hủy. Chương trình chỉ đổi đúng một dòng đó:
-
-```go
-ctx := context.WithoutCancel(r.Context()) // keeps values, drops cancellation
-```
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Cùng chương trình với một dòng đổi (và thêm import context). Việc chạy nền giờ không thấy lỗi.">
-```text
-client got its response
-background work sees: <nil>
-```
-</TerminalOutput>
+**Trả lời ngắn.** Trong `net/http`, `r.Context()` bị hủy khi client bỏ đi hoặc khi `ServeHTTP` return. Goroutine sống lâu hơn handler mà vẫn dùng context đó sẽ bị báo dừng ngay khi response được ghi. Trong issue #30287 của Go, một lập trình viên chạy `go next.ServeHTTP(w, r)` trong goroutine và thấy context bị hủy ngay khi `ServeHTTP` return. Người bảo trì trả lời: "If you'd like to spawn background work, please derive a new context". Đó là thiết kế có chủ ý.
 
 <GoP08BackgroundTimeline />
 
-Tình huống này được sách *100 Go Mistakes* phân tích với việc publish lên message broker sau khi trả HTTP response. Cách sửa ở đó là tự viết một kiểu context riêng; `context.WithoutCancel` là câu trả lời của thư viện chuẩn cho cùng nhu cầu. Một lưu ý: việc không bị hủy cũng không có deadline. Hãy cho nó một `WithTimeout` riêng để nó không chạy mãi.
-
----
-
-## Khóa: mỗi lần một goroutine
-
-Hai goroutine cùng ghi vào một map là lỗi. Map của Go không an toàn cho việc đó, và vì runtime phát hiện được, nó không âm thầm mất dữ liệu như một biến đếm thường. Nó dừng cả chương trình. Chương trình này chạy 100 goroutine, mỗi cái cộng 1.000 lần vào một bộ đếm trong map:
+Hai cách sửa. Nếu việc không cần gì từ request, bắt đầu từ `context.Background()` mới. Nếu vẫn cần các giá trị (trace ID cho log), dùng `context.WithoutCancel(r.Context())`, có từ Go 1.21: giữ giá trị và bỏ việc hủy.
 
 ```go
-package main
-
-import (
-	"fmt"
-	"sync"
-)
-
-func main() {
-	counts := map[string]int{}
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 1000; j++ {
-				counts["hits"]++
-			}
-		}()
-	}
-	wg.Wait()
-	fmt.Println(counts["hits"])
-}
+detached, stop := context.WithCancel(ctx) // ctx from the previous program
+bg := context.WithoutCancel(detached)
+stop()
+fmt.Println(detached.Err(), bg.Err(), bg.Value(traceID))
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Vài dòng đầu của vụ crash. Nó xảy ra ở gần như mọi lần chạy, nhưng không phải mọi lần, vì phụ thuộc thời điểm. Đường dẫn file đã rút gọn.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Context bị hủy báo lỗi; context đã tách thì không, và vẫn mang giá trị.">
 ```text
-fatal error: concurrent map writes
-
-goroutine 9 [running]:
-internal/runtime/maps.fatal({0x104f5307b?, 0x1050098e8?})
-	.../runtime/panic.go:1195 +0x20
-main.main.func1()
-	.../main.go:16 +0x68
-created by main.main in goroutine 1
+context canceled <nil> t-7
 ```
 </TerminalOutput>
 
-`sync.Mutex` sửa được lỗi này. `mu.Lock()` chờ đến khi không ai giữ khóa rồi lấy nó. `mu.Unlock()` trả khóa lại. Mọi thứ giữa hai lời gọi (vùng găng) chạy mỗi lần cho một goroutine. Giá trị zero của `Mutex` dùng được ngay, nên `var mu sync.Mutex` là đủ.
+**Cái bẫy.** Không bị hủy cũng nghĩa là không có deadline. Hãy cho việc đã tách một `WithTimeout` riêng để nó không chạy mãi.
+
+## Data race và race condition khác nhau thế nào?
+
+**Trả lời ngắn.** **Data race**: hai goroutine chạm cùng vùng nhớ cùng lúc, ít nhất một bên ghi, và không có gì sắp thứ tự giữa chúng. Đây là lỗi chính xác, phát hiện được. **Race condition**: kết quả phụ thuộc thời điểm hoặc thứ tự, kể cả khi mỗi lần truy cập đều đã đồng bộ. Có thể có cái này mà không có cái kia.
+
+```go
+var n int
+var wg sync.WaitGroup
+for range 1000 {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		n++ // read, add, write: three steps
+	}()
+}
+wg.Wait()
+fmt.Println(n)
+```
+
+<TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Không có -race, hai lần chạy in 953 và 929, không bao giờ ra 1000. Có -race, detector báo việc đọc và ghi không đồng bộ và chương trình thoát với status 66.">
+```text
+WARNING: DATA RACE
+Read at 0x00c000012148 by goroutine 10:
+  main.main.func1()
+Previous write at 0x00c000012148 by goroutine 7:
+  main.main.func1()
+...
+Found 2 data race(s)
+exit status 66
+```
+</TerminalOutput>
+
+Bọc `n++` bằng mutex hoặc dùng atomic thì hết data race. Còn race condition vẫn sống sau mutex, vì khóa bảo vệ từng lần truy cập chứ không bảo vệ logic:
+
+```go
+func (a *Account) Balance() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.balance
+}
+func (a *Account) Withdraw(n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.balance -= n
+}
+
+// two goroutines, balance starts at 150:
+if acc.Balance() >= 100 { // check
+	time.Sleep(time.Millisecond) // the other goroutine gets in here
+	acc.Withdraw(100) // act
+}
+```
+
+<TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Cả hai goroutine qua được bước kiểm, cả hai đều rút. Số dư là -50 và race detector im lặng: mọi truy cập đều có khóa.">
+```text
+-50
+```
+</TerminalOutput>
+
+**Cái bẫy.** "Tôi có mutex nên không có race." Kiểm và làm phải nằm trong cùng một critical section, ví dụ một method `TryWithdraw` vừa kiểm vừa trừ dưới một khóa.
+
+## Mutex, RWMutex và `defer Unlock`: bảo vệ dữ liệu dùng chung thế nào?
+
+**Trả lời ngắn.** `sync.Mutex` cho một goroutine vào mỗi lần; giá trị zero dùng được ngay. `sync.RWMutex` cho nhiều bên đọc cùng vào (`RLock`/`RUnlock`) hoặc một bên ghi (`Lock`/`Unlock`). Luôn viết `defer mu.Unlock()` ngay sau `Lock()`, để return sớm hoặc panic không để khóa bị giữ mãi.
 
 <GoP08MutexTimeline />
 
 ```go
-package main
+type Stats struct {
+	mu   sync.RWMutex
+	hits map[string]int
+}
 
-import (
-	"fmt"
-	"sync"
-)
+func (s *Stats) Inc(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hits[key]++
+}
 
-func main() {
-	counts := map[string]int{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 1000; j++ {
-				mu.Lock()
-				counts["hits"]++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	fmt.Println(counts["hits"])
+func (s *Stats) Get(key string) int {
+	s.mu.RLock() // many readers may hold this together
+	defer s.mu.RUnlock()
+	return s.hits[key]
 }
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="100 goroutine nhân 1.000 lần cộng ra đúng 100000, vì mỗi lúc chỉ một goroutine tới được phép cộng.">
-```text
-100000
-```
-</TerminalOutput>
+Năm mươi goroutine, mỗi cái gọi `Inc("home")` 1.000 lần, in `50000` khi chạy với `-race`. Không có khóa, chính runtime dừng chương trình với `fatal error: concurrent map writes`, và `recover` không bắt được.
 
-Trong code thật, map và mutex của nó nằm chung trong một struct, và các method lấy khóa. Dùng `defer mu.Unlock()` ngay sau `Lock()` để `return` sớm hay panic không thể để khóa bị giữ mãi. Nếu đọc nhiều hơn ghi rất nhiều, `sync.RWMutex` cho nhiều người đọc vào cùng lúc: `RLock`/`RUnlock` cho đọc, `Lock`/`Unlock` cho ghi (method của struct nằm ở [bài về struct](/blog/go-structs-methods-interfaces/)).
+**Các cái bẫy.**
 
-```go
-package main
+- Mutex không reentrant. Khóa hai lần trong cùng goroutine thì treo ở `goroutine 1 [sync.Mutex.Lock]`, và runtime báo deadlock nếu không còn gì khác chạy.
+- Với `RWMutex`, đừng `RLock` hai lần trong một goroutine. Nếu một bên ghi xếp hàng giữa hai lệnh, `RLock` thứ hai chờ sau bên ghi, còn bên ghi chờ `RLock` thứ nhất. Chạy thật sẽ thấy `goroutine 1 [sync.RWMutex.RLock]` và deadlock.
+- `RWMutex` không tự nhanh hơn. Nó đáng khi đọc áp đảo và critical section không quá nhỏ; còn không thì bắt đầu bằng `Mutex`.
+- Gán map hoặc slice chỉ chép phần header. `m2 := m` dưới khóa rồi đọc `m2` ngoài khóa vẫn là data race.
+- Đừng giữ khóa qua một lời gọi chậm, một lần chờ channel hay một RPC.
 
-import (
-	"fmt"
-	"sync"
-)
+## Vì sao không bao giờ được copy mutex?
 
-type Cache struct {
-	mu       sync.RWMutex
-	balances map[string]float64
-}
-
-func (c *Cache) Add(id string, balance float64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.balances[id] = balance
-}
-
-func (c *Cache) Average() float64 {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	sum := 0.0
-	for _, b := range c.balances {
-		sum += b
-	}
-	return sum / float64(len(c.balances))
-}
-
-func main() {
-	c := &Cache{balances: map[string]float64{}}
-	c.Add("a", 10)
-	c.Add("b", 20)
-	fmt.Println(c.Average())
-}
-```
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Trung bình của 10 và 20. Điểm đáng chú ý là mọi method đụng tới balances đều giữ khóa.">
-```text
-15
-```
-</TerminalOutput>
-
-### Copy map không có nghĩa là copy dữ liệu
-
-Một cách hay thử để giữ khóa ngắn là copy map trong lúc có khóa rồi lặp trên bản copy bên ngoài khóa:
-
-```go
-c.mu.RLock()
-balances := c.balances // looks like a copy
-c.mu.RUnlock()
-for _, b := range balances { // still the same map
-    // ...
-}
-```
-
-Cách này vẫn là data race. Gán một map (hay slice) chỉ copy cái header nhỏ trỏ tới dữ liệu, như ví dụ slice ở [bài về collection](/blog/go-slices-maps-strings/). `balances` và `c.balances` là cùng một map, nên vòng lặp đọc trong lúc goroutine khác ghi. Có hai cách sửa đúng, cả hai từ *100 Go Mistakes*: giữ khóa suốt cả vòng lặp như `Average` ở trên, hoặc tạo bản copy thật (`make` một map mới rồi copy từng phần tử bằng vòng lặp) và lặp trên bản đó. Cách thứ hai chỉ đáng khi việc trong vòng lặp chậm, ví dụ gọi database.
-
-<GoP08MapHeaders />
-
-### Không bao giờ copy kiểu thuộc sync
-
-Mọi kiểu trong package `sync` (`Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool`, `Map`) không được copy sau lần dùng đầu. Bản copy có trạng thái khóa riêng, nên hai goroutine tưởng đang giữ "cái khóa" thật ra giữ hai cái khác nhau. Cách dễ copy nhầm nhất là method có value receiver, vì nó copy struct ở mỗi lần gọi.
+**Trả lời ngắn.** Bản sao có trạng thái khóa riêng, nên hai goroutine tưởng mình giữ "cái khóa" thật ra giữ hai khóa khác nhau. Điều này đúng với mọi kiểu `sync`: `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond`, `Pool`. Tai nạn thường gặp là method có value receiver, vì nó copy struct ở mỗi lần gọi.
 
 <GoP08ValueReceiver />
 
 ```go
-package main
-
-import (
-	"fmt"
-	"sync"
-)
-
 type Counter struct {
 	mu sync.Mutex
 	n  int
 }
 
-func (c Counter) Inc() { // value receiver: every call gets its own copy of mu
+func (c Counter) Inc() { // value receiver: a copy of mu on every call
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.n++
 }
-
-func main() {
-	var c Counter
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c.Inc()
-		}()
-	}
-	wg.Wait()
-	fmt.Println("n =", c.n)
-}
 ```
 
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Không phải 100: chương trình chạy không crash và in 0, vì mỗi lần gọi cộng vào bản copy riêng của struct. Mutex cũng bị copy nên chẳng bảo vệ được gì.">
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Sau một lần gọi Inc trên Counter trong main, c.n vẫn là 0. Rồi go vet chỉ ra lỗi.">
 ```text
-n = 0
+0
+main.go:13:9: Inc passes lock by value: x.Counter contains sync.Mutex
 ```
 </TerminalOutput>
 
-`go vet` bắt được lỗi này, là một lý do tốt để chạy nó (như bài đầu đã thiết lập):
+**Quy tắc.** Struct chứa kiểu `sync` thì mọi method dùng pointer receiver và được truyền bằng con trỏ. `go vet` (kiểm tra `copylocks`) bắt được hầu hết các lần copy, nên hãy chạy nó trong CI.
 
-<TerminalOutput command="go vet main.go" label="Go 1.27.1 · darwin/arm64" caption="Thông báo của vet nêu tên method, vấn đề và field. Dòng 13 là dòng func Inc.">
-```text
-main.go:13:9: Inc passes lock by value: command-line-arguments.Counter contains sync.Mutex
-```
-</TerminalOutput>
+## Các cái bẫy của WaitGroup là gì?
 
-Cách sửa là dùng pointer receiver, `func (c *Counter) Inc()`, để mọi lần gọi làm việc trên cùng một struct. Quy tắc chung: nếu struct chứa một kiểu `sync`, cho mọi method của nó pointer receiver và truyền nó bằng con trỏ.
-
-### WaitGroup: Add trước `go`, không phải bên trong
-
-`sync.WaitGroup` là một bộ đếm. `Add(n)` tăng nó, `Done()` giảm, và `Wait()` chặn đến khi nó về không. Lỗi là gọi `Add` bên trong goroutine mới. Khi đó `Wait` có thể chạy trước khi goroutine nào kịp gọi `Add`, thấy số không và return ngay.
+**Trả lời ngắn.** `Add` trước `go`, không bao giờ bên trong goroutine, và truyền `*sync.WaitGroup`, không truyền bản sao; cả hai đã nói ở [bài goroutine](/blog/go-goroutines-channels-select/). Từ Go 1.25, `wg.Go(f)` làm luôn `Add(1)`, `go` và `Done` được defer trong một lệnh, nên hai lỗi đầu biến mất.
 
 ```go
-package main
-
-import (
-	"fmt"
-	"sync"
-	"sync/atomic"
-)
-
-func main() {
-	var wg sync.WaitGroup
-	var v atomic.Int64
-
-	for i := 0; i < 3; i++ {
-		go func() {
-			wg.Add(1) // too late: Wait may already have returned
-			v.Add(1)
-			wg.Done()
-		}()
-	}
-
-	wg.Wait()
-	fmt.Println(v.Load())
+var wg sync.WaitGroup
+var hits atomic.Int64
+for range 100 {
+	wg.Go(func() { hits.Add(1) }) // Add(1), go, and defer Done in one call
 }
+wg.Wait()
+fmt.Println(hits.Load())
 ```
 
-`atomic.Int64` là một số an toàn khi nhiều goroutine cùng đổi, nên lỗi duy nhất ở đây là chỗ `Add`. Kết quả mong đợi là 3.
-
-<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Mười lần chạy chương trình đã build đều in 0 trên máy này. Kết quả có thể là bất kỳ số nào từ 0 đến 3 tùy thời điểm, và đó là lý do lỗi này khó thấy.">
+<TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="100 goroutine, một bộ đếm atomic, lần chạy race detector sạch.">
 ```text
-0 0 0 0 0 0 0 0 0 0
+100
 ```
 </TerminalOutput>
 
-`go vet` cũng báo lỗi này: `main.go:15:10: WaitGroup.Add called from inside new goroutine`. Cách sửa là đặt `wg.Add(1)` trước câu lệnh `go` (hoặc `wg.Add(3)` một lần trước vòng lặp), và giữ `wg.Done()` bên trong goroutine, tốt nhất là `defer wg.Done()`.
+**Các cái bẫy.** `Done` thừa một lần làm bộ đếm xuống dưới 0 và panic `sync: negative WaitGroup counter`. Chỉ dùng lại `WaitGroup` sau khi `Wait` đã return. `Wait` không nhận context và không gom lỗi: muốn chờ có timeout, hãy chờ trong một goroutine đóng channel rồi `select` với `ctx.Done()`; muốn lấy lỗi đầu tiên, dùng `errgroup` của `golang.org/x/sync`.
 
-### Channel hay mutex?
+## `sync.Once` và `sync/atomic` hoạt động thế nào?
 
-Cả hai đều là công cụ đúng. Chúng trả lời những câu hỏi khác nhau:
+**Trả lời ngắn.** `once.Do(f)` chạy `f` đúng một lần dù bao nhiêu goroutine gọi, và mọi bên gọi đều chờ đến khi `f` xong. Đó là công cụ khởi tạo lười. `sync.OnceValue(f)` (Go 1.21) cùng ý tưởng cho hàm trả về kết quả.
 
-| Tình huống | Dùng | Vì sao |
-|---|---|---|
-| Chuyển một giá trị hay kết quả từ goroutine này sang goroutine khác | channel | dữ liệu di chuyển, và mỗi lúc chỉ một goroutine sở hữu nó |
-| Báo goroutine dừng lại | `context` | một tín hiệu tới được cả cây các hàm gọi |
-| Nhiều goroutine đọc và cập nhật cùng một map, bộ đếm hay cache | mutex | dữ liệu đứng yên, khóa canh từng lần truy cập |
-| Chờ N goroutine xong | `WaitGroup` | một bộ đếm, không có dữ liệu để chuyển |
+```go
+var once sync.Once
+try := func() {
+	defer func() { fmt.Println("recovered:", recover()) }()
+	once.Do(func() { panic("setup failed") })
+}
+try()
+once.Do(func() { fmt.Println("second Do runs?") })
+fmt.Println("done")
+```
 
-Nếu bạn chuyển quyền sở hữu thì dùng channel. Nếu bạn canh một cấu trúc dùng chung thì dùng mutex. Một struct chứa mutex và map là cách quen thuộc để xây cache trong Go.
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Panic được tính là lần chạy duy nhất. Lần Do thứ hai không làm gì, và không có gì báo khởi tạo đã hỏng.">
+```text
+recovered: setup failed
+done
+```
+</TerminalOutput>
 
----
+**Bẫy của Once.** `Once` không bao giờ thử lại. Nếu khởi tạo có thể lỗi, hãy giữ lỗi cạnh kết quả (`sync.OnceValues`) hoặc đừng dùng `Once`.
 
-## Điểm rút ra (Key takeaways)
+`sync/atomic` (`atomic.Int64`, `atomic.Bool`, `atomic.Pointer[T]`) cho phép một biến được đọc và ghi an toàn từ nhiều goroutine mà không cần khóa: `Add`, `Load`, `Store`, `Swap`, `CompareAndSwap`. `CompareAndSwap(old, new)` chỉ đặt giá trị nếu nó vẫn bằng `old` và báo có đặt được hay không. Trên một `atomic.Bool` mới, `started.CompareAndSwap(false, true)` in `true` lần đầu và `false` lần hai.
 
-- Context mang deadline, tín hiệu hủy và vài giá trị xuống một chuỗi lời gọi. Đặt nó làm tham số đầu tiên, tên `ctx`, và chỉ để hàm thật sự chờ phản ứng với `ctx.Done()`.
-- `defer cancel()` nằm ở dòng sau mỗi `WithTimeout` hay `WithCancel`. Quên nó thì bộ đếm giờ bị giữ cho đến khi context cha bị hủy.
-- Hủy một context sẽ hủy mọi context con, nhờ đó một tín hiệu dừng được cả cây goroutine.
-- Context của HTTP request bị hủy khi handler return. Với việc phải sống lâu hơn request, dùng `context.WithoutCancel(r.Context())` và cho nó timeout riêng.
-- Bảo vệ map và slice dùng chung bằng `Mutex` (hoặc `RWMutex`) và `defer Unlock()`. Gán một map hay slice không copy dữ liệu của nó.
-- Không bao giờ copy kiểu `sync`: dùng pointer receiver. Gọi `wg.Add` trước câu lệnh `go`. `go vet` bắt được cả hai.
+**Các bẫy của atomic.** Hai biến atomic không tạo thành một cặp nhất quán: bất biến trên hai trường cần mutex. Và trộn ghi atomic với đọc thường cùng một biến vẫn là data race.
 
-## Câu hỏi ôn tập (Review questions)
+## Race detector tìm được gì, và bỏ sót gì?
 
-1. `handle` và `loadUser` không hề nhắc đến thời gian, vậy mà chương trình dừng sau khoảng 150 ms. Hàm nào làm việc đó, và điều gì đổi nếu nó thiếu nhánh `<-ctx.Done()`? (Xem "Timeout chạm tới lời gọi trong cùng".)
-2. Một handler khởi động goroutine với `r.Context()` để publish event. Vì sao việc publish thất bại lúc được lúc không, và có hai cách sửa nào? (Xem "Sai context".)
-3. Bạn copy một map vào biến cục bộ trong `RLock` và lặp trên nó sau `RUnlock`. Vì sao vẫn là race? (Xem "Copy map không có nghĩa là copy dữ liệu".)
-4. Một struct có `sync.Mutex` và một method với value receiver. Chương trình in ra gì, và công cụ nào cảnh báo bạn? (Xem "Không bao giờ copy kiểu thuộc sync".)
-5. Vì sao `wg.Add(1)` bên trong goroutine có thể làm `Wait` return quá sớm? (Xem "WaitGroup: Add trước go, không phải bên trong".)
+**Trả lời ngắn.** Build, chạy hoặc test với `-race` (`go test -race ./...`). Compiler gắn thêm mã vào mọi truy cập bộ nhớ, và chương trình báo từng data race mà nó thực sự **chạy qua**. Báo cáo là race thật, nên không có báo động giả, nhưng lần chạy sạch chỉ chứng minh lần chạy đó không có. Tài liệu Go ước tính chi phí gấp 5 đến 10 lần bộ nhớ và 2 đến 20 lần thời gian CPU, nên dùng trong test, CI và staging, không bật mặc định ở production.
 
-### Sẽ có ở các bài sau
+**Các cái bẫy.** Nó tìm data race, không tìm race condition: chương trình rút tiền ở trên vẫn im lặng. Nó cũng cần một test khiến các goroutine chồng lên nhau, nên test chạy việc song song mới phát huy tác dụng. Sửa kiểu "cho `-race` im" bằng `time.Sleep` thì chẳng sửa được gì.
 
-Chạy một nhóm goroutine với hủy chung và xử lý lỗi (`errgroup`), worker pool và pipeline nằm ở [bài về concurrency pattern](/blog/go-concurrency-patterns-worker-pools-pipelines/). Cách scheduler chạy goroutine và cách race detector tìm race nằm ở [bài concurrency chuyên sâu](/blog/go-concurrency-scheduler-channels-context-mutexes/).
+## Deadlock do thứ tự khóa là gì, và `sync.Cond` để làm gì?
+
+**Trả lời ngắn.** Goroutine một giữ khóa `a` và muốn `b`; goroutine hai giữ `b` và muốn `a`. Không ai đi tiếp được. Cách sửa là một thứ tự toàn cục cố định: mọi đường code lấy khóa theo cùng thứ tự, và không ai giữ khóa trong lúc chờ thứ cần chính khóa đó.
+
+```go
+go func() { // order: a then b
+	a.Lock()
+	defer a.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	b.Lock()
+	defer b.Unlock()
+}()
+go func() { // order: b then a
+	b.Lock()
+	defer b.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	a.Lock()
+	defer a.Unlock()
+}()
+wg.Wait()
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · darwin/arm64" caption="Main chờ WaitGroup và cả hai goroutine nằm ở một Mutex, nên runtime thấy mọi thứ đều bị chặn. Trong server, goroutine khác vẫn chạy và không có gì được báo.">
+```text
+fatal error: all goroutines are asleep - deadlock!
+
+goroutine 1 [sync.WaitGroup.Wait]:
+```
+</TerminalOutput>
+
+Cùng vòng lặp đó có thể ẩn trong chuỗi lời gọi. Ở issue #11817 của etcd, `store.Restore` giữ khóa của store và chờ scheduler dừng các worker, trong khi một worker đang chạy cần chính khóa đó trước khi kiểm tra mình đã được báo dừng chưa. Dời `Lock` ra sau bước kiểm tra dừng thì phá được vòng. Đọc goroutine dump (`/debug/pprof/goroutine?debug=2`) để thấy ai đang chờ ai.
+
+**`sync.Cond`.** Dùng cho các goroutine chờ một điều kiện trên dữ liệu dùng chung, với việc đánh thức nhiều bên lặp lại. Channel đóng đánh thức tất cả, nhưng chỉ một lần.
+
+```go
+cond := sync.NewCond(&mu)
+// waiter:
+mu.Lock()
+for !ready { // always a loop: re-check after every wake-up
+	cond.Wait() // unlocks mu while asleep, locks it again before returning
+}
+mu.Unlock()
+// notifier:
+mu.Lock()
+ready = true
+mu.Unlock()
+cond.Broadcast() // wakes every waiter; Signal wakes one
+```
+
+Ba bên chờ và một `Broadcast` in `all three released` ở hai lần chạy với `-race`. **Các cái bẫy.** Bọc `Wait` trong vòng `for`, không bao giờ `if`. `Signal` hoặc `Broadcast` khi chưa ai chờ sẽ mất, nên hãy kiểm trạng thái trước. Phần lớn code đơn giản hơn với channel; chỉ dùng `Cond` cho việc đánh thức lặp lại nhiều bên.
+
+## Nên dùng channel hay mutex?
+
+**Trả lời ngắn.** Chọn theo việc bạn đang làm, không theo thói quen.
+
+| Bạn muốn... | Dùng |
+|---|---|
+| chuyển một giá trị hoặc kết quả sang goroutine khác | channel |
+| báo cả cây lời gọi dừng lại | `context` |
+| bảo vệ map, struct, cache | `Mutex` / `RWMutex` |
+| đếm hoặc đặt cờ cho một biến | `sync/atomic` |
+| chạy khởi tạo đúng một lần | `sync.Once` |
+| chờ N goroutine | `WaitGroup` |
+| đánh thức nhiều bên chờ lặp lại mỗi khi trạng thái đổi | `sync.Cond` |
+
+**Cái bẫy.** Đẩy bộ đếm dùng chung qua channel thì chậm và khó đọc hơn một cái khóa; còn mutex thì không nói được "kết quả của bạn đã sẵn sàng".
+
+## Cần nhớ
+
+| Ý | Một dòng |
+|---|---|
+| `Background` / `TODO` | Là các gốc; `TODO` đánh dấu "chưa quyết định"; không bao giờ truyền `nil`. |
+| Tham số `ctx` | Tham số đầu tiên, tên `ctx`; không cất trong struct. |
+| `cancel` | Luôn `defer cancel()` ngay sau `WithCancel`/`WithTimeout`/`WithDeadline`. |
+| Lan truyền | Cha hủy con; con không bao giờ hủy cha hay sống quá deadline của cha. |
+| `Err` và `Cause` | `Err` là `Canceled` hoặc `DeadlineExceeded`; `Cause` giữ lý do từ `WithCancelCause`. |
+| `WithValue` | Chỉ dữ liệu gắn với request, key là kiểu không export; không phải tham số. |
+| `WithoutCancel` | Giữ giá trị, bỏ cancel và deadline: cho việc sống lâu hơn request. |
+| Data race | Truy cập không đồng bộ có ghi; `-race` tìm ra. |
+| Race condition | Kết quả phụ thuộc thứ tự; `-race` im lặng. |
+| `RWMutex` | Nhiều bên đọc hoặc một bên ghi; không `RLock` hai lần; không phải lúc nào cũng nhanh hơn. |
+| Copy kiểu `sync` | Copy trạng thái khóa; dùng pointer receiver, `go vet` copylocks. |
+| `sync.Once` | Chạy một lần, kể cả khi panic; không bao giờ thử lại. |
+| `sync/atomic` | Mỗi lần một biến; hai atomic không phải một bất biến. |
+| Thứ tự khóa | Cùng thứ tự ở mọi nơi; không giữ khóa qua lúc chờ. |
+
+**Quy tắc ngón tay cái**
+
+- Mọi hàm chờ đều nhận `ctx` đầu tiên và lắng nghe `ctx.Done()`.
+- `defer cancel()` và `defer Unlock()` ở dòng ngay sau lời gọi cần chúng.
+- Kiểm và làm trong cùng một critical section.
+- Struct có trường `sync` dùng pointer receiver.
+- Việc đã tách dùng `WithoutCancel` và có timeout riêng.
+- Chạy test với `-race`, và đọc lần chạy sạch là "chưa thấy", không phải "không có".
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao luôn gọi cancel, kể cả khi context sẽ tự timeout?">
+- `WithCancel`, `WithTimeout` và `WithDeadline` đăng ký context con với cha và có thể bật timer; `cancel` giải phóng cả hai.
+- Không gọi thì con sống đến khi cha kết thúc, trong tiến trình chạy lâu có thể là mãi mãi. `go vet` báo khi thiếu lời gọi.
+- Nói cách làm: `defer cancel()` ở dòng kế tiếp. Gọi lại lần nữa cũng vô hại.
+</InterviewQ>
+
+<InterviewQ q="Bạn bỏ gì vào context.WithValue, và giữ gì ở ngoài?">
+- Vào: dữ liệu gắn với request đi qua ranh giới API, như trace ID hoặc request ID.
+- Ra: tham số tùy chọn, handle database, cấu hình. `Value` trả về `any`, key không có thì ra `nil`, và sự phụ thuộc bị giấu đi.
+- Nhắc đến key: một kiểu riêng không export, để package khác không đụng được.
+</InterviewQ>
+
+<InterviewQ q="Data race và race condition khác nhau thế nào, và tìm từng loại ra sao?">
+- Data race: truy cập không đồng bộ vào cùng vùng nhớ, ít nhất một bên ghi. `go test -race` tìm ra khi lần chạy đi qua nó.
+- Race condition: kết quả phụ thuộc thời điểm dù mọi truy cập đều có khóa (kiểm và làm dưới hai khóa riêng). Detector không thấy; bạn tìm bằng cách suy luận về bất biến.
+- Kết bằng cách sửa: một critical section cho cả kiểm và làm.
+</InterviewQ>
+
+<InterviewQ q="Khi nào dùng RWMutex thay vì Mutex, và có copy mutex được không?">
+- `RWMutex` khi đọc nhiều hơn ghi rất nhiều và critical section không quá nhỏ; còn không `Mutex` đơn giản hơn và thường nhanh ngang.
+- Nêu cái bẫy: `RLock` lần hai trong cùng goroutine có thể deadlock sau một bên ghi đang xếp hàng.
+- Không copy: bản sao có trạng thái khóa riêng. Dùng pointer receiver; `go vet` bắt việc copy theo giá trị.
+</InterviewQ>
+
+<InterviewQ q="Hai goroutine deadlock trên hai mutex. Bạn tìm ra nó và phòng tránh thế nào?">
+- Tìm: runtime chỉ báo khi mọi goroutine đều bị chặn; trong server hãy đọc goroutine dump và tìm goroutine đang chờ ở `sync.Mutex.Lock`.
+- Nguyên nhân: thứ tự khóa ngược nhau, hoặc giữ khóa trong lúc chờ việc cần chính khóa đó.
+- Phòng: một thứ tự khóa toàn cục, critical section ngắn, không giữ khóa qua lúc chờ channel, RPC hay gọi ngược vào code của mình.
+</InterviewQ>
 
 </Vi>
