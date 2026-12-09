@@ -127,6 +127,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-observability-metrics-microbenchmarks-benchstat': 'code',
   'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'code',
   'go-three-rs-optimization-patterns-streaming-pooling': 'code',
+  'go-optimization-when-and-how': 'interview',
   'go-interview-questions-output-live-coding': 'code',
 };
 
@@ -195,6 +196,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'go-observability-metrics-microbenchmarks-benchstat': 'v2', // 40 questions
   'go-profiling-pprof-flamegraphs-off-cpu-continuous': 'v2', // 40 questions
   'go-three-rs-optimization-patterns-streaming-pooling': 'v2', // 40 questions
+  'go-optimization-when-and-how': 'v2', // 25 questions
   'go-interview-questions-output-live-coding': 'v2', // 40 questions
   'ai-trading-statistics': 'v2', // 40 questions
   'ai-trading-regime': 'v2', // 40 questions
