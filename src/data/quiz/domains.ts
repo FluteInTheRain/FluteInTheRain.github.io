@@ -109,7 +109,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-first-program-modules-packages': 'interview',
   'go-variables-types-pointers-functions': 'code',
   'go-slices-maps-strings': 'interview',
-  'go-structs-methods-interfaces': 'code',
+  'go-structs-methods-interfaces': 'interview',
   'go-errors-defer-panic': 'code',
   'go-testing-table-tests': 'code',
   'go-goroutines-channels-select': 'interview',
