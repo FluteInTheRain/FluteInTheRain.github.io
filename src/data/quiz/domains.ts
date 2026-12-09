@@ -114,7 +114,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-testing-table-tests': 'code',
   'go-goroutines-channels-select': 'interview',
   'go-context-timeouts-mutexes': 'interview',
-  'go-concurrency-patterns-worker-pools-pipelines': 'code',
+  'go-concurrency-patterns-worker-pools-pipelines': 'interview',
   'go-http-service-net-http-json-middleware': 'code',
   'go-memory-data-types-slices-maps-strings': 'code',
   'go-abstractions-interfaces-generics-errors': 'code',
