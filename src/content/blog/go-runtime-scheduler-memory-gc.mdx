@@ -1,0 +1,747 @@
+---
+title: "Go runtime: scheduler, memory, GC"
+title_vi: "Runtime của Go: scheduler, bộ nhớ, GC"
+description: "Runtime questions Go interviewers ask: GMP, GOMAXPROCS, preemption, stack growth, escape analysis, the allocator, GC, GOGC, GOMEMLIMIT, false sharing and container CPU limits."
+description_vi: "Câu hỏi runtime Go hay gặp: GMP, GOMAXPROCS, preemption, stack, escape analysis, allocator, GC, GOGC, GOMEMLIMIT, false sharing và giới hạn CPU trong container."
+date: 2026-12-09
+category: "backend"
+tags: ["golang", "runtime", "scheduler", "gc", "memory", "escape-analysis", "kubernetes"]
+cover: "../../assets/series/golang/go-gopher-pencil-helmet.jpg"
+cover_alt: "Pencil drawing of the Go gopher wearing a construction helmet, drawn by Renee French"
+draft: true
+sources:
+  - { title: "100 Go Mistakes and How to Avoid Them", author: "Teiva Harsanyi", chapters: "Mistakes #91 to #97, #99 and #100", url: "https://100go.co/" }
+  - { title: "Efficient Go: Data-Driven Performance Optimization", author: "Bartłomiej Płotka", url: "https://www.efficientgo.dev/" }
+  - { title: "A Guide to the Go Garbage Collector", author: "The Go Authors", url: "https://go.dev/doc/gc-guide" }
+  - { title: "Go runtime: 4 years later", author: "Michael Knyszek (The Go Blog)", url: "https://go.dev/blog/go1.19-runtime" }
+  - { title: "Container-aware GOMAXPROCS (Go 1.25 Release Notes)", author: "The Go Authors", url: "https://go.dev/doc/go1.25" }
+  - { title: "runtime.GOMAXPROCS documentation", author: "The Go Authors", url: "https://pkg.go.dev/runtime#GOMAXPROCS" }
+  - { title: "runtime: make GOMAXPROCS cfs-aware on GOOS=linux (golang/go issue #33803)", author: "Joshua T Corbin (opened August 2019)", url: "https://github.com/golang/go/issues/33803" }
+  - { title: "CFS Bandwidth Control (Linux kernel documentation)", author: "The Linux kernel community", url: "https://docs.kernel.org/scheduler/sched-bwc.html" }
+  - { title: "Go 1.16 Release Notes (Runtime: MADV_DONTNEED)", author: "The Go Authors", url: "https://go.dev/doc/go1.16#runtime" }
+  - { title: "Why Discord is Switching from Go to Rust", author: "Jesse Howarth (Discord Blog)", url: "https://discord.com/blog/why-discord-is-switching-from-go-to-rust" }
+  - { title: "How We Saved 70K Cores Across 30 Mission-Critical Services", author: "Uber Engineering", url: "https://www.uber.com/blog/how-we-saved-70k-cores-across-30-mission-critical-services/" }
+  - { title: "Go compiler escape analysis invariants (src/cmd/compile/internal/escape/escape.go)", author: "The Go Authors", url: "https://github.com/golang/go/blob/go1.27.1/src/cmd/compile/internal/escape/escape.go#L25-L30" }
+  - { title: "Go runtime allocator and size classes (src/runtime/malloc.go)", author: "The Go Authors", url: "https://github.com/golang/go/blob/go1.27.1/src/runtime/malloc.go#L114-L264" }
+  - { title: "Go garbage collector algorithm (src/runtime/mgc.go)", author: "The Go Authors", url: "https://github.com/golang/go/blob/go1.27.1/src/runtime/mgc.go#L1-L65" }
+  - { title: "Go gopher pencil helmet (CC BY 3.0), used as the cover", author: "Renee French", url: "https://commons.wikimedia.org/wiki/File:Go_gopher_pencil_helmet.jpg" }
+---
+
+import En from '../../components/mdx/En.astro';
+import GoP13GmpScheduler from '../../components/mdx/GoP13GmpScheduler.astro';
+import GoP14CfsWindow from '../../components/mdx/GoP14CfsWindow.astro';
+import GoP16CacheLineFalseSharing from '../../components/mdx/GoP16CacheLineFalseSharing.astro';
+import GoP16GogcGomemlimit from '../../components/mdx/GoP16GogcGomemlimit.astro';
+import GoP16StackVsHeapEscape from '../../components/mdx/GoP16StackVsHeapEscape.astro';
+import GoP16StructPadding from '../../components/mdx/GoP16StructPadding.astro';
+import GoP16ThreeTierAllocator from '../../components/mdx/GoP16ThreeTierAllocator.astro';
+import GoTricolorGcDemo from '../../components/mdx/GoTricolorGcDemo.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Runtime questions are where a Go interview stops being about syntax. Each section below is one question you are likely to hear: a short answer first, then a small program or a picture, then the trap. Every program and every output here was run on Go 1.27.1 (Apple M2, `darwin/arm64`); the container runs used a Linux `arm64` container on a 6-CPU machine.
+
+## What is GMP, and how does Go schedule goroutines?
+
+**Short answer.** The Go runtime has its own scheduler that runs many goroutines on a few OS threads. Three letters name the parts. **G** is a goroutine: its stack and the place where it stopped. **M** is an OS thread. **P** is a logical processor: a slot that owns a queue of runnable goroutines and a small memory cache. An M must hold a P to run Go code, so at most `GOMAXPROCS` goroutines run at the same instant.
+
+<GoP13GmpScheduler />
+
+A P takes its next goroutine from its own local queue. When that is empty it looks at the global queue and the network poller, and then **steals** half of another P's queue. Every 61st scheduling tick a P looks at the global queue first, so goroutines there cannot starve.
+
+**The trap.** "A goroutine is a thread." It is not. Switching goroutines happens in user space without entering the kernel, and a goroutine starts with a stack of about 2 KB where a thread reserves a megabyte or more. That is why 100,000 goroutines are normal and 100,000 threads are not.
+
+## What does `GOMAXPROCS` do, and how many goroutines should I run?
+
+**Short answer.** `GOMAXPROCS` is the number of Ps, so the number of goroutines that can execute Go code at the same moment. `runtime.GOMAXPROCS(0)` reads the value without changing it. `runtime.NumCPU()` is how many logical CPUs the machine has, which can be more than the process is allowed to use.
+
+```go
+fmt.Println(runtime.NumCPU(), runtime.GOMAXPROCS(0))
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2">
+```text
+8 8
+```
+</TerminalOutput>
+
+Size the number of goroutines by what limits the work. CPU-bound work (hashing, compression, sorting) gains nothing from more than about `GOMAXPROCS` workers; extra ones only add switching. I/O-bound work spends its time parked, waiting on the network, so you can run many more; let the downstream limit decide (a database pool size, an API rate limit), not the core count.
+
+**The trap.** Goroutines are cheap, not free. One that does a few microseconds of work costs more to start and wait for than the work, so "a goroutine at every split" recursion can run slower than sequential code. Stop splitting below a size threshold. Pools and pipelines are in [Concurrency patterns](/blog/go-concurrency-patterns-worker-pools-pipelines/).
+
+## What happens when a goroutine blocks, or never yields?
+
+**Short answer.** It depends on what it waits for, and the runtime is built so that a waiting goroutine does not waste an OS thread.
+
+| Goroutine does... | What the runtime does |
+|---|---|
+| Waits on a network socket | Parks the goroutine in the netpoller (`epoll` on Linux, `kqueue` on macOS); the thread runs another goroutine |
+| Makes a blocking syscall (a file read) or a `cgo` call | The thread stays stuck in the kernel; the runtime hands its P to another thread so the other goroutines keep running |
+| Runs a CPU loop for about 10 ms | Preempts it with a signal and puts it back on a run queue (since Go 1.14) |
+
+The last row has a classic test. With one P, a goroutine spins forever and `main` sleeps:
+
+```go
+runtime.GOMAXPROCS(1)
+go func() {
+	for {
+	}
+}()
+time.Sleep(50 * time.Millisecond)
+fmt.Println("main woke up")
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2" caption="With GODEBUG=asyncpreemptoff=1 the same program was still running after 3 seconds: nothing could take the P away from the loop.">
+```text
+main woke up
+```
+</TerminalOutput>
+
+**The trap.** Before Go 1.14 that program hung, because goroutines were switched only at function calls. Preemption keeps the program alive; it does not make the loop free. The spinning goroutine still burns a whole P for as long as it runs.
+
+## How does a goroutine's stack grow?
+
+**Short answer.** Each goroutine starts with a small stack, about 2 KB. A function that needs more than what is left triggers a check in its prologue; the runtime allocates a stack twice as big, copies the old one over and fixes the pointers into it.
+
+The limit is 1 GB on a 64-bit system. Past it the program does not panic; it dies:
+
+```go
+func forever(n int) int { return forever(n+1) + 1 }
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2" caption="A defer with recover() in main did not run. Deep but finite recursion (100,000 frames with a 256-byte array each) worked fine in the same program.">
+```text
+runtime: goroutine stack exceeds 1000000000-byte limit
+runtime: sp=0x13d2e6fe0390 stack=[0x13d2e6fe0000, 0x13d306fe0000]
+fatal error: stack overflow
+```
+</TerminalOutput>
+
+**The trap.** A stack overflow is a `fatal error`, not a panic, so `recover` cannot catch it.
+
+## Stack or heap, and how do you find out?
+
+**Short answer.** The compiler decides by **escape analysis**. A variable stays on the goroutine's stack when the compiler can prove no pointer to it outlives the function; otherwise it "escapes" to the heap. Stack costs one pointer move, is freed on return and is invisible to the GC. Heap costs allocator work now and GC work later. Writing `&x` does not by itself mean a heap allocation; you ask the compiler with `go build -gcflags=-m` (add `-l` to turn off inlining so the output stays readable).
+
+<GoP16StackVsHeapEscape />
+
+```go
+type point struct{ x, y int }
+
+func sum(p *point) int { return p.x + p.y }
+
+func down() int {
+	p := point{1, 2}
+	return sum(&p) // pointer goes down
+}
+
+func up() *point {
+	p := point{3, 4}
+	return &p // pointer goes up
+}
+
+func boxed() {
+	n := 42
+	fmt.Println(n)
+}
+```
+
+<TerminalOutput command="go build -gcflags='-m -l' ." label="Go 1.27.1 · Apple M2" caption="Only the lines about these functions are kept. p does not escape is the parameter of sum; moved to heap: p is the variable in up.">
+```text
+./main.go:7:10: p does not escape
+./main.go:15:2: moved to heap: p
+./main.go:21:13: ... argument does not escape
+./main.go:21:14: 42 escapes to heap
+```
+</TerminalOutput>
+
+The rule to say out loud: sharing a pointer **down** to a callee stays on the stack, returning it **up** escapes. Other triggers: a global, a channel or a longer-lived struct; boxing into an interface (`fmt.Println(n)` boxes `n`); a closure that outlives the function; a `make` with a non-constant size.
+
+**The trap.** "Pointers are fast, values are slow." Passing a pointer to avoid a copy can make the value escape, and for a small struct the copy is cheaper than the allocation. Measure before changing a signature.
+
+## How does the allocator work?
+
+**Short answer.** Go allocates in three tiers, built so goroutines rarely wait on a global lock. Each P has an **`mcache`** of spans (runs of pages cut into equal slots) for each size class; a small allocation takes a slot from it with no lock. When a span is full, the `mcache` refills from the **`mcentral`**, which has a lock per size class. When that has nothing, the **`mheap`** takes pages from the operating system. There are about 70 size classes up to 32 KiB; anything bigger goes straight to the `mheap`.
+
+<GoP16ThreeTierAllocator />
+
+Spans are also split into **scan** (objects that contain pointers) and **noscan** (raw data like `[]byte` or `[]int`). The GC must trace the first kind and can skip the second. That is why a big slice of plain values is cheap for the GC and a big map of pointers is not.
+
+**The trap.** The memory the GC frees is not given back to the operating system at once. A background scavenger returns it later, so a container's resident memory (RSS) lags behind the heap size. When hunting a leak, look at the heap and RSS; the virtual size (VSS) is address space reserved, not memory used.
+
+## How does Go's garbage collector work?
+
+**Short answer.** It is a **concurrent, tri-color, mark-and-sweep** collector. It is not generational and it does not move objects. A cycle has four steps:
+
+1. **Mark setup**: a very short stop-the-world pause turns on the write barrier.
+2. **Concurrent mark**: background workers (about 25% of the Ps) walk the object graph from the roots. White means not seen yet, grey means seen but its children are not scanned, black means finished. Whatever is still white at the end is garbage.
+3. **Mark termination**: another very short pause turns the barrier off.
+4. **Sweep**: unused memory is reclaimed lazily, while the program runs.
+
+The **write barrier** exists because the program keeps running during the mark. If it stored a pointer to a white object inside an already-black one, the collector would never look there and would free a live object. While marking is on, every pointer write also marks the objects involved, so nothing live is lost. If the program allocates faster than the workers mark, the allocating goroutines are drafted to do marking work (a **mark assist**); that is how the pacer keeps the heap near its goal.
+
+<GoTricolorGcDemo />
+
+```text
+GODEBUG=gctrace=1 ./app
+```
+
+<TerminalOutput command="GODEBUG=gctrace=1 ./app" label="Go 1.27.1 · Apple M2 · one line from a program with 50 MiB live data" caption="0.025+0.10+0.021 ms clock is pause + concurrent mark + pause. 95->96->50 MB is the heap at the start, at the end of the mark, and what stayed live. 101 MB goal is the pacer's target.">
+```text
+gc 13 @0.042s 1%: 0.025+0.10+0.021 ms clock, 0.20+0.012/0.071/0.040+0.16 ms cpu, 95->96->50 MB, 101 MB goal, 0 MB stacks, 0 MB globals, 8 P
+```
+</TerminalOutput>
+
+**The trap.** "The GC is slow because of pauses." The pauses above are well under a millisecond. The real cost is CPU: background marking, assists and the write barrier, and the mark cost grows with the amount of live **pointer-holding** memory, not with the garbage. Discord's Go cache of millions of entries had to be scanned in full every cycle, one cause of its regular latency spikes.
+
+## What do `GOGC` and `GOMEMLIMIT` do?
+
+**Short answer.** `GOGC` (default 100) sets how much the heap may grow before the next cycle: the goal is `live × (1 + GOGC/100)`, where *live* is what survived the last mark. Raise it and the GC runs less often and uses more memory; it is a CPU-for-memory trade. `GOMEMLIMIT` (Go 1.19) is a soft ceiling on all memory the Go runtime manages; as the total approaches it, the GC runs more often.
+
+I ran one program that keeps 50 MiB alive and allocates about 800 MiB of short-lived garbage, and counted the cycles:
+
+| Setting | GC cycles |
+|---|---|
+| `GOGC=100` (default) | 20 |
+| `GOGC=200` | 9 |
+| `GOGC=400` | 5 |
+| `GOGC=off` | 0 |
+| `GOGC=off GOMEMLIMIT=100MiB` | 20 |
+| `GOGC=off GOMEMLIMIT=40MiB` (below the live data) | 834 |
+
+<GoP16GogcGomemlimit />
+
+The usual container recipe: set `GOMEMLIMIT` a little under the container's memory limit (the GC guide suggests leaving 5 to 10% for memory the runtime does not manage), and raise `GOGC` if CPU matters more than memory.
+
+**The traps.** `GOGC=off` alone lets the heap grow until the process is killed. A `GOMEMLIMIT` below the live data is the last row: the GC runs back to back, capped at about 50% of CPU so the program still makes progress. And the limit does not cover memory from `cgo` or `mmap`.
+
+## How do you reduce GC cost?
+
+**Short answer.** Allocate less. In order of effort:
+
+1. **Measure first.** `-benchmem` shows allocations per operation, and a heap profile shows where they come from ([Benchmarking and profiling](/blog/go-benchmarking-and-profiling/)).
+2. **Preallocate** slices and maps whose size you know.
+3. **Reuse** buffers; a `sync.Pool` helps for short-lived, large objects.
+4. **Hold fewer pointers** in big long-lived structures: a slice of values is noscan, a slice of pointers is scanned.
+5. **Avoid needless boxing** into `any` in hot paths.
+
+```go
+var s []int
+for i := 0; i < 1000; i++ {
+	s = append(s, i) // grows by copying, again and again
+}
+// versus
+s = make([]int, 0, 1000)
+```
+
+<TerminalOutput command="go test -bench=Append -benchmem" label="Go 1.27.1 · Apple M2" caption="Same loop, the preallocated version first. Two runs each; the times vary a little between runs.">
+```text
+BenchmarkAppendPrealloc-8    129451     8625 ns/op     8192 B/op     1 allocs/op
+BenchmarkAppendGrow-8         56013    25387 ns/op    25208 B/op    12 allocs/op
+```
+</TerminalOutput>
+
+**The trap.** `sync.Pool` is not a cache. The GC may empty it at any cycle, a pooled object must be reset before it goes back, and for small objects the pool can cost more than the allocation. Profile, change one thing, measure again ([When to optimize](/blog/go-optimization-when-and-how/)).
+
+## What is false sharing, and does struct field order matter?
+
+**Short answer.** A CPU moves memory in **cache lines**: 64 bytes on most x86 machines, 128 on Apple M-series. If two goroutines on two cores write two different variables that sit in one line, every write invalidates the other core's copy. There is no data race, only a slowdown. The fix is to keep the hot variables on separate lines (padding), or to let each goroutine count locally and add the results at the end.
+
+```go
+type shared struct {
+	a atomic.Int64
+	b atomic.Int64 // same cache line as a
+}
+
+type apart struct {
+	a atomic.Int64
+	_ [120]byte // keeps b on another line
+	b atomic.Int64
+}
+```
+
+<GoP16CacheLineFalseSharing />
+
+<TerminalOutput command="go test -bench=. -count=4" label="Go 1.27.1 · Apple M2" caption="Two goroutines, one million atomic adds each. Four runs each: 49.7 to 52.0 ms for shared, 26.8 to 32.7 ms for apart, about 1.7x. The gap depends on the CPU, so measure on yours.">
+```text
+BenchmarkSameLine-8     56    51798314 ns/op
+BenchmarkApart-8       100    32730122 ns/op
+```
+</TerminalOutput>
+
+**Field order** is the second half of the question. Go keeps your field order and aligns each field to its own size, inserting padding. Putting the largest fields first removes the gaps:
+
+```go
+type loose struct {
+	a bool
+	b int64
+	c bool
+}
+
+type packed struct {
+	b int64
+	a bool
+	c bool
+}
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2" caption="unsafe.Sizeof for loose and packed.">
+```text
+loose:  24
+packed: 16
+```
+</TerminalOutput>
+
+<GoP16StructPadding />
+
+**The trap.** Padding and reordering matter for structs that exist by the million in a slice, or for counters that really are hot. For a config struct created once they only hurt readability. The `fieldalignment` analyzer finds the candidates; a profile tells you whether it matters ([When to optimize](/blog/go-optimization-when-and-how/)).
+
+## Why does a Go service get throttled in a container?
+
+**Short answer.** A Kubernetes CPU limit (`limits.cpu`) becomes a Linux CFS quota: a budget of CPU time per 100 ms period. A limit of 2 CPUs is 200 ms per period. When all of the process's threads together spend the budget, the kernel pauses every one of them until the next period. That is **throttling**: no error, no crash, just latency. If `GOMAXPROCS` equals the machine's core count, a 2-CPU limit on a 6-core machine lets 6 threads burn 200 ms in about 33 ms and then wait for the rest of the period.
+
+<GoP14CfsWindow />
+
+Since Go 1.25 the runtime reads the cgroup CPU limit on Linux and uses it as the default `GOMAXPROCS` when it is lower than the CPU count; it keeps updating the value if the limit changes. Go 1.27's documentation says the same, and I checked it in a container on a 6-CPU machine:
+
+```go
+b, _ := os.ReadFile("/sys/fs/cgroup/cpu.max")
+fmt.Println("cpu.max:", strings.TrimSpace(string(b)))
+fmt.Println("NumCPU:", runtime.NumCPU(), "GOMAXPROCS:", runtime.GOMAXPROCS(0))
+```
+
+| Container setup | `cpu.max` | `GOMAXPROCS` |
+|---|---|---|
+| limit 2, `go 1.27` in `go.mod` | `200000 100000` | 2 |
+| limit 1.5 | `150000 100000` | 2 (rounded up) |
+| limit 0.5 | `50000 100000` | 2 (minimum is 2) |
+| limit 2, `go 1.24` in `go.mod` | `200000 100000` | 6 |
+| limit 2, `GOMAXPROCS=6` set | `200000 100000` | 6 |
+
+Then I burned CPU on every P for 3 seconds in the same container and read `cpu.stat`:
+
+| Run (limit 2, 6-CPU machine) | `GOMAXPROCS` | Throttled periods | Worst wake-up of a 1 ms sleep |
+|---|---|---|---|
+| default, run 1 | 2 | 6 of 32 | 40 ms |
+| default, run 2 | 2 | 2 of 31 | 53 ms |
+| `GOMAXPROCS=6`, run 1 | 6 | 30 of 32 | 98 ms |
+| `GOMAXPROCS=6`, run 2 | 6 | 30 of 32 | 105 ms |
+
+**The traps.** The new default needs two things: a `go` line of 1.25 or newer in `go.mod` (a new toolchain with an old `go` line keeps the old behaviour) and no `GOMAXPROCS` set by environment or by code. On an older Go the fix is the `go.uber.org/automaxprocs` package. And even with the right default the program was still throttled in a few periods, because the GC and other runtime threads spend quota too; a CPU limit can hurt a well-behaved Go service. Throttling does not show up as high CPU usage: look at `container_cpu_cfs_throttled_seconds_total` next to p99 latency.
+
+## Remember this
+
+| Idea | In one line |
+|---|---|
+| GMP | G goroutine, M OS thread, P logical processor with a local run queue; an M needs a P to run Go code. |
+| `GOMAXPROCS` | Number of Ps: how many goroutines run Go code at the same instant. |
+| Blocking | Network waits park in the netpoller; a blocking syscall hands its P to another thread. |
+| Preemption | A goroutine that runs about 10 ms is preempted by a signal (Go 1.14+); it still burns a P. |
+| Goroutine stack | Starts near 2 KB, grows by copying into a bigger one; over 1 GB is a fatal error, not a panic. |
+| Escape analysis | Pointer shared down stays on the stack; returned up, boxed or stored somewhere longer-lived escapes. Check with `-gcflags=-m`. |
+| Allocator | Per-P `mcache` (no lock), then `mcentral`, then `mheap`; scan and noscan spans. |
+| GC | Concurrent tri-color mark and sweep, short pauses, write barrier during mark, mark assist for fast allocators. |
+| `GOGC` | Heap goal is live times (1 + GOGC/100); higher means fewer cycles and more memory. |
+| `GOMEMLIMIT` | Soft ceiling on runtime memory; below the live size it makes the GC thrash. |
+| False sharing | Different variables in one cache line, written from different cores, slow each other down. |
+| Field order | Largest fields first removes padding; it matters for millions of structs, not for one. |
+| CFS throttling | A CPU limit is a quota per 100 ms; more running threads than the limit means paused periods. |
+
+**Rules of thumb**
+
+- Ask the compiler where a variable lives (`-gcflags=-m`) instead of guessing.
+- GC cost follows live pointers and allocation rate, not pause time: allocate less first, tune later.
+- Never set `GOGC=off` without a `GOMEMLIMIT`, and keep the limit under the container's limit.
+- Count CPU-bound workers near `GOMAXPROCS`; size I/O-bound ones by the downstream limit.
+- Pad or reorder only what a profile points at.
+- In Kubernetes use a `go` line of 1.25 or newer, and watch the throttling metric, not only CPU usage.
+
+## Asked in interviews
+
+<InterviewQ q="Explain the GMP scheduler. What happens when a goroutine makes a blocking call?">
+- Define the three letters and the rule that an M needs a P to run Go code, so `GOMAXPROCS` bounds parallelism. Mention local queues, the global queue and work stealing.
+- Split blocking by kind: a network wait parks the goroutine in the netpoller and the thread runs another one; a blocking syscall or `cgo` call keeps the thread and the runtime hands the P to another thread.
+- Add preemption: a goroutine running about 10 ms is interrupted by a signal since Go 1.14, so a tight loop cannot freeze the others.
+</InterviewQ>
+
+<InterviewQ q="How does Go decide whether a variable lives on the stack or the heap, and how do you check?">
+- Escape analysis at compile time: a variable stays on the stack if no pointer to it can outlive the function.
+- Name the triggers: returning a pointer, storing it in a global or channel, boxing into an interface, a closure that outlives the call, a `make` with a non-constant size.
+- Say how you check: `go build -gcflags=-m`, then confirm with `-benchmem` that allocations per operation really changed.
+</InterviewQ>
+
+<InterviewQ q="How does Go's garbage collector work?">
+- Concurrent, tri-color mark and sweep; not generational, not compacting. Two very short stop-the-world pauses, marking runs on about 25% of the Ps.
+- Explain the write barrier: it keeps the collector from missing a live object while the program moves pointers during the mark. Add mark assist for goroutines that allocate too fast.
+- Say where the cost is: CPU for marking live pointers, so fewer allocations and fewer pointers help more than tuning pauses.
+</InterviewQ>
+
+<InterviewQ q="A service has high GC CPU and latency spikes. What do you do, and what do GOGC and GOMEMLIMIT change?">
+- Measure first: `GODEBUG=gctrace=1` for cycle rate and heap sizes, a heap profile for who allocates.
+- Reduce allocations (preallocate, reuse buffers, fewer pointers, no needless boxing), then tune: a higher `GOGC` trades memory for fewer cycles.
+- Pair it with `GOMEMLIMIT` under the container limit; warn about `GOGC=off` without a limit and about a limit below the live heap.
+</InterviewQ>
+
+<InterviewQ q="A Go service in Kubernetes has low average CPU but high p99 latency. What could it be?">
+- CFS throttling: the CPU limit is a quota per 100 ms, and more runnable threads than the limit means everything is paused until the next period.
+- Check `GOMAXPROCS` against the limit: Go 1.25+ follows the limit only when the `go` line in `go.mod` is 1.25 or newer and `GOMAXPROCS` is not set; older Go needs `automaxprocs`.
+- Confirm with `container_cpu_cfs_throttled_seconds_total`; options are a higher limit, no limit with requests only, or a smaller `GOMAXPROCS`.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Câu hỏi về runtime là chỗ phỏng vấn Go thôi hỏi về cú pháp. Mỗi mục dưới đây là một câu bạn có khả năng gặp: trả lời ngắn trước, rồi một chương trình nhỏ hoặc một hình, rồi cái bẫy. Mọi chương trình và mọi kết quả ở đây đều đã chạy trên Go 1.27.1 (Apple M2, `darwin/arm64`); các lần chạy container dùng container Linux `arm64` trên máy 6 CPU.
+
+## GMP là gì, và Go lập lịch goroutine thế nào?
+
+**Trả lời ngắn.** Runtime của Go có bộ lập lịch riêng, chạy nhiều goroutine trên một ít luồng của hệ điều hành. Ba chữ cái gọi tên ba phần. **G** là goroutine: stack của nó và chỗ nó đang dừng. **M** là một luồng của hệ điều hành. **P** là bộ xử lý logic: một ô giữ hàng đợi các goroutine sẵn sàng chạy và một bộ nhớ đệm nhỏ. M phải nắm một P mới chạy được code Go, nên tại một thời điểm có tối đa `GOMAXPROCS` goroutine đang chạy.
+
+<GoP13GmpScheduler />
+
+P lấy goroutine kế tiếp từ hàng đợi cục bộ của nó. Khi hàng đó rỗng, nó nhìn sang hàng đợi toàn cục và network poller, rồi **ăn cắp** một nửa hàng đợi của P khác. Cứ mỗi 61 nhịp lập lịch, P xem hàng đợi toàn cục trước, để goroutine ở đó không bị bỏ đói.
+
+**Cái bẫy.** "Goroutine là một thread." Không phải. Chuyển giữa các goroutine diễn ra ở user space mà không vào kernel, và goroutine bắt đầu với stack khoảng 2 KB, trong khi một thread dành sẵn một megabyte trở lên. Vì vậy 100.000 goroutine là chuyện bình thường còn 100.000 thread thì không.
+
+## `GOMAXPROCS` làm gì, và nên chạy bao nhiêu goroutine?
+
+**Trả lời ngắn.** `GOMAXPROCS` là số P, tức số goroutine có thể chạy code Go cùng một lúc. `runtime.GOMAXPROCS(0)` đọc giá trị mà không đổi nó. `runtime.NumCPU()` là số CPU logic của máy, có thể nhiều hơn số tiến trình được phép dùng.
+
+```go
+fmt.Println(runtime.NumCPU(), runtime.GOMAXPROCS(0))
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2">
+```text
+8 8
+```
+</TerminalOutput>
+
+Chọn số goroutine theo thứ đang giới hạn công việc. Việc nặng CPU (băm, nén, sắp xếp) không được lợi gì khi có hơn khoảng `GOMAXPROCS` worker; dư chỉ thêm chi phí chuyển đổi. Việc nặng I/O thì phần lớn thời gian goroutine đứng chờ mạng, nên chạy nhiều hơn nhiều được; hãy để giới hạn phía hạ nguồn quyết định (cỡ pool database, rate limit của API), không phải số core.
+
+**Cái bẫy.** Goroutine rẻ chứ không miễn phí. Goroutine chỉ làm vài micro giây thì tốn khi khởi động và chờ nó hơn chính việc đó, nên đệ quy kiểu "mỗi lần chia một goroutine" có thể chậm hơn code tuần tự. Hãy ngừng chia dưới một ngưỡng kích thước. Pool và pipeline nằm ở [Concurrency patterns](/blog/go-concurrency-patterns-worker-pools-pipelines/).
+
+## Chuyện gì xảy ra khi goroutine bị chặn, hoặc không bao giờ nhường?
+
+**Trả lời ngắn.** Tùy nó đang chờ gì, và runtime được thiết kế để goroutine đang chờ không phí một thread.
+
+| Goroutine đang... | Runtime làm gì |
+|---|---|
+| Chờ một socket mạng | Đưa goroutine vào netpoller (`epoll` trên Linux, `kqueue` trên macOS); thread chạy goroutine khác |
+| Gọi syscall chặn (đọc file) hoặc gọi `cgo` | Thread kẹt trong kernel; runtime giao P của nó cho thread khác để các goroutine còn lại tiếp tục chạy |
+| Chạy vòng lặp CPU khoảng 10 ms | Ngắt nó bằng một tín hiệu và đặt lại vào hàng đợi (từ Go 1.14) |
+
+Dòng cuối có một phép thử kinh điển. Chỉ có một P, một goroutine quay vòng mãi còn `main` ngủ:
+
+```go
+runtime.GOMAXPROCS(1)
+go func() {
+	for {
+	}
+}()
+time.Sleep(50 * time.Millisecond)
+fmt.Println("main woke up")
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2" caption="Với GODEBUG=asyncpreemptoff=1, chương trình y hệt vẫn chạy sau 3 giây: không gì giành được P khỏi vòng lặp.">
+```text
+main woke up
+```
+</TerminalOutput>
+
+**Cái bẫy.** Trước Go 1.14 chương trình đó bị treo, vì goroutine chỉ được chuyển ở chỗ gọi hàm. Preemption giữ cho chương trình sống; nó không làm vòng lặp trở nên miễn phí. Goroutine quay vòng vẫn đốt cả một P trong suốt lúc chạy.
+
+## Stack của goroutine tăng thế nào?
+
+**Trả lời ngắn.** Mỗi goroutine bắt đầu với một stack nhỏ, khoảng 2 KB. Hàm cần nhiều hơn phần còn lại sẽ kích hoạt một phép kiểm tra ở đầu hàm; runtime cấp một stack gấp đôi, chép stack cũ sang và sửa lại các con trỏ trỏ vào nó.
+
+Giới hạn là 1 GB trên hệ 64-bit. Vượt qua thì chương trình không panic, mà chết:
+
+```go
+func forever(n int) int { return forever(n+1) + 1 }
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2" caption="defer có recover() trong main không chạy. Đệ quy sâu nhưng hữu hạn (100.000 tầng, mỗi tầng một mảng 256 byte) vẫn chạy tốt trong cùng chương trình.">
+```text
+runtime: goroutine stack exceeds 1000000000-byte limit
+runtime: sp=0x13d2e6fe0390 stack=[0x13d2e6fe0000, 0x13d306fe0000]
+fatal error: stack overflow
+```
+</TerminalOutput>
+
+**Cái bẫy.** Stack overflow là `fatal error`, không phải panic, nên `recover` không bắt được.
+
+## Stack hay heap, và làm sao biết?
+
+**Trả lời ngắn.** Trình biên dịch quyết định bằng **escape analysis**. Biến nằm trên stack của goroutine khi trình biên dịch chứng minh được không con trỏ nào tới nó sống lâu hơn hàm; nếu không thì nó "thoát" lên heap. Stack tốn một lần dịch con trỏ, được giải phóng khi return và GC không thấy. Heap tốn công allocator bây giờ và công GC sau này. Viết `&x` không tự nó có nghĩa là cấp phát heap; bạn hỏi trình biên dịch bằng `go build -gcflags=-m` (thêm `-l` để tắt inlining cho kết quả dễ đọc).
+
+<GoP16StackVsHeapEscape />
+
+```go
+type point struct{ x, y int }
+
+func sum(p *point) int { return p.x + p.y }
+
+func down() int {
+	p := point{1, 2}
+	return sum(&p) // pointer goes down
+}
+
+func up() *point {
+	p := point{3, 4}
+	return &p // pointer goes up
+}
+
+func boxed() {
+	n := 42
+	fmt.Println(n)
+}
+```
+
+<TerminalOutput command="go build -gcflags='-m -l' ." label="Go 1.27.1 · Apple M2" caption="Chỉ giữ các dòng nói về những hàm này. p does not escape là tham số của sum; moved to heap: p là biến trong up.">
+```text
+./main.go:7:10: p does not escape
+./main.go:15:2: moved to heap: p
+./main.go:21:13: ... argument does not escape
+./main.go:21:14: 42 escapes to heap
+```
+</TerminalOutput>
+
+Quy tắc nên nói thành lời: chia sẻ con trỏ **xuống** hàm được gọi thì ở lại trên stack, trả nó **lên** thì thoát. Các nguyên nhân khác: biến toàn cục, channel hay struct sống lâu hơn; bọc vào interface (`fmt.Println(n)` bọc `n`); closure sống lâu hơn hàm; `make` có kích thước không phải hằng số.
+
+**Cái bẫy.** "Con trỏ nhanh, giá trị chậm." Truyền con trỏ để khỏi chép có thể làm giá trị thoát lên heap, và với struct nhỏ thì chép rẻ hơn cấp phát. Hãy đo trước khi đổi chữ ký hàm.
+
+## Bộ cấp phát (allocator) hoạt động thế nào?
+
+**Trả lời ngắn.** Go cấp phát qua ba tầng, dựng sao cho goroutine hiếm khi phải chờ một khóa toàn cục. Mỗi P có một **`mcache`** chứa các span (dãy trang chia thành các ô bằng nhau) cho từng size class; cấp phát nhỏ lấy một ô từ đó mà không khóa. Khi span đầy, `mcache` nạp lại từ **`mcentral`**, có một khóa cho mỗi size class. Khi chỗ đó cũng hết, **`mheap`** lấy thêm trang từ hệ điều hành. Có khoảng 70 size class tới 32 KiB; vật lớn hơn đi thẳng tới `mheap`.
+
+<GoP16ThreeTierAllocator />
+
+Span còn được chia thành **scan** (vật chứa con trỏ) và **noscan** (dữ liệu thô như `[]byte` hay `[]int`). GC phải lần theo loại đầu và bỏ qua được loại sau. Vì vậy một slice lớn toàn giá trị thường rẻ với GC còn một map lớn toàn con trỏ thì không.
+
+**Cái bẫy.** Bộ nhớ GC giải phóng không được trả ngay cho hệ điều hành. Một scavenger chạy nền trả lại sau, nên bộ nhớ thường trú (RSS) của container chậm hơn kích thước heap. Khi săn leak, hãy nhìn heap và RSS; kích thước ảo (VSS) chỉ là vùng địa chỉ đã đặt chỗ, không phải bộ nhớ đã dùng.
+
+## Garbage collector của Go hoạt động thế nào?
+
+**Trả lời ngắn.** Đây là bộ thu gom **đồng thời, ba màu, mark and sweep**. Nó không theo thế hệ và không dời đối tượng. Một chu kỳ có bốn bước:
+
+1. **Mark setup**: một lần dừng toàn bộ (stop-the-world) rất ngắn để bật write barrier.
+2. **Mark đồng thời**: các worker nền (khoảng 25% số P) đi qua đồ thị đối tượng từ các root. Trắng là chưa thấy, xám là đã thấy nhưng con của nó chưa quét, đen là xong. Cuối cùng cái gì còn trắng là rác.
+3. **Mark termination**: một lần dừng rất ngắn nữa để tắt barrier.
+4. **Sweep**: bộ nhớ không dùng được thu hồi lười biếng, trong lúc chương trình chạy.
+
+**Write barrier** tồn tại vì chương trình vẫn chạy trong lúc mark. Nếu nó lưu con trỏ tới một đối tượng trắng vào một đối tượng đã đen, bộ thu gom sẽ không bao giờ nhìn lại chỗ đó và giải phóng nhầm một đối tượng còn sống. Khi đang mark, mỗi lần ghi con trỏ cũng đánh dấu các đối tượng liên quan, nên không mất gì còn sống. Nếu chương trình cấp phát nhanh hơn tốc độ mark của worker, các goroutine cấp phát bị gọi vào làm việc mark (một **mark assist**); đó là cách pacer giữ heap quanh mục tiêu.
+
+<GoTricolorGcDemo />
+
+```text
+GODEBUG=gctrace=1 ./app
+```
+
+<TerminalOutput command="GODEBUG=gctrace=1 ./app" label="Go 1.27.1 · Apple M2 · một dòng từ chương trình có 50 MiB dữ liệu sống" caption="0.025+0.10+0.021 ms clock là lần dừng + mark đồng thời + lần dừng. 95->96->50 MB là heap lúc bắt đầu, lúc mark xong, và phần còn sống. 101 MB goal là mục tiêu của pacer.">
+```text
+gc 13 @0.042s 1%: 0.025+0.10+0.021 ms clock, 0.20+0.012/0.071/0.040+0.16 ms cpu, 95->96->50 MB, 101 MB goal, 0 MB stacks, 0 MB globals, 8 P
+```
+</TerminalOutput>
+
+**Cái bẫy.** "GC chậm vì có pause." Các lần dừng ở trên đều dưới một mili giây. Chi phí thật là CPU: mark nền, assist và write barrier, và chi phí mark tăng theo lượng bộ nhớ **chứa con trỏ** còn sống, không theo lượng rác. Cache Go hàng triệu mục của Discord phải bị quét đủ trong mỗi chu kỳ, một nguyên nhân của các đợt tăng độ trễ đều đặn.
+
+## `GOGC` và `GOMEMLIMIT` làm gì?
+
+**Trả lời ngắn.** `GOGC` (mặc định 100) quyết định heap được lớn thêm bao nhiêu trước chu kỳ kế tiếp: mục tiêu là `live × (1 + GOGC/100)`, trong đó *live* là phần sống sót sau lần mark trước. Tăng nó thì GC chạy ít hơn và dùng nhiều bộ nhớ hơn; đó là đổi CPU lấy bộ nhớ. `GOMEMLIMIT` (Go 1.19) là trần mềm cho toàn bộ bộ nhớ runtime Go quản lý; khi tổng tiến gần trần, GC chạy thường hơn.
+
+Tôi chạy một chương trình giữ 50 MiB sống và cấp phát khoảng 800 MiB rác ngắn hạn, rồi đếm số chu kỳ:
+
+| Cài đặt | Số chu kỳ GC |
+|---|---|
+| `GOGC=100` (mặc định) | 20 |
+| `GOGC=200` | 9 |
+| `GOGC=400` | 5 |
+| `GOGC=off` | 0 |
+| `GOGC=off GOMEMLIMIT=100MiB` | 20 |
+| `GOGC=off GOMEMLIMIT=40MiB` (thấp hơn dữ liệu sống) | 834 |
+
+<GoP16GogcGomemlimit />
+
+Công thức thường dùng trong container: đặt `GOMEMLIMIT` thấp hơn giới hạn bộ nhớ của container một chút (hướng dẫn về GC gợi ý chừa 5 đến 10% cho bộ nhớ runtime không quản lý), và tăng `GOGC` nếu CPU quan trọng hơn bộ nhớ.
+
+**Các cái bẫy.** `GOGC=off` một mình để heap lớn đến khi tiến trình bị giết. `GOMEMLIMIT` thấp hơn dữ liệu sống là dòng cuối: GC chạy liên tục, bị chặn ở khoảng 50% CPU để chương trình vẫn tiến lên được. Và trần này không tính bộ nhớ từ `cgo` hay `mmap`.
+
+## Làm sao giảm chi phí GC?
+
+**Trả lời ngắn.** Cấp phát ít hơn. Theo thứ tự tốn công:
+
+1. **Đo trước.** `-benchmem` cho số lần cấp phát mỗi thao tác, và heap profile chỉ ra chúng đến từ đâu ([Benchmarking and profiling](/blog/go-benchmarking-and-profiling/)).
+2. **Cấp phát trước** cho slice và map đã biết kích thước.
+3. **Tái sử dụng** buffer; `sync.Pool` giúp được với vật lớn, sống ngắn.
+4. **Giữ ít con trỏ hơn** trong cấu trúc lớn sống lâu: slice giá trị là noscan, slice con trỏ thì bị quét.
+5. **Tránh bọc vào `any` không cần thiết** ở đường nóng.
+
+```go
+var s []int
+for i := 0; i < 1000; i++ {
+	s = append(s, i) // grows by copying, again and again
+}
+// versus
+s = make([]int, 0, 1000)
+```
+
+<TerminalOutput command="go test -bench=Append -benchmem" label="Go 1.27.1 · Apple M2" caption="Cùng một vòng lặp, bản cấp phát trước đứng đầu. Mỗi bản chạy hai lần; thời gian lệch nhau một chút giữa các lần.">
+```text
+BenchmarkAppendPrealloc-8    129451     8625 ns/op     8192 B/op     1 allocs/op
+BenchmarkAppendGrow-8         56013    25387 ns/op    25208 B/op    12 allocs/op
+```
+</TerminalOutput>
+
+**Cái bẫy.** `sync.Pool` không phải cache. GC có thể làm rỗng nó ở bất kỳ chu kỳ nào, vật trong pool phải được reset trước khi trả lại, và với vật nhỏ thì pool có thể tốn hơn cấp phát. Hãy profile, đổi một thứ, rồi đo lại ([When to optimize](/blog/go-optimization-when-and-how/)).
+
+## False sharing là gì, và thứ tự trường của struct có quan trọng không?
+
+**Trả lời ngắn.** CPU chuyển bộ nhớ theo **cache line**: 64 byte trên hầu hết máy x86, 128 trên Apple M-series. Nếu hai goroutine trên hai core ghi hai biến khác nhau nằm cùng một line, mỗi lần ghi làm bản sao của core kia mất hiệu lực. Không có data race, chỉ có chậm. Cách sửa là để các biến nóng ở các line riêng (đệm), hoặc để mỗi goroutine đếm cục bộ rồi cộng kết quả ở cuối.
+
+```go
+type shared struct {
+	a atomic.Int64
+	b atomic.Int64 // same cache line as a
+}
+
+type apart struct {
+	a atomic.Int64
+	_ [120]byte // keeps b on another line
+	b atomic.Int64
+}
+```
+
+<GoP16CacheLineFalseSharing />
+
+<TerminalOutput command="go test -bench=. -count=4" label="Go 1.27.1 · Apple M2" caption="Hai goroutine, mỗi goroutine một triệu lần cộng atomic. Bốn lần chạy mỗi bản: 49,7 đến 52,0 ms cho shared, 26,8 đến 32,7 ms cho apart, khoảng 1,7 lần. Mức chênh phụ thuộc CPU, nên hãy đo trên máy của bạn.">
+```text
+BenchmarkSameLine-8     56    51798314 ns/op
+BenchmarkApart-8       100    32730122 ns/op
+```
+</TerminalOutput>
+
+**Thứ tự trường** là nửa thứ hai của câu hỏi. Go giữ nguyên thứ tự bạn khai báo và căn mỗi trường theo kích thước của nó, chèn thêm byte đệm. Đặt trường lớn nhất lên đầu thì hết khoảng trống:
+
+```go
+type loose struct {
+	a bool
+	b int64
+	c bool
+}
+
+type packed struct {
+	b int64
+	a bool
+	c bool
+}
+```
+
+<TerminalOutput command="go run main.go" label="Go 1.27.1 · Apple M2" caption="unsafe.Sizeof của loose và packed.">
+```text
+loose:  24
+packed: 16
+```
+</TerminalOutput>
+
+<GoP16StructPadding />
+
+**Cái bẫy.** Đệm và sắp xếp lại có ý nghĩa với struct tồn tại hàng triệu cái trong một slice, hoặc với bộ đếm thật sự nóng. Với struct cấu hình chỉ tạo một lần thì chỉ làm code khó đọc. Analyzer `fieldalignment` tìm ra các ứng viên; profile cho biết có đáng không ([When to optimize](/blog/go-optimization-when-and-how/)).
+
+## Tại sao dịch vụ Go trong container bị throttle?
+
+**Trả lời ngắn.** Giới hạn CPU của Kubernetes (`limits.cpu`) trở thành một hạn ngạch CFS của Linux: ngân sách thời gian CPU cho mỗi chu kỳ 100 ms. Giới hạn 2 CPU là 200 ms mỗi chu kỳ. Khi mọi thread của tiến trình cộng lại tiêu hết ngân sách, kernel tạm dừng tất cả chúng đến chu kỳ sau. Đó là **throttling**: không lỗi, không crash, chỉ có độ trễ. Nếu `GOMAXPROCS` bằng số core của máy, giới hạn 2 CPU trên máy 6 core cho 6 thread đốt hết 200 ms trong khoảng 33 ms rồi chờ phần còn lại của chu kỳ.
+
+<GoP14CfsWindow />
+
+Từ Go 1.25, runtime đọc giới hạn CPU của cgroup trên Linux và dùng nó làm `GOMAXPROCS` mặc định khi nó thấp hơn số CPU; giá trị tiếp tục được cập nhật nếu giới hạn đổi. Tài liệu Go 1.27 nói y như vậy, và tôi đã kiểm tra trong container trên máy 6 CPU:
+
+```go
+b, _ := os.ReadFile("/sys/fs/cgroup/cpu.max")
+fmt.Println("cpu.max:", strings.TrimSpace(string(b)))
+fmt.Println("NumCPU:", runtime.NumCPU(), "GOMAXPROCS:", runtime.GOMAXPROCS(0))
+```
+
+| Cấu hình container | `cpu.max` | `GOMAXPROCS` |
+|---|---|---|
+| giới hạn 2, `go 1.27` trong `go.mod` | `200000 100000` | 2 |
+| giới hạn 1,5 | `150000 100000` | 2 (làm tròn lên) |
+| giới hạn 0,5 | `50000 100000` | 2 (tối thiểu là 2) |
+| giới hạn 2, `go 1.24` trong `go.mod` | `200000 100000` | 6 |
+| giới hạn 2, đặt `GOMAXPROCS=6` | `200000 100000` | 6 |
+
+Sau đó tôi đốt CPU trên mọi P trong 3 giây ở cùng container và đọc `cpu.stat`:
+
+| Lần chạy (giới hạn 2, máy 6 CPU) | `GOMAXPROCS` | Chu kỳ bị throttle | Độ trễ tệ nhất khi dậy từ ngủ 1 ms |
+|---|---|---|---|
+| mặc định, lần 1 | 2 | 6 trên 32 | 40 ms |
+| mặc định, lần 2 | 2 | 2 trên 31 | 53 ms |
+| `GOMAXPROCS=6`, lần 1 | 6 | 30 trên 32 | 98 ms |
+| `GOMAXPROCS=6`, lần 2 | 6 | 30 trên 32 | 105 ms |
+
+**Các cái bẫy.** Mặc định mới cần hai điều kiện: dòng `go` trong `go.mod` là 1.25 trở lên (toolchain mới với dòng `go` cũ vẫn giữ hành vi cũ) và không đặt `GOMAXPROCS` bằng biến môi trường hay bằng code. Với Go cũ hơn, cách sửa là gói `go.uber.org/automaxprocs`. Và dù mặc định đã đúng, chương trình vẫn bị throttle ở vài chu kỳ, vì GC và các thread khác của runtime cũng tiêu hạn ngạch; giới hạn CPU có thể làm hại cả một dịch vụ Go viết tốt. Throttle không hiện ra thành CPU cao: hãy nhìn `container_cpu_cfs_throttled_seconds_total` cạnh độ trễ p99.
+
+## Cần nhớ
+
+| Ý | Một dòng |
+|---|---|
+| GMP | G là goroutine, M là thread hệ điều hành, P là bộ xử lý logic có hàng đợi cục bộ; M cần một P mới chạy được code Go. |
+| `GOMAXPROCS` | Số P: bao nhiêu goroutine chạy code Go cùng một lúc. |
+| Bị chặn | Chờ mạng thì vào netpoller; syscall chặn giao P của nó cho thread khác. |
+| Preemption | Goroutine chạy khoảng 10 ms bị ngắt bằng tín hiệu (Go 1.14+); nó vẫn đốt một P. |
+| Stack goroutine | Bắt đầu gần 2 KB, tăng bằng cách chép sang stack lớn hơn; quá 1 GB là fatal error, không phải panic. |
+| Escape analysis | Con trỏ chia xuống thì ở stack; trả lên, bọc vào interface hay lưu chỗ sống lâu hơn thì thoát. Kiểm tra bằng `-gcflags=-m`. |
+| Allocator | `mcache` mỗi P (không khóa), rồi `mcentral`, rồi `mheap`; span scan và noscan. |
+| GC | Mark and sweep đồng thời ba màu, pause ngắn, write barrier khi mark, mark assist cho bên cấp phát nhanh. |
+| `GOGC` | Mục tiêu heap là live nhân (1 + GOGC/100); cao hơn thì ít chu kỳ hơn và tốn bộ nhớ hơn. |
+| `GOMEMLIMIT` | Trần mềm cho bộ nhớ runtime; thấp hơn lượng dữ liệu sống thì GC bị thrash. |
+| False sharing | Các biến khác nhau trong một cache line, bị ghi từ các core khác nhau, làm chậm nhau. |
+| Thứ tự trường | Trường lớn nhất lên đầu thì hết byte đệm; quan trọng với hàng triệu struct, không với một cái. |
+| CFS throttling | Giới hạn CPU là hạn ngạch mỗi 100 ms; số thread chạy nhiều hơn giới hạn thì có chu kỳ bị dừng. |
+
+**Quy tắc ngón tay cái**
+
+- Hỏi trình biên dịch biến nằm ở đâu (`-gcflags=-m`) thay vì đoán.
+- Chi phí GC theo con trỏ còn sống và tốc độ cấp phát, không theo thời gian pause: cấp phát ít trước, tinh chỉnh sau.
+- Đừng đặt `GOGC=off` mà thiếu `GOMEMLIMIT`, và giữ trần thấp hơn giới hạn của container.
+- Số worker nặng CPU đặt gần `GOMAXPROCS`; số worker nặng I/O chọn theo giới hạn phía hạ nguồn.
+- Chỉ đệm hay sắp xếp lại thứ mà profile chỉ ra.
+- Trong Kubernetes hãy dùng dòng `go` từ 1.25 trở lên, và theo dõi chỉ số throttle chứ không chỉ mức dùng CPU.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Giải thích bộ lập lịch GMP. Chuyện gì xảy ra khi goroutine gọi một lời gọi chặn?" label="Gợi ý trả lời">
+- Định nghĩa ba chữ cái và quy tắc M cần một P mới chạy được code Go, nên `GOMAXPROCS` chặn trên mức song song. Nhắc hàng đợi cục bộ, hàng đợi toàn cục và work stealing.
+- Tách trường hợp chặn theo loại: chờ mạng thì goroutine vào netpoller và thread chạy goroutine khác; syscall chặn hay lời gọi `cgo` giữ thread lại và runtime giao P cho thread khác.
+- Thêm preemption: goroutine chạy khoảng 10 ms bị ngắt bằng tín hiệu từ Go 1.14, nên một vòng lặp chặt không đóng băng được các goroutine khác.
+</InterviewQ>
+
+<InterviewQ q="Go quyết định một biến nằm trên stack hay heap thế nào, và bạn kiểm tra ra sao?" label="Gợi ý trả lời">
+- Escape analysis lúc biên dịch: biến ở lại stack nếu không con trỏ nào tới nó sống lâu hơn hàm.
+- Kể các nguyên nhân: trả con trỏ, lưu vào biến toàn cục hay channel, bọc vào interface, closure sống lâu hơn lời gọi, `make` có kích thước không phải hằng số.
+- Nói cách kiểm tra: `go build -gcflags=-m`, rồi xác nhận bằng `-benchmem` rằng số lần cấp phát mỗi thao tác thật sự đổi.
+</InterviewQ>
+
+<InterviewQ q="Garbage collector của Go hoạt động thế nào?" label="Gợi ý trả lời">
+- Mark and sweep đồng thời ba màu; không theo thế hệ, không dồn bộ nhớ. Hai lần dừng toàn bộ rất ngắn, việc mark chạy trên khoảng 25% số P.
+- Giải thích write barrier: nó giữ cho bộ thu gom không bỏ sót đối tượng còn sống khi chương trình dời con trỏ trong lúc mark. Thêm mark assist cho goroutine cấp phát quá nhanh.
+- Nói chi phí nằm ở đâu: CPU để mark các con trỏ còn sống, nên cấp phát ít và giữ ít con trỏ giúp nhiều hơn là chỉnh pause.
+</InterviewQ>
+
+<InterviewQ q="Một dịch vụ có GC chiếm nhiều CPU và độ trễ giật. Bạn làm gì, và GOGC với GOMEMLIMIT thay đổi điều gì?" label="Gợi ý trả lời">
+- Đo trước: `GODEBUG=gctrace=1` cho tốc độ chu kỳ và cỡ heap, heap profile cho biết ai cấp phát.
+- Giảm cấp phát (cấp trước, tái dùng buffer, ít con trỏ, không bọc `any` thừa), rồi mới tinh chỉnh: `GOGC` cao hơn đổi bộ nhớ lấy ít chu kỳ hơn.
+- Đi kèm `GOMEMLIMIT` thấp hơn giới hạn container; cảnh báo `GOGC=off` thiếu trần và trần thấp hơn heap sống.
+</InterviewQ>
+
+<InterviewQ q="Một dịch vụ Go trong Kubernetes có CPU trung bình thấp nhưng p99 cao. Có thể là gì?" label="Gợi ý trả lời">
+- CFS throttling: giới hạn CPU là hạn ngạch mỗi 100 ms, và số thread sẵn sàng chạy nhiều hơn giới hạn thì tất cả bị dừng đến chu kỳ sau.
+- So `GOMAXPROCS` với giới hạn: Go 1.25+ chỉ theo giới hạn khi dòng `go` trong `go.mod` là 1.25 trở lên và `GOMAXPROCS` chưa được đặt; Go cũ cần `automaxprocs`.
+- Xác nhận bằng `container_cpu_cfs_throttled_seconds_total`; các lựa chọn là nâng giới hạn, bỏ giới hạn chỉ giữ request, hoặc giảm `GOMAXPROCS`.
+</InterviewQ>
+
+</Vi>
