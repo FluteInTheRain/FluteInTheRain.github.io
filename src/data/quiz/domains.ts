@@ -113,6 +113,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-errors-defer-panic': 'code',
   'go-testing-table-tests': 'code',
   'go-goroutines-channels-select': 'interview',
+  'go-benchmarking-and-profiling': 'interview',
   'go-context-timeouts-mutexes': 'code',
   'go-concurrency-patterns-worker-pools-pipelines': 'code',
   'go-http-service-net-http-json-middleware': 'code',
@@ -179,6 +180,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'go-errors-defer-panic': 'v2', // 20 questions
   'go-testing-table-tests': 'v2', // 20 questions
   'go-goroutines-channels-select': 'v2', // 25 questions
+  'go-benchmarking-and-profiling': 'v2', // 25 questions
   'go-context-timeouts-mutexes': 'v2', // 20 questions
   'go-concurrency-patterns-worker-pools-pipelines': 'v2', // 20 questions
   'go-http-service-net-http-json-middleware': 'v2', // 20 questions
