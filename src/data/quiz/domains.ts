@@ -106,7 +106,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'macro-industry-what-moves-stock-prices': 'human',
   'margin-trading-risks-beginner-psychology': 'human',
   'portfolio-dca-first-investment-plan': 'human',
-  'go-first-program-modules-packages': 'code',
+  'go-first-program-modules-packages': 'interview',
   'go-variables-types-pointers-functions': 'code',
   'go-slices-maps-strings': 'code',
   'go-structs-methods-interfaces': 'code',
