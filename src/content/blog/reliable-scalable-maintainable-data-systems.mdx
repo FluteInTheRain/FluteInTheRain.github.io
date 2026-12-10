@@ -94,11 +94,11 @@ At 300,000 reads a second this melts the database: the buffer pool thrashes, dis
 />
 
 ### 2. Fan-out on write: precompute each inbox
-Twitter moved the work to write time. Each user has a cache (a Redis list of tweet IDs) that works as a mailbox. A read becomes one lookup, `LRANGE timeline:user_12345 0 50`, in under 2 ms. A post means workers copy the tweet ID into every follower's mailbox.
+Twitter moved the work to write time. Each user has a cache (a Redis list of tweet IDs) that works as a mailbox. A read becomes one cheap lookup, `LRANGE timeline:user_12345 0 50`. A post means workers copy the tweet ID into every follower's mailbox.
 
 <NfrMailboxSteps />
 
-The catch is skew. An ordinary account with 200 followers costs 200 writes. An account with 30,000,000 followers costs 30,000,000 writes per tweet. During events such as the 2010 World Cup, the fan-out workers fell minutes behind and the site kept showing the "Fail Whale" error page.
+The catch is skew. An ordinary account with 200 followers costs 200 writes. An account with 30,000,000 followers costs 30,000,000 writes per tweet. Celebrity tweets left the fan-out workers far behind, so followers saw them late.
 
 <AnimatedFlow 
   preset="twitter-fanout" 
@@ -141,7 +141,7 @@ Percentiles cannot be averaged: the mean of ten servers' p99 values is not the p
 <NfrSortedRequests />
 
 ### Why Amazon cares about p99.9
-In the Dynamo paper, Amazon engineers set their service targets at p99.9, not at the median. Amazon observed that 100ms of extra latency cut sales by about 1%, and the customers in the tail were not random: the slowest requests belong to those with the most data, such as a shopper with 200 items in the cart, who are often the highest spenders. Ignoring the tail hurts the best customers first.
+In the Dynamo paper, Amazon engineers set their service targets at p99.9, not at the median. The customers in the tail are not random: the slowest requests belong to those with the most data, such as a shopper with 200 items in the cart, who are often the highest spenders. Ignoring the tail hurts the best customers first.
 
 <NfrBigCart />
 
@@ -174,7 +174,7 @@ Not by making every server perfectly predictable. A **hedged request** sends a d
 <NfrHedgedRequest />
 
 ### Real case: hedged requests on a 100-server BigTable read
-Dean and Barroso measured a Google benchmark that reads 1,000 keys from a BigTable table spread over 100 servers, so the slowest server decides the answer time. After 10ms without an answer, the client sends the same request to a second replica and takes the first reply. This cut the 99.9th-percentile time to fetch all 1,000 values from 1,800ms to 74ms for only 2% more requests. It works because delay usually comes from interference around one server (a queue, a pause), not from the request itself, so a second server is very likely fine.
+Dean and Barroso measured a Google benchmark that reads 1,000 keys from a BigTable table spread over 100 servers, so the slowest server decides the answer time. After 10ms without an answer, the client sends the same request to a second replica and takes the first reply. This cut the 99.9th-percentile time to fetch all 1,000 values from 1,800ms to 74ms for only 2% more requests. It works because delay usually comes from interference around one server (a queue, a pause), not from the request itself, so a second server is very likely fine. It does not help when the slowness is in the request itself (a huge key range, a bad query), because the second replica is slow too. Hedging after the p95 time keeps the extra load small, but a cluster already near capacity cannot afford many duplicates.
 
 <NfrBigtableRead />
 
@@ -249,7 +249,7 @@ Requirements keep moving, so use loose coupling, clean API contracts and encodin
 | SLO | A target on a percentile, for example p99.9 under 300ms |
 | Tail amplification | A page waits for N calls; chance of a slow page is 1 - (1 - p)^N |
 | Scale up / scale out | A bigger machine vs. more machines; stateful systems need partitioning and replication to scale out |
-| Hedged / tied request | Duplicate a slow request to a second replica; tied ones cancel each other |
+| Hedged / tied request | Hedged: duplicate a slow request to a second replica. Tied: send to two replicas, the one that starts first cancels the other |
 | Fault vs. failure | One part misbehaves vs. the whole service stops for users |
 | Thundering herd | Many requests hit the backend together, for example when a hot cache entry expires |
 | Cascading failure | An overloaded node fails, its traffic overloads the next one |
@@ -267,11 +267,11 @@ Requirements keep moving, so use loose coupling, clean API contracts and encodin
 
 ## Check yourself
 
-1. Why did fan-out on write work for most accounts but break for celebrities, and how does the hybrid fix it? ([Fan-out on write](#2-fan-out-on-write-precompute-each-inbox))
+1. Why did fan-out on write work for most accounts but break for celebrities, and how does the hybrid fix it? ([The hybrid](#3-the-hybrid-that-runs-in-production))
 2. A page calls 50 backends that are each slow on 1% of calls. What share of pages is slow, and what does that say about each backend's target? ([Dean and Barroso](#dean-and-barroso-fan-out-makes-the-tail-worse))
 3. Why did Amazon set its targets at p99.9, and who sits in that tail? ([Why Amazon cares about p99.9](#why-amazon-cares-about-p999))
 4. Why can a hedged request cut the tail for 2% more load, and when does it not help? ([Hedged requests](#real-case-hedged-requests-on-a-100-server-bigtable-read))
-5. Why do three replicas not protect you from a bad software update, and what does? ([Three places faults come from](#three-places-faults-come-from))
+5. Why do three replicas not protect you from a bad software update, and what does? ([Designing for human error](#designing-for-human-error))
 
 ## Asked in interviews
 
@@ -325,7 +325,7 @@ Ngoài tính năng, một hệ thống được đánh giá bằng ba thứ: **�
 
 ## Timeline mạng xã hội và bài toán fan-out
 
-Mở rộng bắt đầu từ việc gọi tên cho tải. Home timeline của Twitter là ví dụ kinh điển, với hai thao tác: đăng tweet (khoảng 5,000 mỗi giây trung bình, đỉnh hơn 12,000) và đọc home timeline (khoảng 300,000 mỗi giây). Lượt đọc nhiều hơn lượt ghi hơn 50 lần. Những con số như vậy (số request mỗi giây, tỉ lệ đọc/ghi, số follower mỗi người) là các tham số tải (load parameters); một thiết kế chỉ tốt hay xấu với một bộ tham số cụ thể. Hệ thống batch quan tâm throughput (bản ghi mỗi giây); dịch vụ online quan tâm response time, tức thứ client nhìn thấy: thời gian xử lý cộng hàng đợi và độ trễ mạng. Để thêm công suất bạn có thể chuyển sang máy lớn hơn (scale up) hoặc rải việc ra nhiều máy hơn (scale out). Service không giữ trạng thái dễ scale out; hệ thống dữ liệu có trạng thái cần partitioning và replication.
+Muốn mở rộng, trước hết phải biết hệ thống đang chịu tải gì. Home timeline của Twitter là ví dụ kinh điển, với hai thao tác: đăng tweet (khoảng 5,000 mỗi giây trung bình, đỉnh hơn 12,000) và đọc home timeline (khoảng 300,000 mỗi giây). Lượt đọc nhiều hơn lượt ghi hơn 50 lần. Những con số như vậy (số request mỗi giây, tỉ lệ đọc/ghi, số follower mỗi người) là các tham số tải (load parameters); một thiết kế chỉ tốt hay xấu với một bộ tham số cụ thể. Hệ thống batch quan tâm throughput (bản ghi mỗi giây); dịch vụ online quan tâm response time, tức thứ client nhìn thấy: thời gian xử lý cộng hàng đợi và độ trễ mạng. Để thêm công suất bạn có thể chuyển sang máy lớn hơn (scale up) hoặc rải việc ra nhiều máy hơn (scale out). Service không giữ trạng thái dễ scale out; hệ thống dữ liệu có trạng thái cần partitioning và replication.
 
 <NfrReadWriteRatio />
 
@@ -352,11 +352,11 @@ LIMIT 800;
 />
 
 ### 2. Fan-out on write: tính sẵn hộp thư cho từng người
-Twitter chuyển việc nặng sang lúc ghi. Mỗi người có một cache (một Redis list chứa ID tweet) đóng vai hộp thư. Đọc chỉ còn một lần tra, `LRANGE timeline:user_12345 0 50`, dưới 2 ms. Đăng bài nghĩa là các worker chép ID tweet vào hộp thư của từng follower.
+Twitter chuyển việc nặng sang lúc ghi. Mỗi người có một cache (một Redis list chứa ID tweet) đóng vai hộp thư. Đọc chỉ còn một lần tra rẻ, `LRANGE timeline:user_12345 0 50`. Đăng bài nghĩa là các worker chép ID tweet vào hộp thư của từng follower.
 
 <NfrMailboxSteps />
 
-Cái bẫy là sự lệch. Tài khoản thường có 200 follower tốn 200 lần ghi. Tài khoản có 30,000,000 follower tốn 30,000,000 lần ghi cho mỗi tweet. Trong các sự kiện như World Cup 2010, các worker fan-out chậm hàng phút và trang web liên tục hiện trang lỗi "Fail Whale".
+Cái bẫy là sự lệch. Tài khoản thường có 200 follower tốn 200 lần ghi. Tài khoản có 30,000,000 follower tốn 30,000,000 lần ghi cho mỗi tweet. Tweet của người nổi tiếng làm các worker fan-out tụt lại rất xa, nên follower thấy chúng muộn.
 
 <AnimatedFlow 
   preset="twitter-fanout" 
@@ -399,7 +399,7 @@ Không lấy trung bình các phân vị được: trung bình p99 của mười
 <NfrSortedRequests />
 
 ### Vì sao Amazon quan tâm tới p99.9
-Trong bài báo Dynamo, kỹ sư Amazon đặt mục tiêu dịch vụ ở p99.9 chứ không phải trung vị. Amazon quan sát thấy thêm 100ms độ trễ làm doanh số giảm khoảng 1%, và khách hàng ở phần đuôi không ngẫu nhiên: các request chậm nhất thuộc về người có nhiều dữ liệu nhất, như người mua có 200 món trong giỏ, thường là người chi nhiều nhất. Bỏ qua phần đuôi là làm tổn thương khách tốt nhất trước.
+Trong bài báo Dynamo, kỹ sư Amazon đặt mục tiêu dịch vụ ở p99.9 chứ không phải trung vị. Khách hàng ở phần đuôi không ngẫu nhiên: các request chậm nhất thuộc về người có nhiều dữ liệu nhất, như người mua có 200 món trong giỏ, thường là người chi nhiều nhất. Bỏ qua phần đuôi là làm tổn thương khách tốt nhất trước.
 
 <NfrBigCart />
 
@@ -432,7 +432,7 @@ Không phải bằng cách ép mọi server hoàn toàn dự đoán được. **
 <NfrHedgedRequest />
 
 ### Ca thực tế: hedged request khi đọc BigTable trên 100 server
-Dean và Barroso đo một benchmark của Google đọc 1,000 key từ một bảng BigTable rải trên 100 server, nên server chậm nhất quyết định thời gian trả lời. Sau 10ms chưa có trả lời, client gửi cùng request sang replica thứ hai và lấy câu trả lời đến trước. Cách này giảm thời gian phân vị 99.9 để lấy đủ 1,000 giá trị từ 1,800ms xuống 74ms, chỉ tốn thêm 2% request. Nó hiệu quả vì độ trễ thường do nhiễu quanh một server (hàng đợi, một nhịp dừng) chứ không do chính request, nên server thứ hai rất có thể bình thường.
+Dean và Barroso đo một benchmark của Google đọc 1,000 key từ một bảng BigTable rải trên 100 server, nên server chậm nhất quyết định thời gian trả lời. Sau 10ms chưa có trả lời, client gửi cùng request sang replica thứ hai và lấy câu trả lời đến trước. Cách này giảm thời gian phân vị 99.9 để lấy đủ 1,000 giá trị từ 1,800ms xuống 74ms, chỉ tốn thêm 2% request. Nó hiệu quả vì độ trễ thường do nhiễu quanh một server (hàng đợi, một nhịp dừng) chứ không do chính request, nên server thứ hai rất có thể bình thường. Nó không giúp khi chậm là do chính request (một dải key khổng lồ, một câu truy vấn tệ), vì replica thứ hai cũng chậm. Hedge sau mốc p95 giữ tải thêm ở mức nhỏ, nhưng cụm đã gần hết công suất thì không chịu nổi nhiều bản sao.
 
 <NfrBigtableRead />
 
@@ -466,7 +466,7 @@ Cascade là cái làm nhiều người bất ngờ, vì mỗi bước nhìn đ�
 - **Sandbox** để người vận hành thử nghiệm mà không ảnh hưởng người dùng.
 - **Canary rollout**: phát hành cho 1%, rồi 10%, rồi 100% trong khi bộ giám sát tự động theo dõi tỉ lệ lỗi.
 - **Rollback nhanh và tự động** khi chỉ số xấu đi, không chờ tìm ra nguyên nhân gốc.
-- **Chaos engineering**: Chaos Monkey của Netflix giết instance ngẫu nhiên trong giờ làm việc, để khả năng tự chữa lành được chứng minh trước khi thảm họa thật xảy ra.
+- **Chaos engineering**: Chaos Monkey của Netflix giết instance ngẫu nhiên trong giờ làm việc, để hệ thống chứng tỏ khả năng tự phục hồi trước khi sự cố thật xảy ra.
 
 <NfrSafetyNet />
 
@@ -507,7 +507,7 @@ Yêu cầu luôn thay đổi, nên dùng loose coupling, hợp đồng API rõ r
 | SLO | Mục tiêu đặt trên một phân vị, ví dụ p99.9 dưới 300ms |
 | Tail amplification | Trang chờ N lần gọi; xác suất trang chậm là 1 - (1 - p)^N |
 | Scale up / scale out | Máy lớn hơn vs. nhiều máy hơn; hệ thống có trạng thái cần partitioning và replication để scale out |
-| Hedged / tied request | Nhân đôi request chậm sang replica thứ hai; tied thì huỷ lẫn nhau |
+| Hedged / tied request | Hedged: nhân đôi request chậm sang replica thứ hai. Tied: gửi tới hai replica, replica nào bắt đầu chạy trước thì huỷ replica kia |
 | Fault vs. failure | Một bộ phận lỗi vs. cả dịch vụ ngừng phục vụ người dùng |
 | Thundering herd | Nhiều request đổ vào backend cùng lúc, ví dụ khi một mục cache nóng hết hạn |
 | Cascading failure | Một node quá tải sập, traffic của nó làm node kế tiếp quá tải |
@@ -525,11 +525,11 @@ Yêu cầu luôn thay đổi, nên dùng loose coupling, hợp đồng API rõ r
 
 ## Tự ôn
 
-1. Vì sao fan-out on write chạy tốt với đa số tài khoản nhưng vỡ với người nổi tiếng, và hybrid sửa ra sao? ([Fan-out on write](#2-fan-out-on-write-tính-sẵn-hộp-thư-cho-từng-người))
+1. Vì sao fan-out on write chạy tốt với đa số tài khoản nhưng vỡ với người nổi tiếng, và hybrid sửa ra sao? ([Kiểu lai](#3-kiểu-lai-hybrid-chạy-thật-trên-production))
 2. Một trang gọi 50 backend, mỗi cái chậm ở 1% số lần gọi. Bao nhiêu phần trăm trang bị chậm, và điều đó nói gì về mục tiêu của từng backend? ([Dean và Barroso](#dean-và-barroso-fan-out-làm-độ-trễ-đuôi-tệ-hơn))
 3. Vì sao Amazon đặt mục tiêu ở p99.9, và ai nằm ở phần đuôi đó? ([Vì sao Amazon quan tâm tới p99.9](#vì-sao-amazon-quan-tâm-tới-p999))
 4. Vì sao hedged request cắt được phần đuôi với thêm 2% tải, và khi nào nó không giúp? ([Hedged request](#ca-thực-tế-hedged-request-khi-đọc-bigtable-trên-100-server))
-5. Vì sao ba replica không bảo vệ được bạn trước một bản cập nhật phần mềm xấu, và cái gì bảo vệ được? ([Lỗi đến từ ba nguồn](#lỗi-đến-từ-ba-nguồn))
+5. Vì sao ba replica không bảo vệ được bạn trước một bản cập nhật phần mềm xấu, và cái gì bảo vệ được? ([Thiết kế để chịu được lỗi do người](#thiết-kế-để-chịu-được-lỗi-do-người))
 
 ## Câu hỏi phỏng vấn
 
