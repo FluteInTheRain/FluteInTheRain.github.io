@@ -216,7 +216,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'trade-offs-in-data-systems-architecture': 2,
   'reliable-scalable-maintainable-data-systems': 2,
   'data-models-and-query-languages': 2,
-  'storage-engines-logs-lsm-btree-columns': 2,
+  'storage-engines-logs-lsm-btree-columns': 3,
   'replication-when-copies-disagree': 3, // condensed for interviews, 2026-12-10
   'sharding-keys-ranges-hashes-hot-spots': 2,
   'transactions-acid-isolation-anomalies-serializability': 2,
@@ -252,7 +252,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
 // Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
-export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree']);
+export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'storage-engines-logs-lsm-btree-columns']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
