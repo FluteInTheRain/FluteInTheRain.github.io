@@ -221,7 +221,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'sharding-keys-ranges-hashes-hot-spots': 2,
   'transactions-acid-isolation-anomalies-serializability': 2,
   'trouble-with-distributed-systems-networks-clocks-fencing': 2,
-  'consistency-consensus-linearizability-logical-clocks-raft': 2,
+  'consistency-consensus-linearizability-logical-clocks-raft': 3, // condensed for interviews, 2026-12-10
   'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 2,
   'stream-processing-event-logs-cdc-windows-joins': 2,
   'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 2,
@@ -252,7 +252,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
 // Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
-export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree']);
+export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'consistency-consensus-linearizability-logical-clocks-raft']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
