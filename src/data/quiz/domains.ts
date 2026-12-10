@@ -249,5 +249,9 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'arch-characteristics-defining-and-finding': 2,
 };
 
+// DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
+// Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
+export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>([]);
+
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
