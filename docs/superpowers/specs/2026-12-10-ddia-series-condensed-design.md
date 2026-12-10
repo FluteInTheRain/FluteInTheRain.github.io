@@ -130,7 +130,7 @@ Quiz: Khang rejected the Go-style 25 interview questions; keep 40 with situation
 - Re-pointing the `ref` of kept questions to surviving headings is part of each post's work.
 - The new interview sets stay under the `QUIZ_APPLIED` "does not cite the post" test; no exemption.
 - The "not from the book" rule has no script: the owning agent and the reviewer check it by hand against the book's
-  examples (the book skill at `.claude/skills` / `book-to-skill` output if present, otherwise the post's `sources`).
+  examples, using the post's `sources` and what they know of the book (no DDIA book skill exists on this machine, checked 2026-12-10).
 - The "Now" column was measured with `scripts/go/prose-words.ts` on 2026-12-10.
 
 ## Left to the builder
