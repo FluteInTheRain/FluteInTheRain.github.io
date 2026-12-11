@@ -131,7 +131,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-characteristics-defining-and-finding': 'v2', // 20 questions
   'arch-fitness-functions-governance': 'v2', // 20 questions
   'arch-quantum-scope': 'v2', // 20 questions
-  'arch-component-based-thinking': 'v2', // 20 questions
+  'arch-component-based-thinking': 'v2', // 25 questions
   'arch-monolith-or-distributed': 'v2', // 20 questions
   'arch-layered-and-modular-monolith': 'v2', // 20 questions
   'arch-pipeline-and-microkernel': 'v2', // 20 questions
