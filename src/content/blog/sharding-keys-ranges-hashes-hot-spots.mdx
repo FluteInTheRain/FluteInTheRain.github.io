@@ -1,8 +1,8 @@
 ---
 title: "Sharding"
 title_vi: "Chia shard"
-description: "Notion's 480 Postgres shards, Discord's hot channels, and Slack's Vitess move: how to split data across nodes without melting one shard or losing your indexes."
-description_vi: "Notion chia 480 shard Postgres, Discord vật lộn vì kênh chat làm nghẽn cả cụm, Slack chuyển qua Vitess: cách chia dữ liệu qua nhiều máy mà vẫn giữ hiệu năng và index."
+description: "Notion's 480 Postgres shards and Discord's hot channels: how to split data across nodes without melting one shard, breaking a resize or losing your indexes."
+description_vi: "Notion chia 480 shard Postgres, Discord vật lộn vì kênh chat làm nghẽn cả cụm: cách chia dữ liệu qua nhiều máy mà không nghẽn một shard, không vỡ khi đổi cỡ cụm và không mất index."
 date: 2026-11-19
 category: "database"
 tags: ["database", "sharding", "partitioning", "consistent-hashing", "secondary-indexes", "ddia"]
@@ -13,9 +13,7 @@ sources:
   - { title: "Designing Data-Intensive Applications, 2nd Edition", author: "Martin Kleppmann & Chris Riccomini", chapters: "Ch. 7", url: "https://dataintensive.net/" }
   - { title: "Herding elephants: Lessons learned from sharding Postgres at Notion", author: "Garrett Fidalgo (Notion)", url: "https://www.notion.com/blog/sharding-postgres-at-notion" }
   - { title: "The Great Re-shard: adding Postgres capacity (again) with zero downtime", author: "Notion Engineering", url: "https://www.notion.com/blog/the-great-re-shard" }
-  - { title: "Scaling Datastores at Slack with Vitess", author: "Arka Ganguli, Guido Iaquinti, Maggie Zhou, and Rafael Chacón (Slack)", url: "https://slack.engineering/scaling-datastores-at-slack-with-vitess/" }
   - { title: "How Discord Stores Trillions of Messages", author: "Bo Ingram (Discord)", url: "https://discord.com/blog/how-discord-stores-trillions-of-messages" }
-  - { title: "Scaling services with Shard Manager", author: "Gerald Guo & Thawan Kooburat (Meta)", url: "https://engineering.fb.com/2020/08/24/production-engineering/scaling-services-with-shard-manager/" }
   - { title: "Reducing the Scope of Impact with Cell-Based Architecture", author: "Robisson Oliveira (AWS Well-Architected)", url: "https://docs.aws.amazon.com/wellarchitected/latest/reducing-scope-of-impact-with-cell-based-architecture/welcome.html" }
   - { title: "Amazon DynamoDB: A Scalable, Predictably Performant, and Fully Managed NoSQL Database Service", author: "Mostafa Elhemali et al. (AWS / USENIX ATC '22)", url: "https://www.usenix.org/conference/atc22/presentation/elhemali" }
   - { title: "Distribution Layer — CockroachDB Architecture Docs", author: "Cockroach Labs", url: "https://docs.cockroachlabs.com/docs/stable/architecture/distribution-layer" }
@@ -23,7 +21,6 @@ sources:
 ---
 
 import Callout from '../../components/mdx/Callout.astro';
-import Concepts from '../../components/mdx/Concepts.astro';
 import En from '../../components/mdx/En.astro';
 import Figure from '../../components/mdx/Figure.astro';
 import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
@@ -35,7 +32,6 @@ import ShardingKeyRangeVsHash from '../../components/mdx/ShardingKeyRangeVsHash.
 import ShardingLocalVsGlobalIndex from '../../components/mdx/ShardingLocalVsGlobalIndex.astro';
 import ShardingRebalance from '../../components/mdx/ShardingRebalance.astro';
 import heroImg from '../../assets/blog/sharding-keys-ranges-hashes-hot-spots/hero.jpg';
-import notionCpu from '../../assets/blog/sharding-keys-ranges-hashes-hot-spots/notion-cpu-saturation.png';
 import notionSchemas from '../../assets/blog/sharding-keys-ranges-hashes-hot-spots/notion-reshard-schemas.png';
 import ShardingACompoundKey from '../../components/mdx/ShardingACompoundKey.astro';
 import ShardingAFourTools from '../../components/mdx/ShardingAFourTools.astro';
@@ -55,69 +51,39 @@ import ShardingBSplitBrain from '../../components/mdx/ShardingBSplitBrain.astro'
 import ShardingBCutover from '../../components/mdx/ShardingBCutover.astro';
 import ShardingBScatter from '../../components/mdx/ShardingBScatter.astro';
 import ShardingBGlobalWrite from '../../components/mdx/ShardingBGlobalWrite.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
 
 <En>
 
 <Figure src={heroImg} alt="Aerial view of rows of shipping containers lined up alongside freight rail tracks in an intermodal yard" caption="An intermodal yard packs cargo into fixed-size containers so cranes can shift whole units onto new trains without unpacking them. Sharding works best on the same principle. Photo: Sam LaRussa, CC BY 2.0." sourceTitle="Wikimedia Commons: Intermodal (CSX Bedford Park)" sourceUrl="https://commons.wikimedia.org/wiki/File:Intermodal_(48250806881).jpg" />
 
-> "Clearly, we must break away from the sequential and not limit the computers. We must state definitions and provide for priorities and descriptions of data."
-> &mdash; *Grace Murray Hopper*, *Management and the Computer of the Future* (1962)
-
-### When one database node stops being enough
-
-A single server can hold far more data than most teams expect. When it finally runs out of disk, IOPS, or write capacity, copying the whole dataset onto replicas (replication) stops helping—every replica still absorbs every write. You have to split the data into **shards** (also called **partitions**, ranges, regions, or tablets) across different machines.
+A single server holds far more data than most teams expect. When it finally runs out of disk, IOPS or write capacity, replicas stop helping, because every replica still absorbs every write. You have to split the data into **shards** (also called partitions, ranges, regions or tablets) on different machines. Notion and Discord show where teams get burned once they do.
 
 <ShardingAOneNode />
 
-Three real production stories show where teams get burned once they split:
-
-- **Notion, 2021 & 2023.** Their single giant Postgres database stalled on `VACUUM`, raising the threat of transaction ID wraparound—a safety stop where Postgres refuses all writes. They split into 480 logical shards across 32 physical databases, and after peak CPU crossed 90% in late 2022, shifted those same 480 shards onto 96 hosts in 2023 without taking downtime (at worst, users saw about a second of a "saving" spinner).
-- **Discord, 2022–2023.** Even across 177 Cassandra nodes holding trillions of messages, hot partitions kept hitting latency across the cluster, and Discord's own example is a big announcement that notifies `@everyone`, which can slam a single chat partition. Quorum latency suffered until Discord added request coalescing in Rust and moved to 72 ScyllaDB nodes.
-- **Slack, 2017–2020.** Slack hit major hotspots on some MySQL hosts while most of the fleet was underutilized. Moving 99% of query traffic onto Vitess let Slack split busy keyspaces dynamically and absorb a 50% one-week traffic surge in March 2020.
-
-Six questions sit behind every choice those teams made:
-
-1. **When to shard—and sharding for multitenancy**: keeping data isolated per tenant without over-engineering early.
-2. **Key-range vs. hash sharding**: choosing between fast range scans and even write spread.
-3. **Skewed workloads and celebrity hot spots**: why hashing alone never saves you from one viral key.
-4. **Rebalancing shards**: why `hash(key) % N` breaks when you add a machine, and what works instead.
-5. **Request routing**: finding the right node without split-brain routing tables.
-6. **Secondary indexes across shards**: trading fast writes for scatter/gather reads, or fast reads for cross-shard writes.
-
 <Callout type="note" title="TL;DR">
-Sharding scales storage and write throughput by putting each record in one shard across many machines. Every design choice is a tug-of-war: key ranges keep scans fast but pile sequential writes onto one shard; hashing evens out writes but breaks cross-key scans and still chokes on celebrity hot keys; `hash(key) % N` forces massive data movement when you resize, while fixed logical shards, dynamic range splits, or consistent hashing move only a fraction; and secondary indexes force you to pay either on reads (local indexes) or on writes (global indexes).
+Sharding scales storage and write throughput by putting each record in one shard. Key ranges keep scans fast but pile sequential writes onto one shard; hashing evens out writes but breaks scans and still chokes on one celebrity key; `hash(key) % N` moves almost everything when you resize, while fixed logical shards, range splits or consistent hashing move a fraction; secondary indexes make you pay on reads (local) or on writes (global).
 </Callout>
-
-<Concepts>
-
-- **Shard / Partition**: one slice of a larger dataset that behaves like a small database of its own. Each record typically belongs to one shard, which may still be replicated on several nodes for fault tolerance.
-- **Partition key**: the field or key prefix used to decide which shard holds a record. All rows sharing a partition key land in the same shard.
-- **Skew / Hot spot (hot shard)**: an uneven workload where one shard gets far more data or requests than the rest, turning that one node into the cluster's bottleneck.
-- **Network partition (netsplit)**: a network fault that cuts nodes off from each other. Unrelated to database partitioning, though the word is the same.
-
-</Concepts>
 
 ---
 
 ## 1. When to shard—and sharding for multitenancy
 
-Replication copies the same dataset onto several nodes; sharding splits one dataset across them. Wait as long as you reasonably can before sharding. If one machine handles your writes and storage, stick with it—add read replicas if only reads are slow.
+Replication copies the same data onto several nodes; sharding splits one dataset across them. Wait as long as you can: if one machine handles your writes and storage, keep it, and add read replicas if only reads are slow. After sharding, joins across shards pull rows over the network, transactions spanning shards get far slower, and changing the partition key hurts.
 
 <ShardingAWhenToShard />
 
-Once you split data across nodes, simple things get hard. Changing your partition key later hurts, joins across shards require pulling rows over the network, and transactions spanning multiple shards become far slower than single-node transactions.
-
-Even on a single machine, engines sometimes shard across CPU cores to avoid lock contention or cross-socket memory traffic (NUMA). Redis, VoltDB, and FoundationDB run one single-threaded process per core, giving each core its own slice of keys.
-
 ### Notion's wall, and why multitenant SaaS shards by tenant
 
-By 2021, Notion's single Amazon RDS Postgres database could no longer finish background `VACUUM` runs smoothly, leaving dead tuples behind and threatening transaction ID (TXID) wraparound—where Postgres halts all writes to protect older transactions. Simply clicking "resize instance" had run out of headroom.
+By 2021 Notion's single Postgres database could no longer finish its background `VACUUM` runs, leaving dead tuples behind and threatening transaction ID wraparound, a safety stop where Postgres refuses all writes. Resizing the instance had run out of headroom.
 
 <ShardingANotionTimeline />
 
-Because Notion workspaces rarely query across different customers, the team chose `workspace_id` as the partition key. Every block, page, and comment for a workspace lives on the same shard, keeping workspace queries single-shard and free of distributed joins.
+Notion workspaces rarely query across customers, so the team chose `workspace_id` as the partition key. Every block, page and comment of a workspace lives on one shard, so workspace queries stay single-shard with no distributed joins.
 
 <ShardingATenantRouting />
+
+Sharding by tenant also isolates one tenant's expensive export from the rest, makes per-tenant backup, GDPR deletion or region pinning simple, and fits **cell-based architecture**: self-contained slices of customers, like watertight bulkheads on a ship, so one bad deploy breaks one cell. The catch is at both ends of the size curve. Tiny tenants waste overhead with a database each, so pack many into one shard. A whale that outgrows one machine needs sharding inside that tenant.
 
 </En>
 
@@ -125,182 +91,89 @@ Because Notion workspaces rarely query across different customers, the team chos
 
 <Figure src={heroImg} alt="Toàn cảnh từ trên cao một bãi trung chuyển container xếp thành từng hàng dọc đường ray tàu hoả" caption="Bãi trung chuyển đóng hàng vào các container chuẩn kích thước để cần cẩu nhấc trọn vẹn từng thùng sang đoàn tàu mới mà không cần bóc dỡ bên trong. Chia shard hiệu quả cũng dựa trên đúng nguyên tắc đó. Ảnh: Sam LaRussa, CC BY 2.0." sourceTitle="Wikimedia Commons: Intermodal (CSX Bedford Park)" sourceUrl="https://commons.wikimedia.org/wiki/File:Intermodal_(48250806881).jpg" />
 
-> "Rõ ràng là chúng ta phải thoát khỏi lối xử lý tuần tự và đừng tự trói chân máy tính. Phải định nghĩa rõ các tập dữ liệu, thứ tự ưu tiên và mô tả dữ liệu."
-> &mdash; *Grace Murray Hopper*, *Management and the Computer of the Future* (1962)
-
-### Khi một máy chủ không còn gánh nổi
-
-Một máy chủ đơn lẻ chịu được tải lớn hơn nhiều so với suy nghĩ của đa số đội ngũ. Chỉ khi dung lượng đĩa, IOPS hay tốc độ ghi chạm trần, việc nhân bản toàn bộ dữ liệu ra nhiều replica (replication) mới hết tác dụng—vì replica nào cũng vẫn phải nhận đủ mọi lệnh ghi. Lúc đó bạn mới phải xé nhỏ dữ liệu thành các **shard** (còn gọi là **partition**, range, region hay tablet) đặt rải trên nhiều máy khác nhau.
+Một máy chủ đơn lẻ chứa được nhiều dữ liệu hơn hẳn suy nghĩ của đa số đội ngũ. Chỉ khi đĩa, IOPS hay tốc độ ghi chạm trần thì replica mới hết tác dụng, vì replica nào cũng vẫn phải nhận đủ mọi lệnh ghi. Lúc đó bạn phải xé dữ liệu thành các **shard** (còn gọi là partition, range, region hay tablet) đặt trên nhiều máy. Notion và Discord cho thấy cái bẫy nằm ở đâu khi bắt đầu chia.
 
 <ShardingAOneNode />
 
-Ba câu chuyện thực tế cho thấy những cái bẫy chờ sẵn ngay khi bạn bắt đầu chia shard:
-
-- **Notion, 2021 & 2023.** Database Postgres khổng lồ duy nhất của họ bị kẹt tiến trình `VACUUM`, dẫn tới nguy cơ tràn mã giao dịch (TXID wraparound)—cơ chế tự vệ khiến Postgres ngừng nhận mọi lệnh ghi. Họ phải chia thành 480 shard logic trên 32 máy Postgres vật lý, rồi sau khi CPU chạm 90% vào cuối năm 2022, sang năm 2023 họ dời nguyên 480 shard đó lên 96 máy mà không phải dừng hệ thống (tệ nhất người dùng thấy vòng xoay "saving" khoảng một giây).
-- **Discord, 2022–2023.** Dù đã chạy 177 node Cassandra chứa hàng nghìn tỉ tin nhắn, các partition nóng liên tục kéo độ trễ của cả cụm, và ví dụ Discord tự nêu là một thông báo lớn gọi `@everyone`, có thể dồn bão truy vấn vào đúng một partition kênh chat. Độ trễ quorum bị kéo chậm cho tới khi Discord thêm tầng gộp request viết bằng Rust và chuyển sang 72 node ScyllaDB.
-- **Slack, 2017–2020.** Các công ty khách hàng lớn khiến một số máy MySQL nóng rực trong khi phần lớn đội máy dùng chưa hết công suất. Đưa 99% lưu lượng truy vấn sang Vitess giúp Slack tách linh hoạt các keyspace quá tải và chịu được cú nhảy vọt 50% lưu lượng chỉ trong một tuần hồi tháng 3/2020.
-
-Sáu câu hỏi nằm sau từng quyết định của các đội đó:
-
-1. **Khi nào nên chia shard—và chia theo khách hàng (multitenancy)**: cô lập từng tenant mà không tự làm khổ mình quá sớm.
-2. **Chia theo dải khoá hay hàm băm**: đánh đổi giữa quét theo khoảng nhanh và rải lệnh ghi đều tay.
-3. **Dữ liệu lệch và điểm nóng "người nổi tiếng"**: vì sao chỉ băm thôi không bao giờ cứu được một hot key.
-4. **Cân bằng lại shard (rebalancing)**: vì sao `hash(key) % N` là cái bẫy khi thêm máy, và cách làm đúng là gì.
-5. **Định tuyến request**: tìm đúng máy mà không dính lỗi chia tách bảng định tuyến (split-brain).
-6. **Secondary index xuyên shard**: trả giá ở lúc đọc (local index) hay trả giá ở lúc ghi (global index).
-
 <Callout type="note" title="Tóm tắt nhanh">
-Chia shard giúp mở rộng dung lượng lưu trữ và thông lượng ghi bằng cách đặt mỗi bản ghi vào đúng một shard trên cụm nhiều máy. Mọi lựa chọn thiết kế đều là sự đánh đổi: chia theo dải khoá giữ nguyên thứ tự để quét nhanh nhưng dồn lệnh ghi mới vào một shard; chia bằng hàm băm rải đều ghi nhưng đánh mất quét theo khoảng và vẫn bó tay trước hot key kiểu người nổi tiếng; công thức `hash(key) % N` làm dời gần hết dữ liệu khi đổi số máy, trong khi số shard cố định, tách dải động hay consistent hashing chỉ dời một phần nhỏ; và secondary index bắt bạn chọn trả giá khi đọc (local index) hoặc khi ghi (global index).
+Chia shard mở rộng dung lượng lưu trữ và thông lượng ghi bằng cách đặt mỗi bản ghi vào đúng một shard. Chia theo dải khoá giữ quét nhanh nhưng dồn lệnh ghi tuần tự vào một shard; băm rải đều lệnh ghi nhưng mất quét theo khoảng và vẫn bó tay trước một khoá người nổi tiếng; `hash(key) % N` làm dời gần hết dữ liệu khi đổi cỡ cụm, còn số shard logic cố định, tách dải hay consistent hashing chỉ dời một phần; secondary index bắt bạn trả giá ở lúc đọc (local) hoặc lúc ghi (global).
 </Callout>
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Shard / Partition (mảnh dữ liệu)**: một phần dữ liệu tách ra từ tập lớn, hoạt động như một database thu nhỏ độc lập. Mỗi bản ghi thuộc đúng một shard, và bản thân shard đó vẫn thường được sao chép sang nhiều node để chịu lỗi.
-- **Partition key (khoá phân mảnh)**: trường dữ liệu hoặc phần đầu của khoá dùng để quyết định bản ghi nằm ở shard nào. Mọi dòng có cùng partition key sẽ nằm chung một shard.
-- **Skew / Hot spot (lệch tải / điểm nóng)**: tình trạng một shard phải gánh lượng dữ liệu hoặc lượt truy vấn lớn hơn hẳn các shard còn lại, biến đúng máy đó thành nút cổ chai của cả cụm.
-- **Network partition (netsplit / chia cắt mạng)**: sự cố mạng làm các node mất liên lạc với nhau. Khái niệm này không liên quan gì tới database partitioning, dù trùng tên tiếng Anh.
-
-</Concepts>
 
 ---
 
 ## 1. Khi nào mới chia shard—và chia theo khách hàng
 
-Replication chép nguyên bộ dữ liệu sang nhiều máy; sharding xé bộ dữ liệu đó ra. Lời khuyên thực tế là hãy trì hoãn sharding lâu nhất có thể. Nếu một máy chủ khoẻ vẫn gánh nổi lưu lượng ghi và ổ đĩa, cứ giữ nguyên một máy—nếu chỉ nghẽn đọc thì gắn thêm read replica là đủ.
+Replication chép cùng một bộ dữ liệu sang nhiều máy; sharding xé bộ dữ liệu đó ra. Hãy trì hoãn càng lâu càng tốt: nếu một máy vẫn gánh nổi lệnh ghi và dung lượng thì cứ giữ nguyên, nghẽn đọc thì thêm read replica. Sau khi chia, `JOIN` xuyên shard phải kéo dòng qua mạng, giao dịch chạm nhiều shard chậm hơn hẳn, và đổi partition key về sau rất đau.
 
 <ShardingAWhenToShard />
 
-Ngay khi tách dữ liệu qua nhiều máy, những thao tác bình thường bỗng trở nên đắt đỏ. Đổi partition key về sau cực kỳ vất vả, phép `JOIN` xuyên shard phải kéo dữ liệu qua mạng, và giao dịch chạm nhiều shard chậm hơn hẳn giao dịch trên một máy.
-
-Ngay cả trên một máy đơn lẻ, một số hệ thống vẫn chia shard theo từng nhân CPU để tránh tranh chấp khoá (lock contention) hoặc truy cập bộ nhớ chéo socket (NUMA). Redis, VoltDB và FoundationDB đều chạy một tiến trình đơn luồng trên mỗi nhân CPU, giao cho mỗi nhân giữ một phần khoá riêng.
-
 ### Bức tường của Notion, và lý do SaaS hay chia theo tenant
 
-Tới năm 2021, database Postgres duy nhất trên Amazon RDS của Notion không thể chạy `VACUUM` dọn rác kịp nữa, khiến nguy cơ tràn TXID đe doạ buộc Postgres khoá toàn bộ lệnh ghi. Bấm nút nâng cấp cấu hình máy mạnh hơn không còn giải quyết được tận gốc.
+Tới năm 2021, database Postgres duy nhất của Notion không còn chạy kịp tiến trình dọn nền `VACUUM`, để lại dead tuple và đe doạ tràn mã giao dịch (TXID wraparound), cơ chế tự vệ khiến Postgres ngừng nhận mọi lệnh ghi. Cách nâng cấu hình máy đã hết đường đi tiếp.
 
 <ShardingANotionTimeline />
 
-Vì người dùng Notion hiếm khi truy vấn xuyên từ workspace này sang workspace khác, đội ngũ chọn `workspace_id` làm partition key. Mọi block, trang và bình luận của cùng một workspace nằm gọn trên một shard, giữ cho truy vấn chỉ chạm một máy và tránh hoàn toàn `JOIN` xuyên shard.
+Workspace của Notion hiếm khi truy vấn xuyên sang khách hàng khác, nên đội ngũ chọn `workspace_id` làm partition key. Mọi block, trang và bình luận của một workspace nằm gọn trên một shard, truy vấn chỉ chạm một máy và không cần `JOIN` phân tán.
 
 <ShardingATenantRouting />
 
-</Vi>
-
-<En>
-
-<Figure src={notionCpu} alt="Two time-series charts of Notion's 32 space shard Postgres instances showing CPU utilization repeatedly spiking past the 75 percent saturation line up to 95 percent and IOPS climbing past 75 percent during daily peaks" caption="Even after Notion sharded its monolith across 32 Postgres hosts in 2021, growth pushed peak CPU utilization over 90% by late 2022, triggering a zero-downtime move to 96 hosts." sourceTitle="Notion Engineering — The Great Re-shard" sourceUrl="https://www.notion.com/blog/the-great-re-shard" />
-
-</En>
-
-<Vi>
-
-<Figure src={notionCpu} alt="Hai biểu đồ chuỗi thời gian của 32 máy Postgres space shard tại Notion cho thấy CPU liên tục vọt qua ngưỡng bão hoà 75% lên tới 95% và IOPS vượt 75% vào giờ cao điểm mỗi ngày" caption="Ngay cả sau khi chia monolith thành 32 máy Postgres hồi 2021, tăng trưởng tiếp tục đẩy CPU đỉnh vượt quá 90% vào cuối 2022, buộc Notion phải mở rộng lên 96 máy mà không downtime." sourceTitle="Notion Engineering — The Great Re-shard" sourceUrl="https://www.notion.com/blog/the-great-re-shard" />
+Chia theo tenant còn cô lập một khách chạy báo cáo nặng khỏi phần còn lại, giúp sao lưu, xoá theo GDPR hay giữ dữ liệu theo vùng cho từng khách trở nên đơn giản, và hợp với **kiến trúc theo cell**: mỗi cell là một nhóm khách hàng khép kín như khoang kín nước trên tàu, nên một bản deploy lỗi chỉ sập một cell. Điểm khó nằm ở hai đầu dải kích thước. Khách tí hon mà ai cũng có database riêng thì phí, nên ghép nhiều khách vào một shard. Khách khổng lồ phình vượt một máy thì phải chia shard *bên trong* chính khách đó.
 
 </Vi>
 
 <En>
-
-For software-as-a-service (SaaS) products, sharding by tenant solves more than raw throughput:
-
-- **Resource and permission isolation**: one tenant running an expensive export slows only its own shard, and a missing `WHERE tenant_id = ?` check is less likely to leak another customer's rows across separate physical databases.
-- **Cell-based architecture**: AWS applies the same idea across compute and storage together, grouping subsets of customers into self-contained **cells** like watertight bulkheads on a ship so one bad deploy or poison request breaks only one cell.
-- **Compliance and safe rollouts**: backing up, restoring, GDPR-deleting, pinning a tenant to an EU region, or rolling out schema migrations one shard at a time all map cleanly onto per-tenant shards.
-
-The catch hits at both ends of the size curve. Tiny tenants waste overhead if every one gets its own database, so teams pack many small tenants into shared shards and must migrate whales later—or, if one enterprise tenant outgrows a single machine on its own (as Slack saw), shard *inside* that tenant too.
-
-<Concepts>
-
-- **TXID wraparound**: in PostgreSQL, a safety freeze triggered when transaction counters near overflow because background cleanup (`VACUUM`) has fallen behind.
-- **Multitenancy**: serving multiple isolated customers (tenants) from one shared software platform.
-- **Cell-based architecture**: packaging both application services and storage for a slice of tenants into an independent unit (cell) so failures stay contained inside that cell.
-
-</Concepts>
 
 ---
 
 ## 2. Key-range vs. hash sharding
 
-Once you commit to sharding, you need a deterministic rule that takes a partition key and returns a shard. Think of sorting a library versus shuffling mail into numbered bins: each choice makes one query pattern fast and another painful.
+Once you shard, you need a rule that turns a partition key into a shard. Each rule makes one query pattern fast and another painful.
 
 ### Key-range sharding: fast scans, dangerous timestamps
 
-Key-range sharding gives each shard a continuous slice of sorted keys, from a minimum to a maximum—like volumes of a printed encyclopedia (`A–B`, `C–D`, …, `T–Z`). Keys inside each shard stay sorted on disk (in a B-tree or SSTables), so fetching a range such as `order_date BETWEEN '2026-11-01' AND '2026-11-15'` reads sequentially from one or two shards.
+Key-range sharding gives each shard a continuous slice of sorted keys, like volumes of an encyclopedia. Keys stay sorted on disk, so `order_date BETWEEN '2026-11-01' AND '2026-11-15'` reads sequentially from one or two shards. Boundaries must follow the real data, set by hand (Vitess) or split automatically (HBase, CockroachDB, YugabyteDB).
 
 <ShardingARangeVolumes />
 
-Notice that ranges do not share equal alphabet widths: `T–Z` packs seven letters into one volume, as thin as `A–B` with two, because few keys start with those letters. Boundaries must adapt to real data skew, whether set manually (Vitess) or split automatically (HBase, CockroachDB, FoundationDB, YugabyteDB).
-
-The classic trap is using a timestamp—or any monotonically increasing ID—as the partition key. Every incoming sensor reading or new order carries *today's* timestamp, so 100% of writes hammer the single newest shard while every older shard sits idle.
+The classic trap is a timestamp, or any increasing ID, as the partition key. Every new order carries today's timestamp, so 100% of writes hit the newest shard while every older shard sits idle.
 
 ### Hash sharding and compound keys
 
-To break up sequential clusters, hash the partition key with a deterministic function such as MD5 (MongoDB) or Murmur3 (Cassandra, ScyllaDB). Similar inputs scatter uniformly across the hash space, spreading write traffic evenly.
+Hash the key with a deterministic function such as MD5 (MongoDB) or Murmur3 (Cassandra) and neighbors scatter evenly across shards. Avoid a language's built-in hash such as Java's `Object.hashCode()`: it can differ between processes and scramble routing. The price is that range scans on the key now hit every shard. The fix is a **compound key** `(partition_key, sort_key)`: hash the first part to spread writes, sort rows by the second inside the shard.
 
 <ShardingAHashScatter />
 
-Avoid built-in language hashes such as Java's `Object.hashCode()` or Ruby's `Object#hash`: they can return different integers across separate JVM or Ruby processes, scrambling shard routing between servers.
-
-Hashing sacrifices cross-key range scans, because neighboring keys now land on different shards. The practical fix is a **compound key** made of `(partition_key, sort_key)`:
-
-- Hash only the first part (`sensor_id` or `channel_id`) to spread writes across machines.
-- Sort rows within that shard by the second part (`timestamp` or `message_id`).
-
 <ShardingACompoundKey />
 
-Discord used this exact pattern, with the partition key `(channel_id, bucket)` and messages sorted by `message_id`, bucketing messages by channel and a static time window (the `bucket`; Discord's post gives no length) so recent chat history stays sorted on disk without jamming the whole cluster into one chronological shard. Data warehouses like BigQuery, Snowflake, and Delta Lake offer a sibling split between partition keys (which group files) and cluster columns (which sort inside them).
+Discord partitions messages by `(channel_id, bucket)`, where the bucket is a fixed time window, and sorts them by `message_id`. A channel's recent history stays sorted on disk, and the load spreads across channels instead of piling onto one chronological shard.
 
 </En>
 
 <Vi>
 
-Với các sản phẩm SaaS đa người dùng, chia shard theo tenant giải quyết được nhiều bài toán hơn là chỉ thông lượng thô:
-
-- **Cô lập tài nguyên và phân quyền**: một khách hàng chạy báo cáo nặng chỉ làm chậm shard của họ; còn nếu code lỡ thiếu điều kiện `WHERE tenant_id = ?`, dữ liệu khách hàng khác nằm ở database vật lý riêng cũng khó bị lộ chéo sang.
-- **Kiến trúc theo cell (cell-based architecture)**: AWS áp dụng tư duy này cho cả tầng tính toán lẫn lưu trữ, gom từng nhóm khách hàng vào một **cell** khép kín như các khoang kín nước trên tàu thuỷ—một bản deploy lỗi hay một request độc hại chỉ đánh sập đúng một cell đó.
-- **Tuân thủ luật và nâng cấp an toàn**: sao lưu, khôi phục riêng cho một khách hàng, xoá sạch dữ liệu theo GDPR, giữ dữ liệu tại châu Âu (data residency) hay chạy schema migration cuốn chiếu từng shard đều gọn gàng hơn hẳn.
-
-Điểm khó nằm ở hai đầu dải kích thước. Khách hàng tí hon sẽ tốn tài nguyên thừa thãi nếu ai cũng có database riêng, nên bạn phải ghép nhiều khách nhỏ vào chung shard rồi tách riêng khi họ lớn lên—còn nếu một khách hàng doanh nghiệp phình to vượt sức một máy (như Slack từng gặp), bạn lại phải tiếp tục chia shard *bên trong* chính khách hàng đó.
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **TXID wraparound (tràn bộ đếm giao dịch)**: cơ chế dừng khẩn cấp của PostgreSQL khi tiến trình dọn dẹp (`VACUUM`) chạy không kịp và bộ đếm giao dịch tiến sát ngưỡng quay vòng, buộc DB ngừng nhận ghi để bảo vệ dữ liệu cũ.
-- **Multitenancy (đa khách hàng)**: mô hình nhiều tổ chức/khách hàng (tenant) dùng chung một hệ thống phần mềm nhưng dữ liệu vẫn tách biệt.
-- **Cell-based architecture (kiến trúc theo ô)**: đóng gói cả tầng ứng dụng lẫn lưu trữ cho một nhóm tenant thành từng đơn vị khép kín (cell) nhằm khoanh vùng bán kính ảnh hưởng khi có sự cố.
-
-</Concepts>
-
 ---
 
 ## 2. Chia theo dải khoá hay hàm băm
 
-Một khi quyết định chia shard, bạn cần một quy tắc nhất quán biến partition key thành vị trí shard. Hãy hình dung việc xếp sách theo vần bảng chữ cái so với việc phát bài ngẫu nhiên vào các hòm: mỗi cách làm mượt một kiểu truy vấn và trả giá ở kiểu còn lại.
+Một khi đã chia shard, bạn cần một quy tắc biến partition key thành vị trí shard. Mỗi quy tắc làm mượt một kiểu truy vấn và trả giá ở kiểu còn lại.
 
 ### Chia theo dải khoá: quét khoảng rất nhanh, ghi theo giờ dễ nghẽn
 
-Chia theo dải khoá (**key-range sharding**) giao cho mỗi shard một dải khoá liên tục đã sắp xếp, giống các tập từ điển bách khoa (`A–B`, `C–D`, …, `T–Z`). Dữ liệu bên trong mỗi shard luôn nằm có thứ tự trên đĩa (B-tree hoặc SSTable), nên câu truy vấn khoảng như `order_date BETWEEN '2026-11-01' AND '2026-11-15'` chỉ cần đọc tuần tự trên một hoặc hai shard.
+Chia theo dải khoá (**key-range sharding**) giao mỗi shard một dải khoá liên tục đã sắp xếp, như các tập từ điển bách khoa. Khoá nằm có thứ tự trên đĩa, nên `order_date BETWEEN '2026-11-01' AND '2026-11-15'` chỉ đọc tuần tự trên một hoặc hai shard. Ranh giới phải bám theo dữ liệu thật, chỉnh tay (Vitess) hoặc tự tách dải (HBase, CockroachDB, YugabyteDB).
 
 <ShardingARangeVolumes />
 
-Các dải chữ cái không cần rộng bằng nhau: tập `T–Z` gộp bảy chữ cái vẫn mỏng như tập `A–B` chỉ có hai, vì ít khoá bắt đầu bằng các chữ đó. Ranh giới giữa các shard phải co giãn theo mật độ dữ liệu thực tế, có thể chỉnh tay (Vitess) hoặc tự động tách dải (HBase, CockroachDB, FoundationDB, YugabyteDB).
-
-Cái bẫy kinh điển ở đây là lấy mốc thời gian—hoặc ID tăng dần theo thời gian—làm partition key. Mọi dữ liệu cảm biến hay đơn hàng mới phát sinh lúc này đều mang thời gian *hôm nay*, thế là 100% lệnh ghi dội thẳng vào đúng một shard cuối cùng trong khi các shard tháng trước nằm chơi.
+Cái bẫy kinh điển là lấy mốc thời gian, hoặc ID tăng dần, làm partition key. Đơn hàng mới nào cũng mang thời gian *hôm nay*, nên 100% lệnh ghi dội vào đúng shard mới nhất trong khi mọi shard cũ nằm chơi.
 
 ### Chia theo hàm băm và khoá ghép (compound key)
 
-Để phá vỡ sự dồn cục theo thời gian, ta đưa partition key qua một hàm băm ổn định như MD5 (MongoDB) hay Murmur3 (Cassandra, ScyllaDB). Các khoá gần nhau sẽ bị ném rải rác đều khắp dải giá trị băm, san đều tải ghi qua mọi máy.
+Đưa khoá qua một hàm băm ổn định như MD5 (MongoDB) hay Murmur3 (Cassandra) thì các khoá gần nhau bị ném rải đều qua các shard. Tránh hàm băm có sẵn của ngôn ngữ như `Object.hashCode()` của Java: giữa hai process nó có thể ra hai số khác nhau và làm sai định tuyến. Cái giá là quét theo khoảng trên khoá bây giờ phải hỏi mọi shard. Cách sửa là **khoá ghép** `(partition_key, sort_key)`: băm phần đầu để rải lệnh ghi, sắp phần sau bên trong shard.
 
 <ShardingAHashScatter />
 
-Tuyệt đối tránh dùng hàm băm nội bộ của ngôn ngữ như `Object.hashCode()` trong Java hay `Object#hash` trong Ruby: giữa hai process hay hai lần khởi động khác nhau, cùng một khoá có thể ra hai số khác hẳn nhau.
-
-Đánh đổi của hàm băm là mất khả năng quét theo khoảng trên partition key, vì các khoá liền kề đã bị xé lẻ sang nhiều shard. Cách khắc phục thực dụng nhất là dùng **khoá ghép (compound key)** gồm `(partition_key, sort_key)`:
-
-- Chỉ băm phần đầu (`sensor_id` hoặc `channel_id`) để rải đều dữ liệu ra nhiều máy.
-- Giữ phần sau (`timestamp` hoặc `message_id`) sắp xếp theo thứ tự bên trong mỗi shard.
-
 <ShardingACompoundKey />
 
-Discord dùng đúng công thức này, với khoá partition `(channel_id, bucket)` và tin nhắn sắp theo `message_id`, gom tin nhắn theo từng kênh và một khung thời gian cố định (`bucket`; bài của Discord không nói độ dài) để lịch sử chat luôn xếp theo thứ tự trên đĩa mà không dồn toàn bộ lưu lượng chat toàn cầu vào một shard duy nhất. Các hệ thống phân tích như BigQuery, Snowflake hay Delta Lake cũng tách đôi tương tự giữa partition key (gom nhóm file) và cluster column (sắp xếp bên trong file).
+Discord chia tin nhắn theo `(channel_id, bucket)`, trong đó bucket là một khung thời gian cố định, và sắp theo `message_id`. Lịch sử gần đây của một kênh nằm có thứ tự trên đĩa, còn tải được rải qua các kênh thay vì dồn vào một shard theo thời gian.
 
 </Vi>
 
@@ -312,73 +185,49 @@ Discord dùng đúng công thức này, với khoá partition `(channel_id, buck
 |---|---|---|---|
 | Key-range | Poor if keys arrive in time order | Fast sequential scan on 1 shard | HBase, CockroachDB, YugabyteDB, Vitess |
 | Hash-only | Uniform for distinct keys | Scatter/gather across all shards | Riak, Couchbase, DynamoDB (hash key only) |
-| Compound `(partition, sort)` | Even across entities | Fast scan *within* one partition key | Cassandra, ScyllaDB, DynamoDB, BigQuery |
-
-<Concepts>
-
-- **Key-range sharding**: assigning each shard a continuous interval of sorted keys, like volumes of an encyclopedia.
-- **Hash sharding**: running the partition key through a deterministic hash function to scatter neighboring keys evenly across shards.
-- **Compound key**: a two-part key where the first part picks the shard and the second part sorts records inside that shard.
-
-</Concepts>
+| Compound `(partition, sort)` | Even across entities | Fast scan *within* one partition key | Cassandra, ScyllaDB, DynamoDB |
 
 ---
 
 ## 3. Skewed workloads and celebrity hot spots
 
-A good hash function spreads distinct keys evenly, yet it cannot prevent traffic skew when one key dominates the workload. Imagine a ten-lane highway toll plaza where every lane moves at the same speed—except 90% of drivers carry the same VIP pass that only lane 3 validates.
+A good hash spreads distinct keys evenly, yet it cannot spread one key. A celebrity account, a viral post or a flash-sale item draws millions of operations per minute onto a single partition key, and that one shard becomes the cluster's bottleneck.
 
 <ShardingAHotKeySkew />
 
-On social networks, sports streams, or flash sales, a single celebrity account or viral item draws millions of reads and writes per minute to *one* partition key. Celebrity accounts are the classic hot key. Discord describes the same wall: a big announcement that notifies `@everyone` can jam a single `(channel_id, bucket)` partition and drag down quorum latency across every node holding that partition's replicas.
+Discord describes the same wall. A big announcement that notifies `@everyone` sends a crowd to read one channel, and every read lands on the replicas of one `(channel_id, bucket)` partition. A quorum read waits for several replicas, so the slowdown spreads to every node holding that partition. Salting would not help, because this is a read storm on one key and salting would make each read fan out. Discord put Rust data services between the API and the database, routed by channel with consistent hashing, so one worker sees all reads for a channel and turns the crowd into a single query. With the move from 177 Cassandra nodes to 72 ScyllaDB nodes, Discord reports historical-read p99 falling from 40–125 ms to about 15 ms.
+
+<ShardingDiscordCoalescing />
 
 ### Four tools for cooling a hot key
 
-1. **Dedicated shard or host.** In range- or directory-based policies, a control plane can move a hot shard to a lightly loaded machine, or give a hot key its own shard and machine, so normal neighbors do not starve. Meta's Shard Manager does this kind of load balancing and adds replicas for hot shards.
-2. **Application-level key salting.** Append a random two-digit suffix (`key#00` through `key#99`) before hashing. Writes to one celebrity key now spread 100 ways across the cluster.
-3. **Request coalescing and hot caching.** For read-heavy hot keys, a thin service layer collapses simultaneous identical queries into one database fetch. Discord's Rust data services use consistent hashing so all requests for the same channel hit the same Rust worker, turning thousands of `@everyone` database hits into a single ScyllaDB query and helping slash historical read p99 from 40–125 ms on 177 Cassandra nodes down to ~15 ms on 72 ScyllaDB nodes.
-4. **Cloud heat management.** DynamoDB's adaptive capacity and S3's heat management automatically split hot key ranges or borrow burst capacity without manual intervention.
+1. **Dedicated shard or host.** A control plane moves a hot shard to a lightly loaded machine, or gives a hot key its own shard, so neighbors do not starve.
+2. **Key salting.** Append a random suffix (`key#00` to `key#99`) before hashing, so writes to one celebrity key spread 100 ways.
+3. **Request coalescing and hot caching.** For read-heavy keys, a thin layer collapses simultaneous identical queries into one database fetch, as Discord did.
+4. **Cloud heat management.** DynamoDB's adaptive capacity and S3's heat management split hot key ranges or lend burst capacity automatically.
 
 <ShardingAFourTools />
 
 <Callout type="warning" title="Salting helps writes, not reads">
-Splitting `celebrity_key` into `#00` through `#99` divides **write** load by 100, but every **read** now has to query all 100 salted keys and merge them. Keep a small directory of currently hot keys so normal traffic skips that 100× read overhead—and un-salt them once the viral spike fades.
+Splitting `celebrity_key` into `#00` to `#99` divides **write** load by 100, but every **read** must query all 100 salted keys and merge them. Salt only a small directory of known hot keys, and un-salt them when the spike fades.
 </Callout>
 
 <ShardingASalting />
 
 | Hot-key pattern | Best fix | Hidden cost |
 |---|---|---|
-| Write burst (viral comments, counters) | Salt key (`#00..#99`) or isolate dedicated shard | Reads must merge all salted buckets; tracking hot keys adds metadata |
-| Read burst (`@everyone` channel load, flash sale item) | Coalesce in-flight queries + cache in front of DB | Stale window on cache; requires consistent routing to the coalescer |
-
-### A real case: Discord and the `@everyone` ping
-
-**Setup.** Discord keeps each channel's recent messages in one Cassandra partition, keyed `(channel_id, bucket)`. That is a good key for ordinary chat: history stays sorted and the load spreads across channels.
-
-**What broke.** Discord's own example is hypothetical: imagine a big announcement on a large server that notifies `@everyone`. A crowd reads the same channel at the same moment. All of those reads land on the replicas of one partition, and because a quorum read waits for several replicas, the slowdown spread to every node holding that partition. Salting would not have helped much here: this is a read storm on one key, and salting would make every read fan out.
-
-**Which idea resolves it.** Request coalescing in front of the database. Discord put Rust data services between the API and the database, routed by channel with consistent hashing, so one worker sees all reads for a channel and turns the crowd into a single query. Together with the move from 177 Cassandra nodes to 72 ScyllaDB nodes, Discord reports historical-read p99 dropping from 40 to 125 ms down to about 15 ms.
-
-<ShardingDiscordCoalescing />
-
-<Concepts>
-
-- **Hot key**: a single partition key receiving an outsized share of traffic (for example, a celebrity user or viral post).
-- **Key salting**: appending a short random suffix (`#00..#99`) to a hot key so its writes split across multiple shards.
-- **Request coalescing**: combining many concurrent identical reads into one downstream database query and sharing the answer.
-
-</Concepts>
+| Write burst (viral comments, counters) | Salt the key or isolate a dedicated shard | Reads merge all salted buckets; tracking hot keys adds metadata |
+| Read burst (`@everyone` channel, flash-sale item) | Coalesce in-flight queries and cache in front of the DB | Stale window on the cache; needs consistent routing to the coalescer |
 
 ---
 
 ## 4. Rebalancing shards
 
-Clusters never stay the same size: disks fill up, traffic jumps, nodes die. **Rebalancing** moves data and query load fairly when nodes join or leave—ideally while keeping reads and writes online and moving as little data as possible.
+Clusters never stay the same size: disks fill, traffic jumps, nodes die. **Rebalancing** moves data and load when nodes join or leave, ideally while staying online and moving as little data as possible.
 
 ### Why `hash(key) % N` fails fatally
 
-Using `hash(key) % N` (where `N` is the number of nodes) looks clean until you add a node. Changing `N` from 3 to 4 changes the remainder for almost every integer, forcing roughly 75% of all keys across the network at once. Worse, the ratio scales against you as the cluster grows: going from 31 to 32 nodes relocates roughly 97% of the entire database.
+Changing `N` from 3 to 4 changes the remainder for almost every key, so roughly 75% of all keys move across the network at once. It gets worse as the cluster grows: going from 31 to 32 nodes relocates about 97% of the database.
 
 <ShardingBModuloMove />
 
@@ -386,77 +235,53 @@ Using `hash(key) % N` (where `N` is the number of nodes) looks clean until you a
 
 <Vi>
 
-| Cách chia | Phân bổ lệnh ghi | Quét theo khoảng trên partition key | Hệ thống tiêu biểu |
+| Cách chia | Phân bổ lệnh ghi | Quét khoảng trên partition key | Hệ thống tiêu biểu |
 |---|---|---|---|
-| Key-range (dải khoá) | Dễ nghẽn nếu khoá tăng theo thời gian | Quét tuần tự rất nhanh trên 1 shard | HBase, CockroachDB, YugabyteDB, Vitess |
+| Key-range (dải khoá) | Dễ nghẽn nếu khoá tăng theo thời gian | Quét tuần tự nhanh trên 1 shard | HBase, CockroachDB, YugabyteDB, Vitess |
 | Chỉ dùng Hash | Rải đều cho các khoá khác nhau | Phải quét chéo mọi shard (scatter/gather) | Riak, Couchbase, DynamoDB (chỉ hash key) |
-| Khoá ghép `(partition, sort)` | Rải đều giữa các thực thể | Quét nhanh *bên trong* một partition key | Cassandra, ScyllaDB, DynamoDB, BigQuery |
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Key-range sharding (chia theo dải khoá)**: giao mỗi shard một khoảng khoá liên tục đã sắp xếp, giống các tập từ điển.
-- **Hash sharding (chia theo hàm băm)**: đưa partition key qua hàm băm ổn định để rải các khoá gần nhau ra nhiều shard.
-- **Compound key (khoá ghép)**: khoá gồm hai phần: phần đầu quyết định shard, phần sau sắp thứ tự bản ghi bên trong shard đó.
-
-</Concepts>
+| Khoá ghép `(partition, sort)` | Rải đều giữa các thực thể | Quét nhanh *bên trong* một partition key | Cassandra, ScyllaDB, DynamoDB |
 
 ---
 
 ## 3. Dữ liệu lệch và điểm nóng "người nổi tiếng"
 
-Một hàm băm tốt rải đều các khoá khác nhau, nhưng hoàn toàn bất lực khi một khoá duy nhất hứng trọn cơn bão traffic. Tưởng tượng một trạm thu phí 10 làn xe thông thoáng đều như nhau—trừ việc 90% tài xế dùng chung một loại thẻ ưu tiên mà chỉ làn số 3 xử lý được.
+Một hàm băm tốt rải đều các khoá khác nhau, nhưng không rải được một khoá. Tài khoản người nổi tiếng, bài đăng viral hay món hàng flash sale dội hàng triệu thao tác mỗi phút vào đúng một partition key, và shard đó thành nút cổ chai của cả cụm.
 
 <ShardingAHotKeySkew />
 
-Trên mạng xã hội, livestream hay sàn thương mại dịp flash sale, chỉ một tài khoản người nổi tiếng hoặc một bài đăng viral có thể dội hàng triệu lượt đọc ghi mỗi phút vào đúng *một* partition key. Tài khoản người nổi tiếng là ví dụ kinh điển của hot key. Discord mô tả đúng bức tường đó: một thông báo lớn gọi `@everyone` có thể làm nghẽn một cặp `(channel_id, bucket)` và kéo chậm độ trễ quorum trên mọi node giữ bản sao của partition đó.
+Discord mô tả đúng bức tường này. Một thông báo lớn gọi `@everyone` khiến cả đám đông cùng đọc một kênh, và mọi lệnh đọc dội vào các replica của một partition `(channel_id, bucket)`. Đọc quorum phải chờ nhiều replica, nên độ trễ lan sang mọi node giữ partition đó. Thêm muối không giúp được, vì đây là bão đọc trên một khoá và muối chỉ làm mỗi lệnh đọc phải hỏi nhiều khoá. Discord đặt các data service viết bằng Rust giữa API và database, định tuyến theo kênh bằng consistent hashing, nên một worker thấy toàn bộ lệnh đọc của một kênh và biến đám đông thành đúng một truy vấn. Cùng với việc chuyển từ 177 node Cassandra sang 72 node ScyllaDB, Discord cho biết p99 đọc tin cũ giảm từ 40–125 ms xuống khoảng 15 ms.
+
+<ShardingDiscordCoalescing />
 
 ### Bốn cách hạ nhiệt một hot key
 
-1. **Tách shard hoặc dành riêng một máy.** Ở các hệ thống chia theo dải hoặc bảng danh mục, tầng điều phối có thể chuyển shard nóng sang máy đang rảnh, hoặc cho hot key một shard và một máy riêng, để không vạ lây tới người dùng bình thường. Shard Manager của Meta làm kiểu cân bằng tải này và thêm replica cho shard nóng.
-2. **Thêm muối ở tầng ứng dụng (key salting).** Gắn thêm hai chữ số ngẫu nhiên (`key#00` tới `key#99`) vào khoá trước khi băm. Lệnh ghi cho khoá nổi tiếng đó lập tức được chia đều ra 100 shard khác nhau.
-3. **Gộp request và cache phía trước (request coalescing).** Với hot key nặng về đọc, lớp dịch vụ trung gian gộp hàng nghìn truy vấn giống hệt nhau thành một truy vấn xuống DB. Lớp data service bằng Rust của Discord dùng consistent hashing để mọi request vào cùng một kênh chat đổ về đúng một worker Rust, biến cơn bão `@everyone` thành đúng một lệnh đọc ScyllaDB—góp phần hạ độ trễ p99 đọc tin cũ từ 40–125 ms trên 177 node Cassandra xuống còn ~15 ms trên 72 node ScyllaDB.
-4. **Cơ chế tự điều tiết của cloud.** Adaptive capacity của DynamoDB hay heat management của S3 tự động tách nhỏ dải khoá nóng hoặc cấp thêm băng thông bùng nổ mà không cần người trực can thiệp.
+1. **Tách shard hoặc dành riêng một máy.** Tầng điều phối chuyển shard nóng sang máy rảnh, hoặc cho hot key một shard riêng, để hàng xóm không vạ lây.
+2. **Thêm muối (key salting).** Gắn hậu tố ngẫu nhiên (`key#00` tới `key#99`) trước khi băm, nên lệnh ghi cho một khoá nổi tiếng được chia ra 100 hướng.
+3. **Gộp request và cache phía trước (request coalescing).** Với khoá nặng về đọc, một lớp mỏng gộp các truy vấn giống hệt đang bay thành một lần đọc DB, như Discord đã làm.
+4. **Cơ chế tự điều tiết của cloud.** Adaptive capacity của DynamoDB hay heat management của S3 tự tách dải khoá nóng hoặc cấp thêm băng thông bùng nổ.
 
 <ShardingAFourTools />
 
 <Callout type="warning" title="Thêm muối chỉ cứu ghi, không cứu đọc">
-Tách `celebrity_key` thành `#00` tới `#99` giúp tải **ghi** giảm 100 lần, nhưng mọi lần **đọc** giờ phải hỏi cả 100 khoá phụ rồi ghép lại. Chỉ bật thêm muối cho một danh sách nhỏ các hot key đã xác định để 99,9% khoá bình thường không bị gánh chi phí đọc gấp trăm lần—và gỡ muối khi cơn sốt qua đi.
+Tách `celebrity_key` thành `#00` tới `#99` giảm tải **ghi** 100 lần, nhưng mọi lần **đọc** phải hỏi cả 100 khoá phụ rồi ghép lại. Chỉ thêm muối cho một danh sách nhỏ các hot key đã biết, và gỡ muối khi cơn sốt qua đi.
 </Callout>
 
 <ShardingASalting />
 
-| Kiểu hot key | Cách xử lý hiệu quả nhất | Chi phí ẩn phải trả |
+| Kiểu hot key | Cách xử lý tốt nhất | Chi phí ẩn |
 |---|---|---|
-| Bùng nổ ghi (bình luận viral, bộ đếm) | Thêm muối (`#00..#99`) hoặc tách máy riêng | Đọc phải gom đủ các khoá phụ; cần danh sách theo dõi hot key |
-| Bùng nổ đọc (ping `@everyone`, món hàng flash sale) | Gộp truy vấn đồng thời (coalescing) + cache trước DB | Chấp nhận độ trễ dữ liệu trong cache; cần định tuyến ổn định về cùng worker gộp |
-
-### Ca thật: Discord và ping `@everyone`
-
-**Bối cảnh.** Discord lưu tin nhắn gần đây của mỗi kênh trong một partition Cassandra, khoá `(channel_id, bucket)`. Khoá này hợp với chat bình thường: lịch sử giữ đúng thứ tự và tải được rải qua nhiều kênh.
-
-**Chuyện gì hỏng.** Ví dụ của chính Discord chỉ là giả định: hãy tưởng tượng một thông báo lớn gọi `@everyone` trong server đông người. Cả đám đông cùng lúc đọc một kênh. Toàn bộ lệnh đọc dội vào các replica của đúng một partition, và vì đọc quorum phải chờ nhiều replica nên độ trễ lan sang mọi node giữ partition đó. Thêm muối ở đây cũng không giúp mấy: đây là bão đọc trên một khoá, và thêm muối chỉ làm mỗi lệnh đọc phải hỏi nhiều khoá.
-
-**Ý tưởng nào giải quyết.** Gộp request (request coalescing) ngay trước database. Discord đặt các data service viết bằng Rust giữa API và database, định tuyến theo kênh bằng consistent hashing, nên một worker thấy toàn bộ lệnh đọc của một kênh và biến đám đông thành đúng một truy vấn. Cùng với việc chuyển từ 177 node Cassandra sang 72 node ScyllaDB, Discord cho biết p99 đọc tin cũ giảm từ 40 đến 125 ms xuống còn khoảng 15 ms.
-
-<ShardingDiscordCoalescing />
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Hot key (khoá nóng)**: một partition key gánh tỉ lệ traffic quá lớn so với phần còn lại (ví dụ tài khoản ngôi sao hay bài viết viral).
-- **Key salting (thêm muối vào khoá)**: gắn thêm hậu tố ngẫu nhiên ngắn (`#00..#99`) vào hot key để rải lệnh ghi qua nhiều shard.
-- **Request coalescing (gộp yêu cầu)**: gộp nhiều lệnh đọc giống hệt nhau diễn ra cùng lúc thành một truy vấn duy nhất xuống database rồi trả chung kết quả.
-
-</Concepts>
+| Bùng nổ ghi (bình luận viral, bộ đếm) | Thêm muối cho khoá hoặc tách shard riêng | Đọc phải gom các khoá phụ; cần theo dõi hot key |
+| Bùng nổ đọc (kênh `@everyone`, món hàng flash sale) | Gộp truy vấn đang bay và cache trước DB | Cache có khoảng dữ liệu cũ; cần định tuyến ổn định về worker gộp |
 
 ---
 
 ## 4. Cân bằng lại shard khi cụm máy đổi cỡ
 
-Cụm máy chủ không bao giờ đứng yên: ổ đĩa đầy lên, lượng truy cập tăng vọt, hay một máy bỗng lăn ra chết. **Rebalancing** là quá trình dời dữ liệu và tải truy vấn cho đều lại mỗi khi thêm hoặc bớt node—trong khi hệ thống vẫn phục vụ đọc ghi bình thường và dời ít dữ liệu nhất có thể.
+Cụm máy không bao giờ đứng yên: đĩa đầy, tải vọt, node chết. **Rebalancing** dời dữ liệu và tải mỗi khi thêm hoặc bớt node, tốt nhất là vẫn phục vụ bình thường và dời ít dữ liệu nhất có thể.
 
 ### Vì sao `hash(key) % N` là cái bẫy chết người
 
-Công thức `hash(key) % N` (với `N` là số máy) nhìn qua rất gọn cho tới ngày bạn cắm thêm máy mới. Đổi `N` từ 3 lên 4 làm phần dư của gần như mọi số nguyên thay đổi, ép khoảng 75% toàn bộ khoá phải chuyển nhà qua mạng cùng lúc. Cụm càng to thì tỉ lệ dời càng tệ: từ 31 lên 32 máy kéo theo khoảng 97% database phải di chuyển.
+Đổi `N` từ 3 lên 4 làm phần dư của gần như mọi khoá thay đổi, nên khoảng 75% toàn bộ khoá phải chuyển nhà qua mạng cùng lúc. Cụm càng lớn càng tệ: từ 31 lên 32 máy kéo theo khoảng 97% database phải di chuyển.
 
 <ShardingBModuloMove />
 
@@ -476,11 +301,11 @@ resize 31 -> 32 nodes  mod N moved 9710/10000 ( 97.1%)  jump hash moved  332/100
 
 <ShardingBStrategies />
 
-1. **Fixed number of shards.** Pre-create far more logical shards than physical nodes (`hash(key) % 480`), then map whole logical shards onto machines in a table. Riak, Elasticsearch, Couchbase, and Citus work this way. Notion chose **480** logical shards across 32 Postgres hosts (15 schemas per host) specifically because 480 divides cleanly by 32, 40, and 48—unlike 512, which forces a 2× hardware jump. In 2023, they tripled capacity from 32 to 96 physical hosts with zero downtime by moving whole schemas (15 down to 5 per host) without ever touching `hash(workspace_id) % 480`. The catch: if data grows 100× beyond your original estimate, shards grow huge and slow to recover, and changing that fixed count later requires a full rewrite.
-2. **Dynamic range splitting and merging.** Key-range and hash-range systems (HBase at a 10 GB default, CockroachDB at 512 MiB `range_max_bytes`, TiDB, MongoDB) split an overgrown or over-busy shard in two and hand one half to a quieter node—and merge tiny adjacent ranges back together after heavy deletes. Pre-splitting empty tables avoids starting life on one hot shard, though splitting is expensive (like LSM compaction) right when a shard is already under heavy load.
-3. **Consistent hashing.** Place both keys and nodes (via multiple **virtual nodes**—16 per node by default in Cassandra, 256 in ScyllaDB) onto a hash ring, or use algorithmic variants like Rendezvous hashing or Jump Consistent Hash. Adding a 4th node moves only about 1/N of keys, roughly 25% in expectation (a small simulation gave 21%)—straight from existing nodes to the newcomer, never bouncing keys between older hosts.
+1. **Fixed number of shards.** Pre-create far more logical shards than nodes (`hash(key) % 480`), then map whole shards onto machines in a table. Riak, Elasticsearch, Couchbase and Citus work this way. Notion chose **480** logical shards on 32 Postgres hosts (15 schemas each) because 480 divides cleanly by 32, 40 and 48, unlike 512. In 2023 it tripled to 96 hosts with no downtime by moving whole schemas (15 down to 5 per host) without touching `hash(workspace_id) % 480`. The catch: if data grows 100× past your estimate, shards become huge and slow to recover, and changing the fixed count means a full rewrite.
+2. **Dynamic range splitting and merging.** HBase (10 GB default), CockroachDB (512 MiB `range_max_bytes`), TiDB and MongoDB split an overgrown or over-busy shard in two and hand one half to a quieter node, then merge small neighbors after heavy deletes. Pre-split empty tables so day one does not land on a single shard; splitting costs I/O just when a shard is already under load.
+3. **Consistent hashing.** Place keys and nodes on a hash ring, giving each node many **virtual nodes** (16 per node by default in Cassandra, 256 in ScyllaDB), or use Rendezvous or Jump Consistent Hash. Adding a 4th node moves only about 1/N of the keys, straight from the old nodes to the newcomer and never between old nodes.
 
-Try switching strategies, adding nodes, and flipping on a celebrity burst below:
+Try switching strategies, adding nodes and flipping on a celebrity burst below:
 
 </En>
 
@@ -498,9 +323,9 @@ resize 31 -> 32 nodes  mod N moved 9710/10000 ( 97.1%)  jump hash moved  332/100
 
 <ShardingBStrategies />
 
-1. **Số shard cố định (fixed number of shards).** Chia sẵn số shard logic nhiều gấp bội số máy vật lý (`hash(key) % 480`), rồi dùng một bảng ánh xạ để gán nguyên từng shard lên các máy. Riak, Elasticsearch, Couchbase và Citus dùng cách này. Notion chọn **480** shard logic trên 32 máy Postgres (mỗi máy 15 schema) chính vì 480 chia hết cho 32, 40 lẫn 48—không bị ép nhân đôi phần cứng đột ngột như con số 512. Tới năm 2023, họ tăng cụm từ 32 lên 96 máy mà không hề downtime chỉ bằng cách chuyển nguyên các cụm 5 schema sang máy mới mà không đụng gì tới công thức `hash(workspace_id) % 480`. Điểm yếu: nếu dữ liệu phình gấp trăm lần dự kiến ban đầu, từng shard trở nên khổng lồ và khôi phục rất chậm, còn muốn đổi tổng số shard cố định thì gần như phải viết lại toàn bộ bảng.
-2. **Tách và gộp dải động (dynamic splitting & merging).** Các hệ thống chia theo dải khoá hoặc dải băm (HBase mặc định 10 GB, CockroachDB mặc định `range_max_bytes` 512 MiB, TiDB, MongoDB) tự tách đôi một shard khi nó phình quá ngưỡng hoặc nhận quá nhiều ghi, chuyển một nửa sang máy rảnh—và gộp lại hai dải liền kề nếu dữ liệu bị xoá đi nhiều. Chia trước (pre-splitting) giúp bảng mới tạo không bị dồn vào một shard đầu, nhưng bản thân thao tác tách lại rất tốn I/O (như compaction) ngay đúng lúc shard đó đang chịu tải cao nhất.
-3. **Consistent hashing.** Đặt cả khoá lẫn máy (thông qua nhiều **virtual node**—Cassandra mặc định 16 vnode mỗi máy, ScyllaDB dùng 256) lên cùng một vòng tròn băm, hoặc dùng biến thể toán học như Rendezvous hay Jump Consistent Hash. Khi thêm máy thứ 4, chỉ khoảng 1/N khoá, tức xấp xỉ 25% theo kỳ vọng (một mô phỏng nhỏ cho ra 21%), chuyển thẳng sang máy mới, tuyệt đối không làm các máy cũ đá dữ liệu qua lại với nhau.
+1. **Số shard cố định.** Chia sẵn số shard logic nhiều gấp bội số máy (`hash(key) % 480`), rồi dùng một bảng ánh xạ gán nguyên từng shard lên máy. Riak, Elasticsearch, Couchbase và Citus làm vậy. Notion chọn **480** shard logic trên 32 máy Postgres (mỗi máy 15 schema) vì 480 chia hết cho 32, 40 lẫn 48, không như 512. Năm 2023 họ tăng gấp ba lên 96 máy mà không downtime, chỉ bằng cách chuyển nguyên các schema (từ 15 xuống 5 mỗi máy) mà không đụng tới `hash(workspace_id) % 480`. Điểm yếu: nếu dữ liệu phình gấp trăm lần dự kiến, shard thành khổng lồ và khôi phục chậm, còn đổi số shard cố định thì gần như phải viết lại toàn bộ.
+2. **Tách và gộp dải động.** HBase (mặc định 10 GB), CockroachDB (`range_max_bytes` 512 MiB), TiDB và MongoDB tách đôi một shard khi nó phình quá hoặc quá bận, chuyển một nửa sang máy rảnh, rồi gộp các dải nhỏ liền kề sau khi xoá nhiều. Chia trước (pre-splitting) bảng trống để ngày đầu không dồn vào một shard; việc tách tốn I/O đúng lúc shard đang chịu tải.
+3. **Consistent hashing.** Đặt khoá và máy lên một vòng băm, cho mỗi máy nhiều **virtual node** (Cassandra mặc định 16, ScyllaDB 256), hoặc dùng Rendezvous hay Jump Consistent Hash. Thêm máy thứ 4 chỉ dời khoảng 1/N khoá, đi thẳng từ các máy cũ sang máy mới, không bao giờ đá qua lại giữa các máy cũ.
 
 Bạn thử chuyển qua lại các chiến lược, thêm bớt node và bật thử hot key ngay dưới đây:
 
@@ -516,157 +341,105 @@ Bạn thử chuyển qua lại các chiến lược, thêm bớt node và bật 
 
 ### Automatic vs. manual rebalancing: watch out for cascades
 
-Cloud services such as DynamoDB automatically split and migrate shards within minutes to absorb traffic surges. That automation is convenient, yet pairing fully automatic rebalancing with automatic failure detection hides a dangerous loop:
+DynamoDB-style services split and migrate shards automatically within minutes. Pair fully automatic rebalancing with automatic failure detection, though, and you can get a loop:
 
-1. One node gets overloaded and becomes slow to answer heartbeats.
-2. Peers falsely assume the slow node is dead and start rebalancing its shards onto other nodes.
-3. Copying gigabytes across the network pushes the remaining nodes over their limit too, triggering a **cascading failure**.
+1. One node is overloaded and answers heartbeats slowly.
+2. Peers wrongly decide it is dead and start moving its shards to other nodes.
+3. Copying gigabytes over the network pushes the remaining nodes past their limits, a **cascading failure**.
 
-That is why engines like Couchbase and Riak compute a rebalance plan automatically but wait for a human operator to commit it—and why teams still pre-split or pre-scale ahead of predictable surges like Black Friday or World Cup ticket drops.
+That is why Couchbase and Riak compute a rebalance plan but wait for a human to commit it, and why teams pre-split ahead of predictable surges like Black Friday.
 
 <ShardingBCascade />
-
-<Concepts>
-
-- **Rebalancing**: moving shards between nodes so storage and query load stay balanced after adding, removing, or replacing machines.
-- **Pre-splitting**: defining initial shard boundaries on an empty database so day-one writes do not all land on a single shard.
-- **Virtual node (vnode)**: giving each physical machine multiple positions on a consistent hashing ring so key ownership evens out.
-- **Cascading failure**: a chain reaction where one overloaded or failed node shifts load onto neighbors and knocks them down too.
-
-</Concepts>
 
 ---
 
 ## 5. Request routing and service discovery
 
-Once data is spread across dozens of shards, a client trying to read `user_42` faces a basic question: which IP address and port should it talk to? Unlike stateless web servers behind a round-robin load balancer, only a node holding a replica of `user_42`'s shard can answer.
+With data spread over dozens of shards, a client reading `user_42` must know which IP and port to call. Unlike stateless web servers behind a round-robin load balancer, only a node holding a replica of that shard can answer.
 
 <ShardingBShardMap />
 
-There are three ways systems solve request routing:
-
-| Routing pattern | How a request reaches the owner | Extra network hop? | Trade-off |
+| Routing pattern | How a request reaches the owner | Extra hop? | Trade-off |
 |---|---|---|---|
-| **Any node forwards** (e.g., Cassandra coordinator) | Client hits any node via LB; node forwards if needed | Yes, if wrong node | Simple clients; extra hop + tail latency on miss |
-| **Dedicated routing tier** (`mongos`, Vitess `VTGate`, DynamoDB routers) | Partition-aware stateless proxy routes straight to shard | Yes, 1 proxy hop | Centralizes topology cache; keeps app code clean |
-| **Smart client** (partition-aware driver) | Client caches shard map and connects directly | No (direct) | Lowest latency; hard to keep drivers updated across languages |
+| **Any node forwards** (Cassandra coordinator) | Client calls any node; it forwards if needed | Yes, if wrong node | Simple clients; extra hop and tail latency on a miss |
+| **Routing tier** (`mongos`, Vitess `VTGate`) | A partition-aware stateless proxy routes to the shard | Yes, one proxy hop | Central topology cache; clean app code |
+| **Smart client** (partition-aware driver) | Client caches the shard map and connects directly | No | Lowest latency; hard to keep drivers current across languages |
 
 <ShardingRouting />
 
 ### Keeping the shard map consistent without split-brain
 
-Every node, proxy, or smart client needs to know when a shard changes owners—and if two controllers disagree about who owns shard 17, you get **split-brain** corruption.
+Every node, proxy or smart client must learn when a shard changes owner. If two controllers disagree about who owns shard 17, you get **split-brain** and corrupted data.
 
 <ShardingBSplitBrain />
 
-- **Consensus-backed coordination services:** HBase and SolrCloud rely on **ZooKeeper**; Kubernetes uses **etcd**; Kafka, CockroachDB (via meta ranges), YugabyteDB, TiDB, and ScyllaDB embed **Raft** directly. Routers watch the consensus store for topology updates so there is always one authoritative owner.
-- **Gossip protocols:** Riak skips central coordinators and gossips cluster state peer-to-peer between nodes. That tolerates temporary conflicting shard views—acceptable only in leaderless systems built for weak consistency.
+- **Consensus-backed coordination:** HBase and SolrCloud use ZooKeeper, Kubernetes uses etcd, and Kafka, CockroachDB, YugabyteDB, TiDB and ScyllaDB embed Raft. Routers watch that store, so there is one authoritative owner.
+- **Gossip:** Riak spreads cluster state peer to peer. It tolerates briefly conflicting views, which suits only leaderless systems built for weak consistency.
 
-Even with Raft or ZooKeeper, watch the **cutover window** while a shard migrates from node A to node B: in-flight requests sent to A seconds before the switch need clean redirects or brief retry handling. And DNS? Use DNS to locate the stable IPs of routers or nodes, never for rapidly changing key-to-shard maps.
+Even with Raft or ZooKeeper, watch the **cutover window** while a shard moves from node A to B: requests in flight to A need a clean redirect or retry. Use DNS to find the stable addresses of routers, never for a fast-changing key-to-shard map.
 
 <ShardingBCutover />
-
-<Callout type="tip" title="Watch the proxy connection math during resharding">
-When Notion tripled from 32 to 96 physical Postgres shards, dual-writing and failing over temporarily multiplied downstream connections from their PgBouncer proxy tier. They had to shard the PgBouncer tier itself into four independent pools first, capping any proxy failure to 25% of the fleet.
-</Callout>
-
-<Concepts>
-
-- **Request routing**: figuring out which node IP and port currently owns the shard for a requested key.
-- **Routing tier**: a stateless, partition-aware proxy layer (such as Vitess `VTGate` or `mongos`) sitting between app servers and database shards.
-- **Coordination service**: a consensus-backed metadata store (such as ZooKeeper or etcd) holding the single source of truth for shard-to-node ownership.
-- **Split-brain**: a fault where two parts of a cluster independently act as the owner or leader for the same shard at the same time.
-
-</Concepts>
 
 ---
 
 ## 6. Secondary indexes across shards
 
-Everything above assumed you look up rows by their partition key. The moment a product needs `WHERE customer_id = 42` or `WHERE status = 'pending'` on a table sharded by `order_id`, you need a **secondary index**—and secondary indexes do not align cleanly with primary-key shards.
-
-Databases pick between two designs, and each flips the read-vs.-write cost:
+Everything so far assumed you look rows up by partition key. `WHERE customer_id = 42` on a table sharded by `order_id` needs a **secondary index**, and it does not line up with primary-key shards. Databases pick one of two designs, and each flips the read-vs.-write cost.
 
 </En>
 
 <Vi>
 
-<Figure src={notionSchemas} alt="Sơ đồ của Notion minh hoạ 15 schema Postgres logic được chia thành 3 nhóm mỗi nhóm 5 schema và sao chép sang 3 máy chủ database vật lý mới mà không đổi cách ánh xạ khoá" caption="Số shard cố định ngoài thực tế: Notion dời nguyên các cụm 5 schema từ một máy Postgres quá tải sang 3 máy mới mà không phải sửa lại hàm băm." sourceTitle="Notion Engineering — The Great Re-shard" sourceUrl="https://www.notion.com/blog/the-great-re-shard" />
+<Figure src={notionSchemas} alt="Sơ đồ của Notion cho thấy 15 schema Postgres logic được chia thành 3 nhóm mỗi nhóm 5 schema và sao chép sang 3 máy chủ database vật lý mới mà không đổi cách ánh xạ khoá" caption="Số shard cố định ngoài thực tế: Notion dời nguyên các cụm 5 schema từ một máy Postgres quá tải sang 3 máy mới mà không phải sửa lại hàm băm." sourceTitle="Notion Engineering — The Great Re-shard" sourceUrl="https://www.notion.com/blog/the-great-re-shard" />
 
 <ShardingNotionMapping />
 
 ### Tự động rebalance hay để người duyệt: cẩn thận hiệu ứng domino
 
-Các dịch vụ cloud như DynamoDB có thể tự động tách và dời shard chỉ trong vài phút khi tải tăng vọt. Tự động hoàn toàn nghe rất nhàn, nhưng nếu ghép chung nó với cơ chế tự phát hiện node chết, bạn rất dễ dính một vòng lặp nguy hiểm:
+Các dịch vụ kiểu DynamoDB tự tách và dời shard trong vài phút. Nhưng ghép rebalance hoàn toàn tự động với tự phát hiện node chết là dính ngay một vòng lặp:
 
-1. Một node bị quá tải nên trả lời heartbeat chậm chạp.
-2. Các node khác tưởng nhầm node đó đã chết, lập tức tự động dời shard của nó sang các máy còn lại.
-3. Việc sao chép hàng chục gigabyte qua mạng đẩy luôn các máy còn lại vượt ngưỡng chịu tải, kích hoạt một vụ **sập dây chuyền (cascading failure)**.
+1. Một node quá tải nên trả lời heartbeat chậm.
+2. Các node khác tưởng nhầm nó đã chết và bắt đầu dời shard của nó sang máy khác.
+3. Sao chép hàng gigabyte qua mạng đẩy luôn các máy còn lại vượt ngưỡng, thành **sập dây chuyền (cascading failure)**.
 
-Đó là lý do Couchbase hay Riak chỉ *tính sẵn* phương án rebalance rồi đợi kỹ sư vận hành bấm duyệt—và các team vẫn chủ động tách shard từ trước trước những ngày cao điểm đoán trước được như Black Friday hay mở bán vé World Cup.
+Đó là lý do Couchbase và Riak tính sẵn phương án rebalance rồi đợi con người bấm duyệt, và các team chia trước (pre-split) khi biết trước đợt tải vọt như Black Friday.
 
 <ShardingBCascade />
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Rebalancing (cân bằng lại tải)**: dời các shard qua lại giữa các máy để giữ dung lượng và tải truy vấn đồng đều khi thêm, bớt hoặc thay máy.
-- **Pre-splitting (chia dải trước)**: khai báo sẵn ranh giới các shard ngay khi database còn trống để lệnh ghi ngày đầu không dồn hết vào một máy.
-- **Virtual node (vnode / node ảo)**: gán cho mỗi máy vật lý nhiều vị trí trên vòng consistent hashing để phân bổ khoá đều tay hơn.
-- **Cascading failure (sập dây chuyền)**: phản ứng dây chuyền khi một node chết hoặc quá tải đẩy việc sang các node bên cạnh và kéo sập nốt chúng.
-
-</Concepts>
 
 ---
 
 ## 5. Định tuyến request tới đúng shard
 
-Khi dữ liệu đã nằm rải trên hàng chục shard, một client muốn đọc `user_42` đối mặt ngay câu hỏi thực tế: gửi gói tin tới địa chỉ IP và cổng nào? Khác với web server không trạng thái đứng sau load balancer vòng tròn, một lệnh đọc `user_42` chỉ có thể được xử lý bởi đúng máy đang giữ bản sao shard chứa `user_42`.
+Khi dữ liệu rải trên hàng chục shard, client đọc `user_42` phải biết gọi IP và cổng nào. Khác với web server không trạng thái sau load balancer vòng tròn, chỉ node giữ replica của shard đó mới trả lời được.
 
 <ShardingBShardMap />
 
-Hệ thống phân tán giải bài toán định tuyến này theo ba mô hình chính:
-
-| Mô hình định tuyến | Request tìm tới đúng shard ra sao | Tốn thêm hop mạng? | Điểm đánh đổi |
+| Mô hình định tuyến | Request tới đúng shard ra sao | Thêm hop? | Đánh đổi |
 |---|---|---|---|
-| **Hỏi node bất kỳ** (vd: coordinator của Cassandra) | Client gọi đại một node qua LB; node tự chuyển tiếp nếu không giữ shard | Có, nếu gọi nhầm node | Client cực gọn; tốn thêm hop và tăng tail latency nếu trượt |
-| **Tầng proxy định tuyến** (`mongos`, `VTGate` của Vitess, router DynamoDB) | Proxy không lưu trạng thái nhưng nắm bản đồ shard đứng ra điều hướng | Có, 1 hop qua proxy | Tập trung cache bản đồ định tuyến; giữ code app sạch sẽ |
-| **Smart client** (driver tự biết chia shard) | Client cache thẳng bản đồ shard và nối trực tiếp tới đúng node | Không (nối thẳng) | Độ trễ thấp nhất; rất cực khi phải cập nhật driver nhiều ngôn ngữ |
+| **Hỏi node bất kỳ** (coordinator của Cassandra) | Client gọi đại một node; node chuyển tiếp nếu cần | Có, nếu gọi nhầm | Client gọn; thêm hop và tail latency khi trượt |
+| **Tầng proxy định tuyến** (`mongos`, `VTGate` của Vitess) | Proxy không trạng thái nắm bản đồ shard đứng ra điều hướng | Có, một hop qua proxy | Tập trung cache bản đồ; code app sạch |
+| **Smart client** (driver tự biết chia shard) | Client cache bản đồ shard và nối thẳng tới node | Không | Độ trễ thấp nhất; khó giữ driver nhiều ngôn ngữ luôn mới |
 
 <ShardingRouting />
 
 ### Giữ bản đồ shard thống nhất mà không bị split-brain
 
-Dù là node, proxy hay smart client, tất cả đều phải biết ngay khi một shard vừa đổi chủ—và nếu hai bộ điều khiển cùng tưởng mình đang giữ bản đồ đúng cho shard 17, hệ thống sẽ bị **split-brain** và làm hỏng dữ liệu.
+Mọi node, proxy hay smart client đều phải biết ngay khi một shard đổi chủ. Nếu hai bộ điều khiển cùng tưởng mình giữ bản đồ đúng cho shard 17, hệ thống bị **split-brain** và hỏng dữ liệu.
 
 <ShardingBSplitBrain />
 
-- **Dịch vụ điều phối dùng thuật toán đồng thuận (consensus):** HBase và SolrCloud dùng **ZooKeeper**; Kubernetes dùng **etcd**; còn Kafka, CockroachDB (qua meta range), YugabyteDB, TiDB và ScyllaDB nhúng thẳng **Raft** vào lõi. Bộ định tuyến đăng ký nhận cập nhật từ kho metadata này nên luôn chỉ có một chủ sở hữu hợp lệ tại một thời điểm.
-- **Giao thức truyền tin đồn (gossip):** Riak bỏ qua bộ điều phối trung tâm và để các node tự truyền tin cho nhau. Cách này chấp nhận có lúc các máy nhìn thấy bản đồ hơi lệch nhau—chỉ hợp với mô hình leaderless vốn chấp nhận nhất quán yếu.
+- **Điều phối dựa trên đồng thuận (consensus):** HBase và SolrCloud dùng ZooKeeper, Kubernetes dùng etcd, còn Kafka, CockroachDB, YugabyteDB, TiDB và ScyllaDB nhúng Raft. Bộ định tuyến theo dõi kho này nên chỉ có một chủ sở hữu hợp lệ.
+- **Gossip:** Riak truyền trạng thái cụm từ node sang node. Cách này chấp nhận có lúc các máy thấy bản đồ lệch nhau, chỉ hợp với hệ leaderless chấp nhận nhất quán yếu.
 
-Kể cả khi có Raft hay ZooKeeper, hãy luôn để ý **khoảng chuyển giao (cutover window)** lúc shard đang dời từ máy A sang máy B: các request đang bay tới A ngay trước tích tắc chuyển đổi cần được điều hướng lại hoặc retry sạch sẽ. Còn DNS? Chỉ nên dùng DNS để trỏ tới địa chỉ IP ít thay đổi của tầng router hoặc node, không bao giờ dùng để tra vị trí khoá-tới-shard.
+Kể cả có Raft hay ZooKeeper, hãy để ý **khoảng chuyển giao (cutover window)** lúc shard dời từ máy A sang B: request đang bay tới A cần được chuyển hướng hoặc retry sạch sẽ. Dùng DNS để tìm địa chỉ ổn định của router, đừng dùng nó để tra bản đồ khoá-tới-shard vốn đổi liên tục.
 
 <ShardingBCutover />
-
-<Callout type="tip" title="Đừng quên bài toán số lượng kết nối khi re-shard">
-Khi Notion tăng gấp ba từ 32 lên 96 máy Postgres, việc ghi song song và chuyển mạch tạm thời làm số kết nối từ tầng PgBouncer vọt ngưỡng. Họ buộc phải chia nhỏ chính cụm PgBouncer thành 4 nhóm độc lập trước khi chuyển shard, vừa đủ tải vừa khoanh vùng sự cố proxy chỉ ảnh hưởng tối đa 25% hệ thống.
-</Callout>
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Request routing (định tuyến truy vấn)**: tìm ra đúng địa chỉ IP và port của máy đang giữ shard chứa khoá cần đọc/ghi.
-- **Routing tier (tầng định tuyến)**: lớp proxy không trạng thái nhưng nắm bản đồ chia shard (như `VTGate` hay `mongos`) đứng giữa app và database.
-- **Coordination service (dịch vụ điều phối)**: kho lưu metadata dựa trên đồng thuận (như ZooKeeper hoặc etcd) giữ nguồn chân lý duy nhất về việc shard nào nằm ở node nào.
-- **Split-brain (não phân đôi)**: lỗi hai phần của cụm mất đồng bộ và cùng tự nhận quyền làm chủ cho cùng một shard tại một thời điểm.
-
-</Concepts>
 
 ---
 
 ## 6. Secondary index khi dữ liệu nằm nhiều shard
 
-Mọi phần ở trên đều giả sử bạn luôn biết partition key khi truy vấn. Chỉ cần sản phẩm thêm một bộ lọc `WHERE customer_id = 42` hay `WHERE status = 'pending'` trên bảng đang chia theo `order_id`, bạn lập tức cần **secondary index (chỉ mục phụ)**—và secondary index thì không nằm khớp theo ranh giới của khoá chính.
-
-Các database chọn một trong hai kiến trúc dưới đây, mỗi bên lật ngược cán cân chi phí giữa đọc và ghi:
+Mọi phần trên giả sử bạn luôn tra dòng theo partition key. `WHERE customer_id = 42` trên bảng chia theo `order_id` cần một **secondary index (chỉ mục phụ)**, và nó không khớp với ranh giới shard của khoá chính. Database chọn một trong hai kiến trúc, mỗi bên lật ngược cán cân chi phí đọc và ghi.
 
 </Vi>
 
@@ -676,64 +449,101 @@ Các database chọn một trong hai kiến trúc dưới đây, mỗi bên lậ
 
 ### Local indexes: fast writes, tail-amplified reads
 
-In a **local (document-partitioned) index**—used by MongoDB, Cassandra, Elasticsearch, SolrCloud, Riak, and VoltDB—each shard maintains secondary indexes covering only the rows it stores. Writing or deleting a row updates just one shard synchronously.
+In a **local (document-partitioned) index**, used by MongoDB, Cassandra, Elasticsearch and others, each shard indexes only the rows it stores, so a write touches one shard. The pain is on reads that lack the partition key: `WHERE customer_id = 42` triggers a **scatter/gather**, where the coordinator queries every shard in parallel and waits for all of them. Two things hurt:
 
-The pain arrives on reads when you do not know the partition key. Querying `WHERE customer_id = 42` triggers a **scatter/gather**: the coordinator queries *every* shard in parallel and waits for all of them to reply. Even in parallel, two things hurt:
-
-1. **Tail latency amplification.** If 99 out of 100 shards answer in 5 ms and shard 73 hits a slow disk or GC pause taking 92 ms, the whole query takes 92 ms.
-2. **A throughput ceiling.** Adding more shards lets you store more data, yet if every secondary-index search still wakes up every shard, cluster read QPS barely improves.
+1. **Tail latency amplification.** If 99 of 100 shards answer in 5 ms and one hits a GC pause taking 92 ms, the whole query takes 92 ms.
+2. **A throughput ceiling.** More shards store more data, but if every index search still wakes every shard, read QPS barely improves.
 
 <ShardingBScatter />
 
-One warning: if you run a pure key-value store without built-in secondary indexes, do not hand-roll index tables in application code unless you have multi-object transactions—one crash mid-request leaves ghost IDs in your index forever.
+On a key-value store without built-in secondary indexes, do not hand-roll index tables in application code without multi-object transactions: one crash mid-request leaves ghost IDs in your index forever.
 
 ### Global indexes: fast index lookups, cross-shard writes
 
-In a **global (term-partitioned) index**—supported by CockroachDB, TiDB, YugabyteDB, and DynamoDB GSIs—the index itself is sharded by the indexed value (`customer_id`), separate from the primary table. Finding matching IDs for `customer_id = 42` hits a single index shard.
+In a **global (term-partitioned) index**, supported by CockroachDB, TiDB, YugabyteDB and DynamoDB GSIs, the index is itself sharded by the indexed value, separate from the table. `customer_id = 42` hits a single index shard. The costs:
 
-That single-shard index lookup comes with three real trade-offs:
-
-- **Writes touch multiple shards.** Inserting one order with three indexed columns can update four shards (one data shard, three index shards). DynamoDB updates its Global Secondary Indexes **asynchronously** so primary writes stay fast, meaning a read right after a write can return stale index results; CockroachDB and TiDB update global indexes synchronously via **distributed transactions**, trading write latency for strict consistency.
-- **Fetching full rows still fans out.** The index shard returns primary keys (`105, 812, 1204`); if your query needs columns not projected into the index, the engine still fetches those rows from their respective data shards.
-- **Multi-term `AND` queries cross the network.** Searching `color = 'red' AND make = 'honda'` hits two different index shards and has to ship long postings lists over the network to intersect them.
+- **Writes touch several shards.** An order with three indexed columns can update four shards. DynamoDB updates GSIs **asynchronously**, so a read right after a write can return stale index results; CockroachDB and TiDB update synchronously through **distributed transactions**, trading write latency for consistency.
+- **Fetching full rows still fans out.** The index shard returns primary keys, and columns not in the index come from the data shards.
+- **Multi-term `AND` queries cross the network.** `color = 'red' AND make = 'honda'` hits two index shards and ships long postings lists to intersect them.
 
 <ShardingBGlobalWrite />
 
 | Dimension | Local (document-partitioned) | Global (term-partitioned) |
 |---|---|---|
 | Write path | 1 shard (fast, synchronous) | 2+ shards (async lag or distributed tx) |
-| Single-term read | All shards (scatter/gather, high p99) | 1 index shard for IDs (+ data shards if full row needed) |
-| Multi-term `AND` | Intersected locally inside each shard | Intersects postings lists across index shards |
-| Systems | MongoDB, Elasticsearch, Cassandra, Riak | CockroachDB, TiDB, YugabyteDB, DynamoDB GSI |
-
-<Concepts>
-
-- **Local secondary index**: an index stored inside each shard covering only that shard's own rows (document-partitioned).
-- **Global secondary index**: a separate, independently sharded index spanning all rows across the cluster (term-partitioned).
-- **Scatter/gather**: broadcasting one read query to every shard in parallel and merging their replies.
-- **Postings list**: the list of matching record IDs stored under a single value in an index.
-
-</Concepts>
+| Single-term read | All shards (scatter/gather, high p99) | 1 index shard (+ data shards for full rows) |
+| Multi-term `AND` | Intersected locally in each shard | Postings lists intersected across index shards |
 
 ---
 
-## Key takeaways
+## Remember this
 
-- **Delay sharding until replication and vertical scaling run out of room.** Sharding breaks cross-shard joins and cheap single-node transactions, so start simple—and when you shard for multitenancy, isolate tenants by cell or tenant ID while planning early for giant whale customers.
-- **Pick compound keys `(partition_key, sort_key)` over pure timestamps or pure hashes.** Hashing only the entity prefix spreads writes evenly across machines while keeping each entity's timeline sorted inside one shard, as Discord did with `(channel_id, bucket)`.
-- **Remember that uniform hashing cannot save a celebrity hot key.** Isolate hot keys to dedicated shards, salt writes (`#00..#99`) only for tracked hot keys, and use request coalescing in front of the database for read storms.
-- **Never ship `hash(key) % N` to production.** Use pre-allocated highly composite logical shards (like Notion's 480), dynamic range splitting/merging, or virtual-node consistent hashing—and keep human approval or throttling in the loop so auto-rebalancing does not trigger cascading failures.
-- **Choose local vs. global secondary indexes by your read/write ratio and staleness budget.** Local indexes keep writes single-shard at the cost of scatter/gather tail latency; global indexes speed up single-term lookups while pushing complexity onto async replication lag or distributed transactions.
+| Idea | In one line |
+|---|---|
+| Shard / partition | One slice of the dataset; each record has one home shard, which can still be replicated |
+| Partition key | The field that decides the shard; changing it later is painful |
+| Key-range vs. hash | Range keeps order and scans but piles sequential keys on one shard; hash spreads writes and loses range scans |
+| Compound key | `(partition_key, sort_key)`: hash the first part, keep rows sorted by the second |
+| Hot key / skew | One key takes outsized traffic; a good hash cannot spread a single key |
+| Salting | Random suffix `#00..#99` splits a hot key's writes, but reads must merge all suffixes |
+| Request coalescing | Merge identical in-flight reads into one query; fixes read storms where salting cannot |
+| `hash(key) % N` | Moves about N/(N+1) of keys when N changes (97% going 31 to 32) |
+| Fixed logical shards | Many more shards than nodes (Notion: 480); move whole shards, never change the hash |
+| Consistent hashing / vnodes | Keys and nodes on a ring; adding a node moves about 1/N of keys |
+| Cascading failure | Auto-detection plus auto-rebalance: a slow node looks dead, its shards move, the load kills the rest |
+| Request routing | Any-node forwarding, a routing tier or a smart client; shard map kept by ZooKeeper, etcd or Raft |
+| Split-brain | Two controllers both claim to own a shard; prevented by a consensus-backed map |
+| Local vs. global index | Local: one-shard writes, scatter/gather reads. Global: one-shard index reads, multi-shard (async or transactional) writes |
+| Cell | A self-contained slice of tenants that limits the blast radius |
 
----
+**Rules of thumb**
 
-## Review questions
+- Delay sharding until replicas and a bigger machine run out; then shard multitenant data by tenant and plan for whales.
+- Never use a timestamp or an increasing ID alone as a range key; use a compound key.
+- Never ship `hash(key) % N`; use fixed logical shards, range splitting or consistent hashing.
+- Hot key on writes: salt only known hot keys. Hot key on reads: coalesce and cache.
+- Keep a human or a throttle between failure detection and rebalancing.
+- Choose local vs. global indexes by read/write ratio and how much staleness you accept.
 
-1. Notion sharded Postgres into **480** logical shards across 32 physical machines rather than 512 or directly using `hash(workspace_id) % 32`. What two operational problems would `512` or `% 32` have caused when CPU hit 90% in late 2022? *(Section 1, Section 4)*
-2. An IoT pipeline stores readings with `timestamp` as the partition key using key-range sharding. Why do 99% of writes hit one machine, and what single change to the key keeps both writes balanced and per-sensor time scans fast? *(Section 2)*
-3. Adding `#00..#99` suffixes to a viral product key immediately fixes write saturation on its shard. What breaks on the read path, and why must you avoid salting normal cold keys? *(Section 3)*
-4. During a peak spike, one overloaded node starts answering cluster health checks slowly, and the cluster has fully automatic failure detection and automatic rebalancing turned on. Walk through the chain reaction that can take down the whole cluster. *(Section 4)*
-5. You build an e-commerce search page filtering orders by `customer_email` on a table sharded by `order_id`. Compare what slows down—or goes stale—under a local index, a DynamoDB-style async global index, and a CockroachDB-style transactional global index. *(Section 6)*
+## Check yourself
+
+1. Why did Notion choose 480 logical shards rather than 512 or `% 32`, and what did that make possible in 2023? ([Three rebalancing strategies](#three-rebalancing-strategies-that-actually-work))
+2. Why do all new writes hit one shard when `timestamp` is the range key, and what one change fixes it? ([Key-range sharding](#key-range-sharding-fast-scans-dangerous-timestamps))
+3. Why does salting a viral key fix writes but hurt reads, and why did Discord not use it for `@everyone`? ([Four tools](#four-tools-for-cooling-a-hot-key))
+4. How can automatic failure detection plus automatic rebalancing take down a whole cluster? ([Cascades](#automatic-vs-manual-rebalancing-watch-out-for-cascades))
+5. For a search by `customer_email` on a table sharded by `order_id`, what is slow or stale under a local index, an async global index and a transactional global index? ([Global indexes](#global-indexes-fast-index-lookups-cross-shard-writes))
+
+## Asked in interviews
+
+<InterviewQ q="When should you shard a database, and what do you lose?">
+- Last, after a bigger machine and read replicas, because replicas do not add write capacity or storage.
+- Costs: cross-shard joins and transactions get slow, and changing the partition key is painful.
+- For multitenant SaaS, shard by tenant ID, and say how you would handle one tenant too big for a shard.
+</InterviewQ>
+
+<InterviewQ q="Range or hash partitioning: how do you choose?">
+- Range keeps sorted order and cheap range scans; hash spreads writes evenly but turns range scans into scatter/gather.
+- Trap: timestamps or auto-increment IDs as a range key send all writes to the newest shard.
+- Common answer: a compound key, hashing the entity and sorting by time inside the shard.
+</InterviewQ>
+
+<InterviewQ q="One celebrity account takes most of the traffic. What do you do?">
+- A good hash cannot split one key, so the hot shard stays hot.
+- Writes: salt the key `#00..#99` for tracked hot keys, or give it a dedicated shard; say reads then must merge all suffixes.
+- Reads: coalesce identical in-flight queries and cache in front of the database.
+</InterviewQ>
+
+<InterviewQ q="Why not use hash(key) % N, and what do you use instead?">
+- Changing N changes the remainder of almost every key, so most data moves when you add a node.
+- Alternatives: fixed logical shards mapped to nodes, dynamic range splitting, or consistent hashing with virtual nodes.
+- Trap: fully automatic rebalancing plus failure detection can cascade, so keep a human approval or throttling.
+</InterviewQ>
+
+<InterviewQ q="How do you search by a column that is not the shard key?">
+- A secondary index: local per shard, or global and sharded by the indexed value.
+- Local: one-shard writes but scatter/gather reads with tail latency. Global: single-shard index reads but multi-shard writes.
+- Say global indexes are asynchronous (stale reads) or transactional (slower writes), and name an example of each.
+</InterviewQ>
 
 </En>
 
@@ -741,63 +551,100 @@ That single-shard index lookup comes with three real trade-offs:
 
 ### Local index: ghi cực nhanh, đọc dễ dính tail latency
 
-Với **local index (chia theo từng shard dữ liệu)**—được dùng ở MongoDB, Cassandra, Elasticsearch, SolrCloud, Riak và VoltDB—mỗi shard chỉ đánh index cho riêng các dòng nằm trên nó. Ghi hay xoá một bản ghi chỉ chạm đúng một shard, đồng bộ và rất gọn.
+Với **local index (chia theo từng shard dữ liệu)**, dùng ở MongoDB, Cassandra, Elasticsearch và nhiều hệ khác, mỗi shard chỉ đánh index cho các dòng nằm trên nó, nên một lệnh ghi chỉ chạm một shard. Đau đầu nằm ở lệnh đọc không có partition key: `WHERE customer_id = 42` kích hoạt **scatter/gather**, coordinator gửi truy vấn tới mọi shard song song rồi chờ đủ kết quả. Hai nhược điểm:
 
-Đau đầu bắt đầu ở chiều đọc khi truy vấn không chứa partition key. Lệnh `WHERE customer_id = 42` buộc hệ thống chạy **scatter/gather**: gửi truy vấn tới *tất cả* các shard song song rồi chờ gom đủ kết quả. Kể cả khi chạy song song, hai nhược điểm xuất hiện ngay:
-
-1. **Khuếch đại độ trễ đuôi (tail latency amplification).** Chỉ cần 99 shard trả lời trong 5 ms nhưng shard thứ 73 kẹt đĩa hoặc kẹt GC mất 92 ms, người dùng vẫn phải chờ trọn 92 ms.
-2. **Trần thông lượng đọc.** Thêm máy mới giúp chứa thêm dữ liệu, nhưng nếu mỗi lệnh tìm secondary index vẫn đánh thức toàn bộ cụm shard, năng lực phục vụ QPS gần như dậm chân tại chỗ.
+1. **Khuếch đại độ trễ đuôi (tail latency).** 99 trên 100 shard trả lời trong 5 ms nhưng một shard kẹt GC mất 92 ms, thì cả truy vấn mất 92 ms.
+2. **Trần thông lượng đọc.** Thêm shard chứa được thêm dữ liệu, nhưng nếu mỗi lần tìm index vẫn đánh thức mọi shard thì QPS đọc gần như dậm chân tại chỗ.
 
 <ShardingBScatter />
 
-Một cảnh báo nữa: nếu dùng key-value store không có secondary index tích hợp sẵn, đừng tự viết code ứng dụng duy trì bảng index thủ công khi chưa có transaction đa đối tượng—chỉ cần sập máy giữa chừng là dữ liệu và index lệch nhau vĩnh viễn.
+Với key-value store không có secondary index sẵn, đừng tự viết bảng index trong code ứng dụng khi chưa có transaction đa đối tượng: sập máy giữa chừng là index chứa ID ma mãi mãi.
 
 ### Global index: tra index gọn, nhưng ghi vất vả xuyên shard
 
-Với **global index (chia theo giá trị tìm kiếm)**—hỗ trợ bởi CockroachDB, TiDB, YugabyteDB và DynamoDB GSI—bản thân index được chia shard độc lập theo giá trị cần tìm (`customer_id`), tách rời khỏi cách chia của bảng chính. Tìm danh sách ID cho `customer_id = 42` chỉ cần hỏi đúng một shard index.
+Với **global index (chia theo giá trị tìm kiếm)**, hỗ trợ bởi CockroachDB, TiDB, YugabyteDB và DynamoDB GSI, bản thân index được chia shard theo giá trị được đánh chỉ mục, tách rời bảng chính. `customer_id = 42` chỉ hỏi đúng một shard index. Các chi phí:
 
-Cú hỏi thẳng một shard index đó đánh đổi bằng ba chi phí thực tế:
-
-- **Lệnh ghi đụng nhiều shard.** Thêm một đơn hàng có ba cột đánh index có thể phải cập nhật tới bốn shard (một shard dữ liệu, ba shard index). DynamoDB cập nhật Global Secondary Index **bất đồng bộ (asynchronous)** để giữ ghi nhanh, nghĩa là đọc ngay sau khi ghi có thể thấy dữ liệu index cũ; còn CockroachDB và TiDB đồng bộ global index bằng **giao dịch phân tán (distributed transaction)**, đánh đổi tốc độ ghi lấy tính nhất quán chặt chẽ.
-- **Lấy đủ cột vẫn phải gọi nhiều máy.** Shard index chỉ giữ danh sách khoá chính (`105, 812, 1204`); nếu truy vấn đòi các cột khác không có trong index, hệ thống vẫn phải đi gom dòng thật từ các shard dữ liệu.
-- **Truy vấn nhiều điều kiện `AND` tốn băng thông mạng.** Lọc `color = 'red' AND make = 'honda'` phải hỏi hai shard index khác nhau rồi truyền các danh sách ID dài qua mạng để lấy phần giao.
+- **Lệnh ghi đụng nhiều shard.** Một đơn hàng có ba cột đánh index có thể cập nhật bốn shard. DynamoDB cập nhật GSI **bất đồng bộ**, nên đọc ngay sau khi ghi có thể thấy index cũ; CockroachDB và TiDB cập nhật đồng bộ bằng **giao dịch phân tán**, đổi tốc độ ghi lấy nhất quán.
+- **Lấy đủ cột vẫn phải gọi nhiều máy.** Shard index chỉ trả khoá chính, cột không có trong index phải lấy từ các shard dữ liệu.
+- **Truy vấn nhiều điều kiện `AND` đi qua mạng.** `color = 'red' AND make = 'honda'` hỏi hai shard index và truyền danh sách ID dài để lấy phần giao.
 
 <ShardingBGlobalWrite />
 
 | Tiêu chí | Local index (chia theo shard dữ liệu) | Global index (chia theo giá trị tìm) |
 |---|---|---|
-| Đường ghi | 1 shard (nhanh, đồng bộ) | Từ 2 shard trở lên (trễ bất đồng bộ hoặc distributed tx) |
-| Đọc 1 điều kiện | Hỏi mọi shard (scatter/gather, p99 cao) | 1 shard index lấy ID (+ gọi thêm shard dữ liệu nếu lấy cả dòng) |
-| Đọc nhiều điều kiện `AND` | Giao kết quả ngay bên trong từng shard | Phải truyền danh sách ID qua mạng để lấy giao giữa các shard index |
-| Hệ thống dùng | MongoDB, Elasticsearch, Cassandra, Riak | CockroachDB, TiDB, YugabyteDB, DynamoDB GSI |
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Local secondary index (chỉ mục cục bộ)**: index nằm ngay bên trong mỗi shard, chỉ lập chỉ mục cho các dòng thuộc riêng shard đó.
-- **Global secondary index (chỉ mục toàn cục)**: index tách riêng phủ toàn bộ dữ liệu cụm và tự chia shard theo giá trị được đánh chỉ mục.
-- **Scatter/gather (phát tán và thu gom)**: gửi một truy vấn đọc tới đồng loạt mọi shard rồi gộp kết quả trả về.
-- **Postings list (danh sách xuất hiện)**: danh sách các ID bản ghi khớp với một giá trị trong index.
-
-</Concepts>
+| Đường ghi | 1 shard (nhanh, đồng bộ) | 2+ shard (trễ bất đồng bộ hoặc distributed tx) |
+| Đọc 1 điều kiện | Hỏi mọi shard (scatter/gather, p99 cao) | 1 shard index (+ shard dữ liệu nếu lấy cả dòng) |
+| Đọc nhiều điều kiện `AND` | Giao ngay trong từng shard | Giao danh sách ID giữa các shard index |
 
 ---
 
-## Điểm rút ra
+## Cần nhớ
 
-- **Đừng chia shard khi replication và nâng cấp phần cứng còn chịu nổi.** Sharding đánh mất `JOIN` đơn giản và giao dịch nhanh trên một máy; khi chia cho SaaS đa khách hàng, hãy dùng cell hoặc tenant ID nhưng tính sẵn đường xử lý các khách hàng khổng lồ.
-- **Ưu tiên khoá ghép `(partition_key, sort_key)` thay vì chỉ băm hay chỉ lấy mốc thời gian.** Băm phần đầu để rải tải ghi và giữ phần sau sắp xếp ngay bên trong shard, như cách Discord làm với `(channel_id, bucket)`.
-- **Hàm băm đều không tự chống được hot key người nổi tiếng.** Tách riêng hot key sang shard độc lập, chỉ thêm muối (`#00..#99`) cho số ít khoá thật sự nóng, và đặt lớp gộp request phía trước DB cho các cơn bão đọc.
-- **Tuyệt đối không dùng `hash(key) % N` ngoài production.** Dùng số shard logic chia hết cho nhiều ước (như 480 của Notion), tách/gộp dải động, hoặc consistent hashing có virtual node—và giữ bước duyệt của con người để tự động rebalance không tự kích hoạt sập dây chuyền.
-- **Chọn local hay global secondary index theo tỉ lệ đọc/ghi và mức độ chấp nhận dữ liệu trễ.** Local index giúp ghi gọn một shard nhưng chịu độ trễ đuôi khi scatter/gather; global index giúp tra cứu nhanh nhưng đẩy cái giá sang độ trễ đồng bộ ngầm hoặc giao dịch phân tán.
+| Ý | Một dòng |
+|---|---|
+| Shard / partition | Một lát của bộ dữ liệu; mỗi bản ghi có một shard chủ, shard đó vẫn có thể được replicate |
+| Partition key | Trường quyết định shard; đổi về sau rất đau |
+| Dải khoá vs. băm | Dải giữ thứ tự và quét nhanh nhưng dồn khoá tuần tự vào một shard; băm rải đều ghi và mất quét theo khoảng |
+| Khoá ghép | `(partition_key, sort_key)`: băm phần đầu, giữ dòng sắp theo phần sau |
+| Hot key / lệch tải | Một khoá nhận traffic quá lớn; hàm băm tốt cũng không rải được một khoá |
+| Thêm muối | Hậu tố ngẫu nhiên `#00..#99` chia lệnh ghi của hot key, nhưng lệnh đọc phải gom mọi hậu tố |
+| Gộp request | Gộp các lệnh đọc giống hệt đang bay thành một truy vấn; chữa bão đọc mà muối không chữa được |
+| `hash(key) % N` | Dời khoảng N/(N+1) số khoá khi N đổi (97% khi 31 lên 32) |
+| Shard logic cố định | Nhiều shard hơn số máy rất nhiều (Notion: 480); dời nguyên shard, không đổi hàm băm |
+| Consistent hashing / vnode | Khoá và máy trên một vòng; thêm máy chỉ dời khoảng 1/N số khoá |
+| Cascading failure | Tự phát hiện lỗi cộng tự rebalance: node chậm bị tưởng đã chết, shard dời đi, tải đè chết các máy còn lại |
+| Định tuyến request | Hỏi node bất kỳ, tầng proxy hoặc smart client; bản đồ shard do ZooKeeper, etcd hay Raft giữ |
+| Split-brain | Hai bộ điều khiển cùng nhận làm chủ một shard; ngăn bằng bản đồ dựa trên đồng thuận |
+| Index local vs. global | Local: ghi một shard, đọc scatter/gather. Global: đọc index một shard, ghi nhiều shard (bất đồng bộ hoặc giao dịch) |
+| Cell | Nhóm tenant khép kín giúp giới hạn bán kính ảnh hưởng |
 
----
+**Quy tắc ngón tay cái**
 
-## Câu hỏi ôn tập
+- Trì hoãn sharding tới khi replica và máy mạnh hơn hết cỡ; rồi chia dữ liệu đa khách hàng theo tenant và tính sẵn cho khách khổng lồ.
+- Đừng bao giờ chỉ dùng mốc thời gian hay ID tăng dần làm khoá dải; dùng khoá ghép.
+- Đừng đưa `hash(key) % N` lên production; dùng shard logic cố định, tách dải hoặc consistent hashing.
+- Hot key về ghi: chỉ thêm muối cho hot key đã biết. Hot key về đọc: gộp request và cache.
+- Giữ một con người hoặc một bộ điều tốc giữa khâu phát hiện lỗi và khâu rebalance.
+- Chọn index local hay global theo tỉ lệ đọc/ghi và mức dữ liệu cũ bạn chấp nhận.
 
-1. Notion chia Postgres thành **480** shard logic trên 32 máy thay vì chọn 512 hay dùng thẳng `hash(workspace_id) % 32`. Hai vấn đề vận hành nào sẽ nổ ra khi CPU chạm 90% vào cuối năm 2022 nếu họ lỡ chọn 512 hoặc `% 32`? *(Phần 1, Phần 4)*
-2. Một hệ thống IoT lấy `timestamp` làm partition key với cách chia theo dải khoá. Vì sao 99% lệnh ghi đổ dồn vào một máy, và sửa khoá thế nào để vừa rải đều lệnh ghi vừa giữ được tốc độ quét lịch sử của từng cảm biến? *(Phần 2)*
-3. Gắn hậu tố `#00..#99` vào một khoá sản phẩm đang viral lập tức hạ tải ghi trên shard. Nhưng đường đọc bị ảnh hưởng ra sao, và vì sao không được thêm muối bừa bãi cho mọi khoá bình thường? *(Phần 3)*
-4. Vào giờ cao điểm, một node bị quá tải nên phản hồi kiểm tra sức khoẻ (heartbeat) chậm lại, trong khi cụm đang bật tự động phát hiện node chết lẫn tự động rebalance. Hãy lần lại phản ứng dây chuyền có thể kéo sập toàn bộ cụm máy. *(Phần 4)*
-5. Bạn xây tính năng tìm đơn hàng theo `customer_email` trên bảng đang chia shard theo `order_id`. So sánh thao tác nào bị chậm đi—hoặc có thể trả dữ liệu cũ—khi dùng local index, global index bất đồng bộ kiểu DynamoDB và global index dùng transaction kiểu CockroachDB. *(Phần 6)*
+## Tự ôn
+
+1. Vì sao Notion chọn 480 shard logic thay vì 512 hay `% 32`, và điều đó cho phép gì vào năm 2023? ([Ba chiến lược rebalance](#ba-chiến-lược-rebalance-thật-sự-chạy-được-ngoài-thực-tế))
+2. Vì sao mọi lệnh ghi mới đổ vào một shard khi `timestamp` là khoá dải, và sửa bằng thay đổi nào? ([Chia theo dải khoá](#chia-theo-dải-khoá-quét-khoảng-rất-nhanh-ghi-theo-giờ-dễ-nghẽn))
+3. Vì sao thêm muối cho khoá viral cứu được ghi mà hại đọc, và vì sao Discord không dùng nó cho `@everyone`? ([Bốn cách hạ nhiệt](#bốn-cách-hạ-nhiệt-một-hot-key))
+4. Tự phát hiện lỗi cộng tự rebalance có thể kéo sập cả cụm như thế nào? ([Hiệu ứng domino](#tự-động-rebalance-hay-để-người-duyệt-cẩn-thận-hiệu-ứng-domino))
+5. Với tìm theo `customer_email` trên bảng chia theo `order_id`, cái gì chậm hoặc cũ dưới local index, global index bất đồng bộ và global index giao dịch? ([Global index](#global-index-tra-index-gọn-nhưng-ghi-vất-vả-xuyên-shard))
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Khi nào nên chia shard một database, và bạn mất gì?" label="Gợi ý trả lời">
+- Làm sau cùng, sau khi đã nâng máy và thêm read replica, vì replica không thêm dung lượng ghi hay lưu trữ.
+- Cái giá: `JOIN` và giao dịch xuyên shard chậm, đổi partition key về sau rất đau.
+- Với SaaS đa khách hàng, chia theo tenant ID, và nói cách xử lý một khách quá lớn cho một shard.
+</InterviewQ>
+
+<InterviewQ q="Chia theo dải hay theo hàm băm: chọn thế nào?" label="Gợi ý trả lời">
+- Dải giữ thứ tự và quét khoảng rẻ; băm rải đều lệnh ghi nhưng biến quét khoảng thành scatter/gather.
+- Bẫy: mốc thời gian hay ID tự tăng làm khoá dải dồn mọi lệnh ghi vào shard mới nhất.
+- Câu trả lời thường gặp: khoá ghép, băm thực thể và sắp theo thời gian bên trong shard.
+</InterviewQ>
+
+<InterviewQ q="Một tài khoản người nổi tiếng chiếm phần lớn traffic. Bạn làm gì?" label="Gợi ý trả lời">
+- Hàm băm tốt không tách được một khoá, nên shard nóng vẫn nóng.
+- Ghi: thêm muối `#00..#99` cho hot key đã theo dõi, hoặc cho một shard riêng; nói rõ lệnh đọc khi đó phải gom mọi hậu tố.
+- Đọc: gộp các truy vấn giống hệt đang bay và cache trước database.
+</InterviewQ>
+
+<InterviewQ q="Vì sao không dùng hash(key) % N, và dùng gì thay?" label="Gợi ý trả lời">
+- Đổi N làm phần dư của gần như mọi khoá đổi, nên thêm một node là dời phần lớn dữ liệu.
+- Thay thế: shard logic cố định ánh xạ lên node, tách dải động, hoặc consistent hashing với virtual node.
+- Bẫy: rebalance tự động hoàn toàn cộng phát hiện lỗi có thể sập dây chuyền, nên giữ bước người duyệt hoặc điều tốc.
+</InterviewQ>
+
+<InterviewQ q="Làm sao tìm theo một cột không phải shard key?" label="Gợi ý trả lời">
+- Dùng secondary index: local theo từng shard, hoặc global và chia shard theo giá trị được đánh index.
+- Local: ghi một shard nhưng đọc scatter/gather dính tail latency. Global: đọc index một shard nhưng ghi nhiều shard.
+- Nói global index là bất đồng bộ (đọc cũ) hoặc giao dịch (ghi chậm hơn), và nêu một ví dụ cho mỗi loại.
+</InterviewQ>
 
 </Vi>
