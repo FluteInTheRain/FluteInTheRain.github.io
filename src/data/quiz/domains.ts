@@ -129,7 +129,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-thinking-like-an-architect': 'v2', // 20 questions
   'arch-modularity-cohesion-coupling-connascence': 'v2', // 20 questions
   'arch-characteristics-defining-and-finding': 'v2', // 20 questions
-  'arch-fitness-functions-governance': 'v2', // 20 questions
+  'arch-fitness-functions-governance': 'v2', // 25 questions
   'arch-quantum-scope': 'v2', // 20 questions
   'arch-component-based-thinking': 'v2', // 20 questions
   'arch-monolith-or-distributed': 'v2', // 20 questions
