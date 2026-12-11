@@ -39,9 +39,12 @@ diagrams; one set map per set plus ~5 question figures; pilot one post first, th
       `.claude/skills/book-to-post/SKILL.md`, `style-guide.md`, `_TEMPLATE.md.txt` where they say 4 sets / 20.
 - [x] 3. Pilot `arch-service-based`: write `set-05`, draw 5 set maps, top question figures up to ~5, full review,
       screenshots (EN light, VI dark, 360px). **Stop for Khang's review of the figure style.** Approved by Khang 2026-12-04 (commits 30bed3e, efac0c5, 0b89f78).
-- [ ] 4. Roll out the other 20 posts in waves of ≤7 (one author + one full reviewer per post, Sonnet), gate and commit
-      per post, screenshot every new figure.
-- [ ] 5. CHANGELOG, push, PR to `main`, wait for Khang to merge.
+- [x] 4. Roll out the other 20 posts in waves of ≤7 (one author + one full reviewer per post, Sonnet), gate and commit
+      per post, screenshot every new figure. Done 2026-12-11 on `feat/arch-quiz-5-sets-rollout` (one worktree and branch
+      per post, merged into the rollout branch). Parallel authors picked the same set-05 domain three times, so later
+      posts got a pre-assigned domain. Reviewers often found set-05 replaying the post's own example. Figures were
+      checked by an automated SVG overflow scan (EN and VI) rather than per-figure screenshots.
+- [x] 5. CHANGELOG, push, PR to `main`, wait for Khang to merge.
 
 ## Cost estimate
 
