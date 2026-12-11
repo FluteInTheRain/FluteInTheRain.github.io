@@ -134,7 +134,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-component-based-thinking': 'v2', // 20 questions
   'arch-monolith-or-distributed': 'v2', // 20 questions
   'arch-layered-and-modular-monolith': 'v2', // 20 questions
-  'arch-pipeline-and-microkernel': 'v2', // 20 questions
+  'arch-pipeline-and-microkernel': 'v2', // 25 questions
   'arch-service-based': 'v2', // 25 questions
   'arch-event-driven-broker-mediator': 'v2', // 20 questions
   'arch-space-based-load-spikes': 'v2', // 20 questions
