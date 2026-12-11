@@ -125,7 +125,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
-  'arch-big-picture': 'v2', // 20 questions
+  'arch-big-picture': 'v2', // 25 questions
   'arch-thinking-like-an-architect': 'v2', // 20 questions
   'arch-modularity-cohesion-coupling-connascence': 'v2', // 20 questions
   'arch-characteristics-defining-and-finding': 'v2', // 20 questions
