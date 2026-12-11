@@ -140,7 +140,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-space-based-load-spikes': 'v2', // 20 questions
   'arch-soa-and-microservices': 'v2', // 20 questions
   'arch-choosing-a-style-and-patterns': 'v2', // 20 questions
-  'arch-decisions-and-adrs': 'v2', // 20 questions
+  'arch-decisions-and-adrs': 'v2', // 25 questions
   'arch-risk-matrix-and-risk-storming': 'v2', // 20 questions
   'arch-diagramming-c4': 'v2', // 20 questions
   'arch-teams-negotiation-leadership': 'v2', // 20 questions
