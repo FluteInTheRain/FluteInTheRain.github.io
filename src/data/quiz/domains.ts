@@ -226,7 +226,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 3, // condensed for interviews, 2026-12-10
   'stream-processing-event-logs-cdc-windows-joins': 3, // condensed for interviews, 2026-12-10
   'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 3, // condensed for interviews, 2026-12-10
-  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
+  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 3, // condensed for interviews, 2026-12-10
   // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
   'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
   'arch-diagramming-c4': 2,
@@ -253,7 +253,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
 // Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
-export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse', 'stream-processing-event-logs-cdc-windows-joins', 'philosophy-of-streaming-systems-unbundling-end-to-end-correctness']);
+export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse', 'stream-processing-event-logs-cdc-windows-joins', 'philosophy-of-streaming-systems-unbundling-end-to-end-correctness', 'doing-the-right-thing-ethics-privacy-algorithmic-bias']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
