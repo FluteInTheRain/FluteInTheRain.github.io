@@ -12,7 +12,6 @@ draft: false
 sources:
   - { title: "Designing Data-Intensive Applications, 2nd Edition", author: "Martin Kleppmann & Chris Riccomini", chapters: "Ch. 10", url: "https://dataintensive.net/" }
   - { title: "Jepsen: etcd 3.4.3", author: "Kyle Kingsbury", url: "https://jepsen.io/analyses/etcd-3.4.3" }
-  - { title: "Jepsen: MongoDB 4.2.6", author: "Kyle Kingsbury", url: "https://jepsen.io/analyses/mongodb-4.2.6" }
   - { title: "Please stop calling databases CP or AP", author: "Martin Kleppmann", url: "https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" }
   - { title: "Living without atomic clocks: Where CockroachDB and Spanner diverge", author: "Spencer Kimball & Irfan Sharif", url: "https://www.cockroachlabs.com/blog/living-without-atomic-clocks/" }
   - { title: "RFC 9562: Universally Unique IDentifiers (UUIDs)", author: "Kyzer R. Davis, Brad G. Peabody, & Paul J. Leach", url: "https://www.rfc-editor.org/rfc/rfc9562" }
@@ -29,13 +28,13 @@ sources:
 ---
 
 import Callout from '../../components/mdx/Callout.astro';
-import Concepts from '../../components/mdx/Concepts.astro';
 import En from '../../components/mdx/En.astro';
 import Figure from '../../components/mdx/Figure.astro';
 import GitHubCode from '../../components/mdx/GitHubCode.astro';
 import LinkCard from '../../components/mdx/LinkCard.astro';
 import QuoteCard from '../../components/mdx/QuoteCard.astro';
 import Vi from '../../components/mdx/Vi.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
 import YouTube from '../../components/mdx/YouTube.astro';
 import ConsensusLinearizabilityTimeline from '../../components/mdx/ConsensusLinearizabilityTimeline.astro';
 import ConsensusLamportVsHlc from '../../components/mdx/ConsensusLamportVsHlc.astro';
@@ -44,7 +43,6 @@ import ConsensusLinearizable from '../../components/mdx/ConsensusLinearizable.as
 import ConsensusWaitVsQuorum from '../../components/mdx/ConsensusWaitVsQuorum.astro';
 import ConsensusStaleLeaderRead from '../../components/mdx/ConsensusStaleLeaderRead.astro';
 import ConsensusLockFencing from '../../components/mdx/ConsensusLockFencing.astro';
-import ConsensusFourSurprises from '../../components/mdx/ConsensusFourSurprises.astro';
 import ConsensusScopeCards from '../../components/mdx/ConsensusScopeCards.astro';
 import ConsensusThreeNeeds from '../../components/mdx/ConsensusThreeNeeds.astro';
 import ConsensusVideoRace from '../../components/mdx/ConsensusVideoRace.astro';
@@ -64,62 +62,23 @@ import heroChronometer from '../../assets/blog/consistency-consensus-linearizabi
 
 <Figure src={heroChronometer} alt="Brass marine chronometer no. 1842 by Charles Frodsham mounted on gimbals inside a mahogany box" caption="At sea, one clock leaves you guessing if it broke and two leave you arguing which one drifted; only three let a majority outvote a liar. Distributed consensus turns the same arithmetic into software. Photo: Wikimedia Commons, CC BY-SA 4.0." sourceTitle="Wikimedia Commons: Charles Frodsham marine chronometer, no. 1842" sourceUrl="https://commons.wikimedia.org/wiki/File:Charles_Frodsham_marine_chronometer,_no._1842.jpg" />
 
-> "Never go to sea with two chronometers; take one or three."
-> &mdash; *Frederick P. Brooks Jr.*, *The Mythical Man-Month* (1995)
-
-### When two clocks disagree
-
-Most databases feel solid right up until a partition splits the cluster in half. Once two replicas lose touch, every guarantee hidden behind the phrase "strong consistency" gets tested at once. Real production teams and formal test suites keep hitting the same four surprises:
-
-- **Serving stale reads from a "leader" (`etcd 0.4.1`, `MongoDB`).** In 2014, Kyle Kingsbury's Jepsen tests caught `etcd 0.4.1` returning stale values because a partitioned leader answered reads locally without checking whether a newer leader had won election. His 2020 analysis of MongoDB 4.2.6 likewise showed that default single-node write acknowledgement and uncommitted reads silently rolled back writes on failover and broke causal sessions unless applications opted into `majority` on both.
-- **Overlapping Dynamo quorums (`w + r > n`).** Even when `w = 2`, `r = 2`, and `n = 3`, a reader who finishes seeing the new value can be followed by a second reader who sees only the old value if read repair is asynchronous.
-- **Non-causal IDs leaking private data.** Flipping an account to private on a laptop and then uploading an embarrassing photo from a phone can assign the photo an earlier timestamp than the privacy switch if those writes land on separate shards with skewed clocks.
-- **Silent data loss during "fast" failover.** Enabling Kafka's `unclean.leader.election.enable` brings an offline partition back quickly by promoting a lagging broker, then permanently overwrites committed messages when the old leader returns.
-
-<ConsensusFourSurprises lang="en" />
-
-One small set of ideas ties all four bugs together: **linearizability**, **logical clocks**, and **consensus**. Here is the path through the post:
-
-1. **Linearizability**: what the single-copy illusion actually guarantees, and why it differs from serializability.
-2. **Where linearizability pays off (and what it costs)**: locks, uniqueness, cross-channel races, broken quorums, and why CAP misses half the cost.
-3. **ID generators and logical clocks**: why `UUIDv7` and NTP still break causality, and how Lamport clocks and HLC fix ordering.
-4. **Consensus and the FLP boundary**: why pure async agreement cannot guarantee termination, and why CAS, shared logs, and atomic commit are equivalent.
-5. **Raft, Paxos, and Zab in practice**: epoch fencing, overlapping quorums, pre-vote, and unclean elections.
-6. **Coordination services**: how ZooKeeper, `etcd`, and Consul turn consensus into leases, fencing tokens, and watches.
-
-<Callout type="note" title="TL;DR">
-Linearizability gives you the illusion of a single, always-up-to-date copy of an object, which you need for leader leases, unique usernames, and cross-channel races. You cannot fake it with wall clocks or standard `w + r > n` Dynamo quorums, and you always pay for it in network round-trip latency even when nothing is broken. When you need fault-tolerant linearizability without a single point of failure, you need a consensus protocol such as Raft or Paxos — or a coordination service built on top of one.
-</Callout>
-
-<Concepts>
-
-- **Replication lag**: the delay between a write landing on a leader and a follower copying it. Readers hitting a lagging follower see old state.
-- **Linearizability**: a recency guarantee making a distributed system act as if there is one copy of each object and every operation takes effect atomically.
-- **Quorum**: a minimum set of replicas (`w` for writes, `r` for reads out of `n` total) that must reply before an operation finishes.
-- **Clock skew**: the physical time difference between two machines' local clocks because hardware oscillators drift.
-- **Consensus**: getting multiple independent nodes to agree irreversibly on a single decision or ordered sequence of operations despite crashes and delays.
-
-</Concepts>
-
----
+A database feels solid until a partition splits the cluster. Then three ideas decide what "strong consistency" really means: **linearizability** (what a reader may see), **logical clocks** (ordering events without trusting wall time) and **consensus** (agreeing on one answer despite crashes).
 
 ## 1. Linearizability: the single-copy illusion
 
-Strong consistency is a marketing phrase until you pin down what it forbids. **Linearizability** — also called atomic consistency or external consistency — gives a crisp rule: make a replicated object behave as if there were only one physical copy, and every operation on it happens atomically at a single instant.
+**Linearizability** (also atomic or external consistency) is one rule: a replicated object behaves as if there were a single copy, and every operation takes effect atomically at one instant. Once the scorekeeper chalks `2-1`, nobody who walks up afterwards reads `0-0`.
 
-Think of a scorekeeper updating a single chalkboard in a crowded room. Once the keeper erases `0-0` and chalks `2-1`, nobody walking up afterward can still read `0-0`.
+Two readers show the violation. The first refreshes after the final whistle and sees the final score. The second refreshes afterwards, hits a lagging replica and sees the game still running. His read started after hers finished, so it had to return the new value.
 
-Picture Aaliyah and Bryce checking a sports app in the same room. Seconds after the final whistle, Aaliyah refreshes her phone, sees the final score, and shouts it aloud. Bryce immediately taps refresh, hits a lagging database replica, and sees the game still in play — a clean violation of linearizability because his read started *after* Aaliyah's finished.
-
-<Figure src={kleppmannNonLin} alt="Message diagram: a referee writes the final score to a leader; Alice reads it from an up-to-date follower and cheers, then Bob reads from a lagging follower and sees the game still going" caption="The same race as a message diagram: Alice's read finishes with the new score, Bob's read starts afterwards yet lands on a follower the insert has not reached." sourceTitle="Martin Kleppmann: Please stop calling databases CP or AP" sourceUrl="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" />
+<Figure src={kleppmannNonLin} alt="Message diagram: a referee writes the final score to a leader; Alice reads it from an up-to-date follower and cheers, then Bob reads from a lagging follower and sees the game still going" caption="The same race as a message diagram: the first read finishes with the new score, the second starts afterwards yet lands on a follower the write has not reached." sourceTitle="Martin Kleppmann: Please stop calling databases CP or AP" sourceUrl="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" />
 
 ### Operation bars and atomic flip points
 
-In distributed systems theory, a single key, row, or document is modeled as a **register** supporting `Read(x)`, `Write(x, v)`, and conditional **Compare-and-Set (`CAS(x, vold, vnew)`)**. Because network packets take variable time, each client only sees an interval bar stretching from when it sent the request to when the response came back.
+Model one key as a **register** with `Read(x)`, `Write(x, v)` and conditional **compare-and-set** `CAS(x, vold, vnew)`. Network delay means each client only sees a bar from request sent to response received.
 
-- A read strictly *before* a write completes must return the old value.
-- A read starting strictly *after* a write completes must return the new value.
-- A read *overlapping* a write may return old or new — **until** any single client observes the new value. Once one read flips to the new value, every subsequent read by any client must see the new value too.
+- A read that ends before a write starts returns the old value.
+- A read that starts after a write ends returns the new value.
+- A read that overlaps a write may return either, until any one client sees the new value. From then on every later read, by anyone, must see it.
 
 </En>
 
@@ -127,62 +86,23 @@ In distributed systems theory, a single key, row, or document is modeled as a **
 
 <Figure src={heroChronometer} alt="Chiếc đồng hồ hàng hải bằng đồng số 1842 của Charles Frodsham đặt trong hộp gỗ gụ trên khớp xoay" caption="Ra khơi mà mang một chiếc đồng hồ thì hỏng không biết; mang hai chiếc thì cãi nhau xem chiếc nào sai; chỉ có ba chiếc mới bỏ phiếu đa số loại được chiếc chạy lệch. Thuật toán đồng thuận biến đúng phép tính đó thành phần mềm. Ảnh: Wikimedia Commons, CC BY-SA 4.0." sourceTitle="Wikimedia Commons: Charles Frodsham marine chronometer, no. 1842" sourceUrl="https://commons.wikimedia.org/wiki/File:Charles_Frodsham_marine_chronometer,_no._1842.jpg" />
 
-> "Đừng bao giờ ra khơi với hai chiếc đồng hồ; hãy mang một hoặc ba chiếc."
-> &mdash; *Frederick P. Brooks Jr.*, *The Mythical Man-Month* (1995)
-
-### Khi hai chiếc đồng hồ nói khác nhau
-
-Đa số database trông rất ngoan cho tới khi mạng bị đứt làm đôi. Một khi các bản sao (replica) mất liên lạc, mọi lời hứa nằm dưới chữ "nhất quán mạnh (strong consistency)" đều bị đem ra thử lửa cùng lúc. Các đội kỹ sư thật và bộ kiểm thử tự động liên tục vấp phải bốn bất ngờ giống hệt nhau:
-
-- **Đọc phải dữ liệu cũ ngay từ "leader" (`etcd 0.4.1`, `MongoDB`).** Năm 2014, bài test Jepsen của Kyle Kingsbury bắt quả tang `etcd 0.4.1` trả về dữ liệu cũ vì một leader bị cô lập mạng vẫn tự trả lời lệnh đọc từ RAM cục bộ mà không kiểm tra xem cụm đã bầu leader mới chưa. Báo cáo năm 2020 về MongoDB 4.2.6 cũng chỉ ra cấu hình mặc định chỉ xác nhận ghi ở một node và cho phép đọc dữ liệu chưa commit, khiến bản ghi bị hoàn tác khi đổi leader trừ khi ứng dụng bật `majority` cho cả hai chiều.
-- **Quorum kiểu Dynamo (`w + r > n`) vẫn rò rỉ giá trị cũ.** Ngay cả khi `w = 2`, `r = 2` trên `n = 3` node, một người vừa đọc được giá trị mới xong vẫn có thể kéo theo người đọc tiếp theo nhận về giá trị cũ nếu việc sửa bản sao (read repair) chạy bất đồng bộ.
-- **ID không theo nhân quả làm lộ ảnh riêng tư.** Bạn chuyển tài khoản sang riêng tư trên laptop rồi cầm điện thoại đăng một tấm ảnh nhạy cảm. Nếu hai lệnh ghi rơi vào hai shard riêng có đồng hồ lệch nhau, tấm ảnh có thể mang mốc thời gian sớm hơn lệnh khoá tài khoản và hiện công khai cho người lạ.
-- **Mất dữ liệu âm thầm khi chọn khôi phục "nhanh".** Bật cờ `unclean.leader.election.enable` trong Kafka giúp partition sống dậy tức thì bằng cách phong một broker tụt hậu lên làm leader, nhưng ngay khi broker leader cũ quay lại, mọi tin nhắn đã commit trước đó bị ghi đè mất trắng.
-
-<ConsensusFourSurprises lang="vi" />
-
-Một bộ khái niệm nhỏ giải thích cả bốn vụ trên: **tính khả tuyến tính (linearizability)**, **đồng hồ logic (logical clocks)** và **đồng thuận (consensus)**. Bài viết đi qua theo đúng sáu mảnh ghép đó:
-
-1. **Tính khả tuyến tính**: ảo giác một bản sao duy nhất thực sự cam kết điều gì, và vì sao nó khác tuần tự hoá.
-2. **Khi nào cần — và cái giá phải trả**: khoá phân tán, ràng buộc duy nhất, đua dữ liệu chéo kênh, quorum bị gãy và mặt thật phía sau định lý CAP.
-3. **Sinh ID và đồng hồ logic**: vì sao `UUIDv7` cùng NTP vẫn đảo ngược nhân quả, và cách đồng hồ Lamport với HLC giữ thứ tự.
-4. **Đồng thuận và ranh giới bất khả thi FLP**: vì sao mạng bất đồng bộ thuần tuý không thể chốt chắc chắn lúc dừng, và vì sao CAS, log dùng chung với commit nguyên tử thực chất tương đương nhau.
-5. **Raft, Paxos và Zab ngoài thực tế**: chặn leader ma bằng số nhiệm kỳ, hai vòng quorum giao nhau, pre-vote và bầu leader không sạch.
-6. **Dịch vụ điều phối**: cách ZooKeeper, `etcd` và Consul biến đồng thuận thành lease, fencing token và thông báo thay đổi.
-
-<Callout type="note" title="Tóm tắt nhanh">
-Tính khả tuyến tính (linearizability) tạo ảo giác chỉ có một bản sao duy nhất luôn mới nhất của một đối tượng — thứ bạn bắt buộc phải có cho thuê bao leader (lease), tên đăng nhập duy nhất và tránh lỗi chéo kênh. Bạn không thể giả lập nó bằng đồng hồ vật lý hay quorum `w + r > n` mặc định của Dynamo, và bạn phải trả giá bằng độ trễ mạng trên mọi thao tác ngay cả khi hệ thống hoàn toàn khoẻ mạnh. Muốn vừa giữ được tính chất này vừa chịu lỗi tốt mà không có điểm chết đơn, bạn cần thuật toán đồng thuận như Raft hay Paxos — hoặc một dịch vụ điều phối xây sẵn trên chúng.
-</Callout>
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Replication lag (độ trễ sao chép)**: khoảng trễ giữa lúc leader ghi xong và lúc replica chép kịp. Đọc trúng replica chậm sẽ thấy dữ liệu cũ.
-- **Linearizability (tính khả tuyến tính)**: cam kết về tính mới nhất, khiến hệ thống phân tán hành xử như thể chỉ có một bản sao duy nhất và mọi thao tác diễn ra nguyên tử.
-- **Quorum (nhóm đại diện đa số)**: số lượng replica tối thiểu (`w` khi ghi, `r` khi đọc trên tổng `n` bản sao) phải phản hồi trước khi báo xong cho client.
-- **Clock skew (độ lệch đồng hồ)**: sự sai khác giờ vật lý giữa hai máy do bộ dao động thạch anh chạy nhanh chậm khác nhau.
-- **Consensus (đồng thuận)**: cơ chế để nhiều node độc lập chốt chung một quyết định hoặc một chuỗi lệnh bất biến, dù có máy sập hay mạng trễ.
-
-</Concepts>
-
----
+Database trông rất ngoan cho tới khi mạng đứt làm đôi. Lúc đó ba ý tưởng quyết định "nhất quán mạnh" thực sự nghĩa là gì: **linearizability** (người đọc được phép thấy gì), **đồng hồ logic** (xếp thứ tự sự kiện mà không tin giờ đồng hồ) và **đồng thuận** (chốt chung một đáp án dù có máy sập).
 
 ## 1. Tính khả tuyến tính: ảo giác chỉ có một bản sao
 
-"Nhất quán mạnh" chỉ là khẩu hiệu cho tới khi bạn chỉ rõ nó cấm điều gì. **Tính khả tuyến tính (linearizability)** — còn gọi là tính nhất quán nguyên tử hay nhất quán bên ngoài — đưa ra quy tắc dứt khoát: hãy làm hệ thống nhiều bản sao hành xử hệt như chỉ tồn tại đúng một bản sao vật lý, và mỗi thao tác trên đó có hiệu lực tại một khoảnh khắc duy nhất.
+**Tính khả tuyến tính (linearizability)**, còn gọi là nhất quán nguyên tử hay nhất quán bên ngoài, là một quy tắc: đối tượng được sao chép phải hành xử như chỉ có một bản sao, và mỗi thao tác có hiệu lực nguyên tử tại một khoảnh khắc. Khi người ghi bảng đã viết `2-1`, ai bước tới sau đó cũng không đọc thấy `0-0`.
 
-Hãy tưởng tượng một người ghi bảng tỉ số trong phòng. Ngay khi anh ta xoá `0-0` và viết `2-1` lên bảng, không ai bước tới sau đó lại đọc thấy `0-0` nữa.
+Hai người đọc cho thấy cách vi phạm. Người thứ nhất tải lại sau tiếng còi mãn cuộc và thấy tỉ số cuối. Người thứ hai tải lại sau đó, trúng replica đang trễ và thấy trận vẫn đang đá. Lệnh đọc của anh bắt đầu sau khi lệnh của cô đã kết thúc, nên bắt buộc phải trả về giá trị mới.
 
-Hình dung Aaliyah và Bryce ngồi cùng phòng xem tỉ số trận đấu. Ngay sau tiếng còi mãn cuộc, Aaliyah bấm tải lại trang, thấy đội nhà thắng và reo to lên. Bryce lập tức bấm tải lại trên máy mình, nhưng request rơi vào một replica đang trễ nên màn hình vẫn báo trận đấu chưa xong — một pha vi phạm linearizability rõ mười mươi vì lệnh đọc của Bryce bắt đầu *sau* khi lệnh của Aaliyah đã kết thúc.
-
-<Figure src={kleppmannNonLin} alt="Sơ đồ thông điệp: trọng tài ghi tỉ số chung cuộc vào leader; Alice đọc từ follower đã cập nhật và reo lên, sau đó Bob đọc từ follower còn trễ và thấy trận vẫn đang diễn ra" caption="Cùng cuộc đua đó dưới dạng sơ đồ thông điệp: lệnh đọc của Alice kết thúc với tỉ số mới, lệnh của Bob bắt đầu sau nhưng rơi vào follower mà lệnh insert chưa tới." sourceTitle="Martin Kleppmann: Please stop calling databases CP or AP" sourceUrl="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" />
+<Figure src={kleppmannNonLin} alt="Sơ đồ thông điệp: trọng tài ghi tỉ số chung cuộc vào leader; Alice đọc từ follower đã cập nhật và reo lên, sau đó Bob đọc từ follower còn trễ và thấy trận vẫn đang diễn ra" caption="Cùng cuộc đua đó dưới dạng sơ đồ thông điệp: lệnh đọc thứ nhất kết thúc với tỉ số mới, lệnh thứ hai bắt đầu sau nhưng rơi vào follower mà lệnh ghi chưa tới." sourceTitle="Martin Kleppmann: Please stop calling databases CP or AP" sourceUrl="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" />
 
 ### Thanh thời gian và điểm lật nguyên tử
 
-Trong lý thuyết hệ thống phân tán, mỗi khoá, dòng hay tài liệu được trừu tượng hoá thành một **thanh ghi (register)** với ba thao tác: `Read(x)`, `Write(x, v)` và **Compare-and-Set (`CAS(x, vold, vnew)`)**. Vì gói tin đi trên mạng mất thời gian bất định, từ góc nhìn client mỗi thao tác là một thanh nằm từ lúc gửi request tới lúc nhận phản hồi.
+Mỗi khoá được coi là một **thanh ghi (register)** với `Read(x)`, `Write(x, v)` và ghi có điều kiện **compare-and-set** `CAS(x, vold, vnew)`. Gói tin đi mất thời gian bất định, nên client chỉ thấy mỗi thao tác là một thanh kéo từ lúc gửi request tới lúc nhận phản hồi.
 
-- Lệnh đọc xong hoàn toàn *trước* khi lệnh ghi bắt đầu phải trả về giá trị cũ.
-- Lệnh đọc bắt đầu hoàn toàn *sau* khi lệnh ghi kết thúc phải trả về giá trị mới.
-- Lệnh đọc *chồng lấn* với lệnh ghi có thể trả về cũ hoặc mới — **cho tới khi** có bất kỳ một client nào đọc được giá trị mới. Kể từ khoảnh khắc đó, mọi lệnh đọc đến sau đều phải thấy giá trị mới.
+- Lệnh đọc đã kết thúc trước khi lệnh ghi bắt đầu thì phải trả về giá trị cũ.
+- Lệnh đọc bắt đầu sau khi lệnh ghi kết thúc thì phải trả về giá trị mới.
+- Lệnh đọc chồng lấn với lệnh ghi có thể trả về cũ hoặc mới, cho tới khi một client nào đó thấy giá trị mới. Từ đó mọi lệnh đọc sau, của bất kỳ ai, đều phải thấy nó.
 
 </Vi>
 
@@ -190,115 +110,91 @@ Trong lý thuyết hệ thống phân tán, mỗi khoá, dòng hay tài liệu �
 
 <En>
 
-Visualize placing one vertical tick mark inside every operation's bar — the exact instant it atomically took effect. If you can connect those marks into a valid single-register history while moving strictly left to right in real time, the execution is linearizable.
+Place one tick inside every bar, the instant the operation took effect. If the ticks form a valid single-register history running left to right in real time, the execution is linearizable.
 
 ### Linearizability vs. serializability
 
-Engineers often treat "linearizable" and "serializable" as synonyms because both sound like "ordered in a line." They govern completely different dimensions:
+Both sound like "ordered in a line", but they govern different things:
 
 <ConsensusScopeCards lang="en" />
 
-| Guarantee | Scope | What it actually promises | Examples |
-|---|---|---|---|
-| **Linearizability** | Single object (register) | Recency: a read starting after a write or newer read finishes must see the latest value. Does not group multiple objects into transactions. | `etcd` v3 reads, ZooKeeper writes |
-| **Serializability** | Multi-object transactions | Isolation: transactions behave as if run one at a time in *some* serial order, preventing write skew — even if that order disagrees with real time (stale reads allowed). | CockroachDB (default), PostgreSQL `SERIALIZABLE` |
-| **Strict serializability** | Multi-object + real time | Both together: transaction order respects real-time finish-before-start boundaries across the whole database. | Google Spanner, FoundationDB |
+| Guarantee | Scope | What it promises |
+|---|---|---|
+| **Linearizability** | One object | Recency: a read that starts after a write finishes sees it. No multi-object transactions. |
+| **Serializability** | Multi-object transactions | Isolation: transactions act as if run one at a time in some order, even a stale one. Prevents write skew. |
+| **Strict serializability** | Both | A serial order that also respects real time (Spanner, FoundationDB). |
 
-CockroachDB gives a crisp real-world example of this split: it provides **serializable** transactions by default, yet does not enforce strict serializability across unrelated keys because coordinating every read and write across regions would erase its latency budget.
-
-<Concepts>
-
-- **Register**: theoretical name for one independently readable and writable data item (one key, row, or document).
-- **Compare-and-Set (`CAS`)**: a conditional write (`set x = new only if x == old`) that fails safely if someone else changed `x` first.
-- **Linearization point**: the single instant between request start and response receipt at which an operation appears to execute atomically.
-- **Serializability**: a transaction isolation level ensuring concurrent multi-object transactions match some serial run, without requiring real-time recency.
-- **Strict serializability (external consistency)**: serializability plus linearizability — multi-object transactions ordered strictly in agreement with real time.
-
-</Concepts>
+CockroachDB defaults to serializable and skips strict serializability across unrelated keys, because coordinating every read and write across regions would eat its latency budget.
 
 ---
 
-## 2. When linearizability matters — and its cost
+## 2. When linearizability matters, and its cost
 
-Seeing a stale sports score for two seconds is annoying; seeing stale state in coordination logic corrupts your system. Three common backend designs genuinely require linearizability:
+A stale score for two seconds is annoying; stale state in coordination logic corrupts data. Three designs genuinely need linearizability:
 
 <ConsensusThreeNeeds lang="en" />
 
-- **Locks and leader election.** Two nodes must never both believe they hold the same leader lease (**split brain**). Services like ZooKeeper and `etcd` build leases out of linearizable writes, though note a subtle trap: ZooKeeper's writes are linearizable while its default reads can still be stale, whereas `etcd` v3 makes linearizable reads the default.
-- **Uniqueness constraints and hard invariants.** Rejecting duplicate usernames, preventing two files at the same path, keeping an account balance non-negative, or selling the last theater seat all act like acquiring an atomic lock via `CAS`. (Soft business rules like airline overbooking can skip linearizability and pay compensation later; hard unique constraints cannot.)
-- **Cross-channel timing dependencies.** Suppose a web server uploads a large video to object storage and then drops a "transcode job" onto Kafka or RabbitMQ. Because the message queue is faster than asynchronous storage replication, the worker can pull the job before the video reaches its read replica and transcode an old file or fail completely.
+- **Locks and leader election.** Two nodes must never both hold the same lease (**split brain**). ZooKeeper's writes are linearizable but its default reads can be stale; `etcd` v3 makes reads linearizable by default.
+- **Uniqueness and hard invariants.** Duplicate usernames, two files at one path, a negative balance and a last seat sold twice are each an atomic lock taken with `CAS`. Soft rules like airline overbooking can be compensated later; hard constraints cannot.
+- **Cross-channel timing.** A server uploads a video to storage, then queues a transcode job. The queue is faster than storage replication, so the worker fetches an old or missing file.
 
 <ConsensusVideoRace lang="en" />
 
 ### Which replication setups actually stay linearizable?
 
-Not every database advertised as "consistent" meets linearizability under faults or concurrency:
-
-| Replication design | Linearizable? | Where it holds or breaks |
+| Design | Linearizable? | Where it holds or breaks |
 |---|---|---|
-| **Single-leader** | Potentially | Works only if every read and write hits a verified current leader; asynchronous failover can lose committed writes, and a paused zombie leader causes stale/split reads. |
-| **Consensus-based (`Raft`, `Paxos`, `Zab`)** | Yes (if configured) | Leader prevents split brain via terms and quorums, **provided** reads also verify leadership with a quorum or lease instead of reading locally. |
-| **Multi-leader** | No | Multiple nodes accept concurrent writes and replicate asynchronously, producing conflicting versions. |
-| **Leaderless Dynamo (`w + r > n`)** | Usually no | Concurrent writes plus variable network delays allow non-linearizable reads unless readers perform **synchronous read repair** *and* writers first read the max timestamp from a quorum. Even then, CAS is impossible without consensus. |
+| **Single-leader** | Potentially | Only if every read and write hits the verified current leader; async failover loses committed writes and a paused zombie leader serves stale reads. |
+| **Consensus (`Raft`, `Paxos`, `Zab`)** | Yes | Provided reads also verify leadership with a quorum or lease instead of reading locally. |
+| **Multi-leader** | No | Concurrent writes replicate asynchronously and conflict. |
+| **Leaderless Dynamo (`w + r > n`)** | Usually no | Needs synchronous read repair and writers that first read the max timestamp from a quorum. `CAS` is still impossible without consensus. |
 
-Try the Dynamo `w + r > n` trap yourself in **Tab 1** below. On `n = 3` replicas with `w = 2` and `r = 2`, a write reaches `R1` immediately while packets to `R2` and `R3` lag in flight. Alice reads `{R1, R2}` and gets `x = 1`, then finishes; Bob starts afterward, reads `{R2, R3}`, and gets stale `x = 0` unless Alice repaired `R2` synchronously before returning.
+Try the trap in **Tab 1** below. With `n = 3`, `w = 2`, `r = 2`, a write reaches `R1` while packets to `R2` and `R3` lag. The first reader asks `{R1, R2}` and sees `x = 1`; the second starts afterwards, asks `{R2, R3}` and sees stale `x = 0`, unless the first repaired `R2` synchronously before returning.
 
 </En>
 
 <Vi>
 
-Hãy hình dung bạn đặt một vạch dọc nhỏ nằm đâu đó bên trong mỗi thanh thao tác — đúng thời khắc lệnh đó có hiệu lực nguyên tử. Nếu bạn nối các vạch đó thành một lịch sử hợp lệ mà đường nối luôn đi thuận từ trái sang phải theo thời gian thực, chuỗi thực thi đó là khả tuyến tính (linearizable).
+Đặt một vạch dọc vào mỗi thanh, đúng lúc thao tác có hiệu lực. Nếu các vạch tạo thành lịch sử hợp lệ của một thanh ghi chạy từ trái sang phải theo thời gian thực, lần chạy đó khả tuyến tính.
 
 ### Khả tuyến tính khác gì tuần tự hoá?
 
-Nhiều kỹ sư hay dùng lẫn "linearizable" và "serializable" vì nghe đều na ná "xếp thành một hàng". Thực chất chúng quản hai trục hoàn toàn khác nhau:
+Cả hai nghe như "xếp thành một hàng", nhưng quản hai thứ khác nhau:
 
 <ConsensusScopeCards lang="vi" />
 
-| Cam kết | Phạm vi | Bảo đảm thực chất là gì | Ví dụ thực tế |
-|---|---|---|---|
-| **Linearizability** | Một đối tượng (thanh ghi) | Tính mới nhất: đọc bắt đầu sau khi ghi hoặc đọc mới kết thúc phải thấy giá trị mới. Không gom nhiều đối tượng vào giao dịch. | Đọc mặc định của `etcd` v3, ghi trong ZooKeeper |
-| **Serializability** | Giao dịch nhiều đối tượng | Tính cô lập: kết quả tương đương chạy tuần tự từng giao dịch, chặn lỗi write skew — dù thứ tự đó không khớp giờ thực (cho phép đọc dữ liệu cũ). | CockroachDB (mặc định), PostgreSQL `SERIALIZABLE` |
-| **Strict serializability** | Nhiều đối tượng + giờ thực | Cả hai gộp lại: thứ tự giao dịch vừa cô lập hoàn toàn vừa tuân thủ ranh giới kết thúc-trước-bắt-đầu ngoài đời thực. | Google Spanner, FoundationDB |
+| Cam kết | Phạm vi | Bảo đảm gì |
+|---|---|---|
+| **Linearizability** | Một đối tượng | Tính mới nhất: lệnh đọc bắt đầu sau khi lệnh ghi kết thúc phải thấy nó. Không có giao dịch nhiều đối tượng. |
+| **Serializability** | Giao dịch nhiều đối tượng | Cô lập: giao dịch như chạy lần lượt theo một thứ tự nào đó, kể cả thứ tự cũ. Chặn write skew. |
+| **Strict serializability** | Cả hai | Thứ tự tuần tự mà còn khớp giờ thực (Spanner, FoundationDB). |
 
-CockroachDB là ví dụ rất rõ cho sự tách bạch này: mặc định nó bảo đảm giao dịch **serializable**, nhưng không ép strict serializability cho các khoá rời rạc nhau vì việc bắt mọi vùng địa lý đồng bộ thời gian thực sẽ đội độ trễ lên quá cao.
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Register (thanh ghi)**: tên lý thuyết cho một đơn vị dữ liệu có thể đọc/ghi độc lập (một khoá, một dòng hoặc một document).
-- **Compare-and-Set (`CAS`)**: lệnh ghi có điều kiện (`gán x = mới nếu x == cũ`), tự báo lỗi an toàn nếu có người khác đã sửa `x` trước.
-- **Linearization point (điểm lật / điểm tuyến tính hoá)**: khoảnh khắc duy nhất nằm trong thanh thời gian của một lệnh, nơi lệnh đó được coi là diễn ra nguyên tử.
-- **Serializability (tính tuần tự hoá)**: mức cô lập giao dịch bảo đảm các giao dịch song song cho kết quả như chạy nối tiếp, không nhất thiết phản ánh giá trị mới nhất theo giờ thực.
-- **Strict serializability (tính tuần tự hoá nghiêm ngặt)**: gộp cả serializability lẫn linearizability trên toàn hệ thống.
-
-</Concepts>
+CockroachDB mặc định serializable và không ép strict serializability giữa các khoá không liên quan, vì bắt mọi lệnh đọc ghi giữa các vùng phối hợp với nhau sẽ ngốn hết ngân sách độ trễ.
 
 ---
 
-## 2. Khi nào cần tính khả tuyến tính — và cái giá phải trả
+## 2. Khi nào cần tính khả tuyến tính, và cái giá phải trả
 
-Tỉ số bóng đá chậm hai giây chỉ gây bực mình; trạng thái điều phối chậm hai giây đủ làm hỏng dữ liệu sản xuất. Có ba bài toán backend thực sự cần tính khả tuyến tính:
+Tỉ số chậm hai giây chỉ gây bực mình; trạng thái điều phối chậm hai giây làm hỏng dữ liệu. Ba bài toán thực sự cần linearizability:
 
 <ConsensusThreeNeeds lang="vi" />
 
-- **Khoá phân tán và bầu leader.** Hai máy tuyệt đối không được cùng tin mình đang giữ quyền leader (**split brain**). Các dịch vụ như ZooKeeper và `etcd` dựng thuê bao (lease) từ lệnh ghi khả tuyến tính — nhưng lưu ý cái bẫy nhỏ: lệnh ghi của ZooKeeper khả tuyến tính còn lệnh đọc mặc định vẫn có thể trả dữ liệu cũ, trong khi `etcd` v3 bật khả tuyến tính cho cả lệnh đọc mặc định.
-- **Ràng buộc duy nhất và bất biến cứng.** Chặn hai người đăng ký trùng username, hai file trùng đường dẫn, số dư âm hay đặt trùng một ghế cuối cùng đều tương đương giành một chiếc khoá nguyên tử qua `CAS`. (Nghiệp vụ mềm như bán quá chỗ máy bay có thể bỏ qua bước này rồi đền bù sau; ràng buộc duy nhất cứng thì không.)
-- **Đua dữ liệu qua hai kênh song song.** Giả sử web server tải một video nặng lên hệ thống lưu trữ file, sau đó đẩy thông báo "hãy nén video này" vào Kafka hay RabbitMQ. Vì hàng đợi tin nhắn thường chạy nhanh hơn sao chép file ngầm, worker có thể nhận việc trước khi bản sao video tới nơi và nén nhầm bản cũ hoặc báo lỗi không thấy file.
+- **Khoá và bầu leader.** Hai máy tuyệt đối không được cùng giữ một lease (**split brain**). Lệnh ghi của ZooKeeper khả tuyến tính nhưng lệnh đọc mặc định vẫn có thể cũ; `etcd` v3 bật khả tuyến tính cho cả lệnh đọc mặc định.
+- **Ràng buộc duy nhất và bất biến cứng.** Trùng username, hai file cùng đường dẫn, số dư âm, ghế cuối bán hai lần đều là một chiếc khoá nguyên tử lấy bằng `CAS`. Nghiệp vụ mềm như bán quá chỗ máy bay có thể đền bù sau; ràng buộc cứng thì không.
+- **Đua dữ liệu chéo kênh.** Server tải video lên kho lưu trữ rồi đẩy job nén vào hàng đợi. Hàng đợi nhanh hơn sao chép của kho, nên worker lấy phải file cũ hoặc chưa có.
 
 <ConsensusVideoRace lang="vi" />
 
 ### Mô hình sao chép nào thực sự giữ được?
 
-Không phải hệ thống nào gắn mác "nhất quán cao" cũng đạt được tính khả tuyến tính khi gặp sự cố hay truy cập đồng thời:
-
-| Kiến trúc sao chép | Khả tuyến tính? | Giữ được hoặc gãy ở đâu |
+| Kiến trúc | Khả tuyến tính? | Giữ được hoặc gãy ở đâu |
 |---|---|---|
-| **Single-leader** | Có thể có | Chỉ đúng nếu mọi lệnh đọc/ghi đi qua leader đã xác thực; chuyển quyền bất đồng bộ có thể làm rơi bản ghi đã commit, còn leader cũ bị treo (zombie) sẽ trả dữ liệu sai. |
-| **Dựa trên đồng thuận (`Raft`, `Paxos`, `Zab`)** | Có (nếu cấu hình đúng) | Leader chống split brain nhờ số nhiệm kỳ và quorum, **với điều kiện** lệnh đọc cũng phải kiểm tra quorum hoặc lease thay vì đọc cục bộ. |
-| **Multi-leader** | Không | Nhiều node nhận ghi song song rồi đồng bộ ngầm, chắc chắn sinh xung đột phiên bản. |
-| **Không leader kiểu Dynamo (`w + r > n`)** | Thường là không | Ghi song song cộng độ trễ mạng làm lệnh đọc trả về giá trị cũ, trừ khi bên đọc **sửa đồng bộ trước khi trả lời** *và* bên ghi đọc timestamp mới nhất trước khi ghi. Dù vậy vẫn không làm được `CAS`. |
+| **Single-leader** | Có thể có | Chỉ khi mọi lệnh đọc ghi đi qua leader hiện tại đã xác thực; failover bất đồng bộ làm rơi bản ghi đã commit, leader cũ bị treo (zombie) trả dữ liệu cũ. |
+| **Đồng thuận (`Raft`, `Paxos`, `Zab`)** | Có | Với điều kiện lệnh đọc cũng kiểm tra leader bằng quorum hoặc lease thay vì đọc cục bộ. |
+| **Multi-leader** | Không | Ghi song song, sao chép ngầm, sinh xung đột. |
+| **Không leader kiểu Dynamo (`w + r > n`)** | Thường không | Cần sửa đồng bộ khi đọc và bên ghi phải đọc timestamp lớn nhất từ một quorum. Không có đồng thuận thì vẫn không làm được `CAS`. |
 
-Bạn tự thử cái bẫy `w + r > n` của Dynamo ở **Tab 1** ngay bên dưới. Trên cụm `n = 3` replica với `w = 2` và `r = 2`, lệnh ghi chạm `R1` ngay lập tức nhưng gói tin tới `R2` và `R3` còn kẹt trên đường. Alice đọc `{R1, R2}` thấy `x = 1` rồi xong việc; Bob đọc ngay sau từ `{R2, R3}` lại nhận về `x = 0` cũ mèm — trừ khi Alice sửa đồng bộ `R2` trước khi trả kết quả về ứng dụng.
+Tự thử cái bẫy ở **Tab 1** bên dưới. Với `n = 3`, `w = 2`, `r = 2`, lệnh ghi chạm `R1` trong khi gói tin tới `R2` và `R3` còn trễ. Người đọc đầu hỏi `{R1, R2}` thấy `x = 1`; người đọc sau, bắt đầu muộn hơn, hỏi `{R2, R3}` lại thấy `x = 0` cũ, trừ khi người đầu đã sửa `R2` đồng bộ trước khi trả lời.
 
 </Vi>
 
@@ -308,48 +204,35 @@ Bạn tự thử cái bẫy `w + r > n` của Dynamo ở **Tab 1** ngay bên dư
 
 ### Beyond the CAP theorem meme
 
-Textbooks used to summarize this trade-off with the **CAP theorem**: "Consistency, Availability, Partition Tolerance — pick two." As Kleppmann pointed out in his 2015 critique, that phrasing misleads engineers because you cannot "opt out" of network partitions. A partition is a fault, not a configuration dial.
+CAP's "pick two" misleads because you cannot opt out of partitions: a partition is a fault, not a dial.
 
 <Figure src={kleppmannCap} alt="Two datacenters, each with an application and a database, joined by a replication link that is cut by a network partition, with clients on both sides" caption="The partition behind the CAP debate: each datacenter keeps its own clients, and the replication link between them is down." sourceTitle="Martin Kleppmann: Please stop calling databases CP or AP" sourceUrl="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" />
 
-When the network works, a system can be both linearizable and available; when a partition hits, you choose between **consistent** (reject or stall requests on the minority side) or **available** (serve potentially stale or conflicting state). Even then, CAP's narrow formal definitions cover only linearizability and one fault type — network partitions, which Google production data puts at **under 8% of incidents**.
+While the network works a system can be linearizable and available. During a partition it must choose: **consistent** (the minority side rejects or stalls requests) or **available** (serve stale or conflicting state). CAP's formal version also covers only linearizability and only partitions, which Google's production data puts at under 8% of incidents.
 
 <ConsensusCapChoice lang="en" />
 
-Even on a healthy network with zero partitions, linearizability still pays a steep tax: **latency**. Multi-core CPUs drop linearizability in their L1/L2 caches unless you insert an explicit memory fence because waiting for coherence slows every read. Attiya and Welch proved the distributed version of this law: any linearizable read or write must pay response times bounded below by the network's delay uncertainty.
-
-<Concepts>
-
-- **Split brain**: a failure state where two nodes both believe they are the active leader and accept conflicting writes.
-- **Synchronous read repair**: forcing a read coordinator to write the newest seen version back to lagging replicas *before* returning the read response to the client.
-- **Network partition**: a fault where nodes in a cluster remain alive but packets between two subsets of nodes are dropped or delayed arbitrarily.
-- **Memory fence / barrier**: a CPU instruction forcing core caches to flush/sync with memory order, trading raw speed for cross-core visibility.
-
-</Concepts>
+Even on a healthy network linearizability pays a **latency** tax. Multi-core CPUs skip it in their L1/L2 caches unless you add a memory fence, and Attiya and Welch proved that every linearizable read or write is bounded below by the network's delay uncertainty.
 
 ---
 
 ## 3. ID generators and logical clocks
 
-Every record needs a primary key, and applications constantly rely on ID order to reconstruct what happened first. A single-node `AUTO_INCREMENT` counter is linearizable — an atomic **fetch-and-add** instruction on one CPU — until that machine crashes, bottlenecks under write load, or forces users in Tokyo to wait on a round trip to Virginia for every row ID.
+Every record needs a key, and apps lean on ID order to rebuild what happened first. A single-node `AUTO_INCREMENT` is linearizable (an atomic fetch-and-add) until the machine crashes, bottlenecks, or makes Tokyo wait on Virginia for every ID. The ways around it that use wall clocks give up causal order (`A → B` implies `ts(A) < ts(B)`):
 
-Teams try four common ways to escape the single counter, and every wall-clock shortcut gives up causal ordering:
-
-| ID / Clock scheme | Unique? | Tracks wall time? | Causal order (`A → B ⇒ ts(A) < ts(B)`)? | Key trade-off |
-|---|---|---|---|---|
-| **Single-node counter** | Yes | No | Yes (linearizable) | Single point of failure; cross-region RTT per ID |
-| **Sharded counters / blocks** | Yes | No | No | Node B's ID `1001` can precede Node A's `17` |
-| **Random `UUIDv4`** | Yes | No | No | 128-bit random; destroys B-tree locality and order |
-| **`UUIDv7` / `ULID` / `Snowflake`** | Yes | Yes | Approximate only | NTP clock skew or backward jumps invert order |
-| **Lamport `(counter, nodeId)`** | Yes | No | Yes (when messages flow) | Tiny & causal, but useless for date-range queries |
-| **Hybrid Logical Clock (HLC)** | Yes | Yes (bounded) | Yes (when messages flow) | Needs only NTP; used by CockroachDB & MongoDB |
-| **Timestamp Oracle / TrueTime** | Yes | Yes | Yes (linearizable) | Single replicated oracle (TiDB) or GPS + atomic clocks (Spanner) |
+| Scheme | Causal order? | Trade-off |
+|---|---|---|
+| **Single-node counter** | Yes | Single point of failure; cross-region round trip per ID |
+| **Sharded counters / blocks** | No | One node's `1001` can precede another's `17` |
+| **Random `UUIDv4`** | No | No order; destroys B-tree locality |
+| **`UUIDv7` / `ULID` / `Snowflake`** | Approximate | NTP skew or backward jumps invert order |
+| **Lamport `(counter, nodeId)`** | When messages flow | Tiny and causal, but no link to real time |
+| **Hybrid Logical Clock (HLC)** | When messages flow | Needs only NTP; used by CockroachDB and MongoDB |
+| **Timestamp oracle / TrueTime** | Yes | One replicated oracle (TiDB) or GPS and atomic clocks (Spanner) |
 
 ### How non-causal IDs leak a private photo
 
-Consider a subtle social-media bug. A user's account starts out public; using their laptop, they flip **account privacy = private** (`Node A`). Seconds later, using their phone, they upload an embarrassing **private photo** (`Node B` on a separate shard).
-
-If both shards timestamp writes using local NTP clocks and `Node B` lags `120 ms` behind `Node A`, the photo upload gets a *lower* timestamp (`130 ms`) than the privacy toggle (`200 ms`). Any stranger running an MVCC snapshot read at timestamp `150 ms` now sees a world where the photo already exists while the account still looks public!
+A user flips the account to private on a laptop (`Node A`), then uploads a photo from a phone (`Node B`, another shard). If `Node B`'s clock lags `120 ms`, the photo is stamped `130 ms` and the privacy switch `200 ms`. A snapshot read at `150 ms` sees the photo while the account still looks public.
 
 <ConsensusPhotoLeak lang="en" />
 
@@ -357,17 +240,17 @@ If both shards timestamp writes using local NTP clocks and `Node B` lags `120 ms
 
 ### Lamport clocks and Hybrid Logical Clocks (HLC)
 
-In 1978, Leslie Lamport showed you can order causal events across machines without physical clocks. Every node keeps an integer counter and embeds it with its unique node ID as `(counter, nodeId)`:
+Lamport (1978) ordered causal events without physical clocks. Each node keeps a counter and stamps `(counter, nodeId)`:
 
-1. Before generating an ID locally, increment `counter += 1`.
-2. Attach your current `counter` to every message sent to another node.
-3. On receiving a message carrying `c_remote`, raise `counter = max(counter, c_remote)` before ticking again.
+1. Increment `counter` before creating an ID.
+2. Attach `counter` to every message you send.
+3. On receiving `c_remote`, set `counter = max(counter, c_remote)` before ticking again.
 
-Because `(1, "acct") < (2, "photo")`, causal order always holds whenever information flows between nodes. Tie-breaking identical counters by `nodeId` makes every timestamp globally unique, though when two events never communicated, Lamport cannot tell whether they were concurrent — **vector clocks** track one counter per node if you need to detect concurrency explicitly, at the cost of much larger metadata.
+Causal order then holds whenever information flows, and `nodeId` breaks ties. Two events that never communicated look ordered anyway; **vector clocks**, one counter per node, detect concurrency at the cost of bigger metadata.
 
 <ConsensusLamportSteps lang="en" />
 
-Pure Lamport counters still fail everyday queries like "show orders from Tuesday," because a counter has no link to real time. **Hybrid Logical Clocks (HLC)** solve this by packing `(wallTime, logical)` into one timestamp: wall time advances with NTP or the highest remote timestamp seen, and `logical` ticks upward whenever events arrive faster than the physical clock moves forward (or when NTP steps backward). Flip to **Tab 2** in the interactive playground above to inject clock skew and see how Wall Clock, Lamport, and HLC react.
+A counter has no link to real time, so "orders from Tuesday" fails. **HLC** packs `(wallTime, logical)`: wall time follows NTP or the highest timestamp seen, and `logical` ticks when events arrive faster than the clock or NTP steps back. Flip to **Tab 2** to inject skew.
 
 </En>
 
@@ -375,48 +258,35 @@ Pure Lamport counters still fail everyday queries like "show orders from Tuesday
 
 ### Phía sau câu thần chú của định lý CAP
 
-Sách cũ hay tóm tắt đánh đổi này bằng **định lý CAP**: "Nhất quán (Consistency), Sẵn sàng (Availability), Chịu chia cắt mạng (Partition Tolerance) — chỉ được chọn hai." Như Kleppmann phân tích trong bài phê bình năm 2015, cách nói đó gây hiểu lầm tai hại vì bạn không thể "bỏ chọn" sự cố đứt mạng. Chia cắt mạng là tai nạn hạ tầng, không phải nút bật tắt trong file config.
+"Chọn hai" của CAP gây hiểu lầm vì bạn không thể bỏ chọn sự cố đứt mạng: chia cắt mạng là tai nạn, không phải nút vặn.
 
 <Figure src={kleppmannCap} alt="Hai datacenter, mỗi nơi có một ứng dụng và một database, nối với nhau bằng đường sao chép bị đứt do chia cắt mạng, client ở cả hai phía" caption="Chia cắt mạng trong cuộc tranh luận về CAP: mỗi datacenter vẫn có client của riêng mình, còn đường sao chép giữa hai nơi đã đứt." sourceTitle="Martin Kleppmann: Please stop calling databases CP or AP" sourceUrl="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html" />
 
-Khi mạng bình thường, hệ thống đạt được cả hai; khi mạng đứt, bạn mới phải chọn giữa **nhất quán** (tạm từ chối hoặc treo request bên cụm thiểu số) hoặc **sẵn sàng** (trả về dữ liệu có nguy cơ cũ hoặc mâu thuẫn). Ngay cả như vậy, định nghĩa hình thức của CAP cũng chỉ xét đúng linearizability và một loại lỗi duy nhất — đứt mạng, thứ mà thống kê vận hành tại Google cho thấy chỉ chiếm **dưới 8% số sự cố**.
+Khi mạng bình thường, hệ thống vừa khả tuyến tính vừa sẵn sàng. Khi mạng đứt phải chọn: **nhất quán** (phía thiểu số từ chối hoặc treo request) hay **sẵn sàng** (trả dữ liệu có thể cũ hoặc mâu thuẫn). Định nghĩa hình thức của CAP cũng chỉ xét linearizability và đúng một loại lỗi, đứt mạng, thứ mà số liệu vận hành của Google cho thấy chiếm dưới 8% số sự cố.
 
 <ConsensusCapChoice lang="vi" />
 
-Ngay cả khi dây mạng chạy êm ru chẳng đứt bao giờ, linearizability vẫn đòi một khoản thuế cố định: **độ trễ**. CPU đa nhân thực tế cũng bỏ qua linearizability ở tầng cache L1/L2 trừ phi bạn chèn rào chắn bộ nhớ (memory fence), vì chờ đồng bộ mọi nhân sẽ kéo tụt tốc độ. Attiya và Welch đã chứng minh giới hạn toán học cho mạng phân tán: thời gian phản hồi của mọi lệnh đọc/ghi khả tuyến tính luôn bị chặn dưới bởi độ bất định của độ trễ mạng.
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Split brain (chia đôi não)**: tình huống hai node cùng tin mình là leader hợp lệ và đều nhận ghi, làm dữ liệu rẽ nhánh mâu thuẫn.
-- **Synchronous read repair (sửa đồng bộ khi đọc)**: bắt node điều phối đọc phải ghi trả bản mới nhất sang các bản sao chậm *trước khi* trả kết quả về cho client.
-- **Network partition (chia cắt mạng)**: sự cố khi các máy vẫn sống nhưng gói tin giữa hai nhóm máy bị mất hoặc trễ vô hạn.
-- **Memory fence / barrier (rào chắn bộ nhớ)**: lệnh CPU buộc các bộ nhớ đệm phải đồng bộ thứ tự với RAM, đánh đổi tốc độ lấy tính nhất quán giữa các nhân.
-
-</Concepts>
+Ngay cả khi mạng khoẻ, linearizability vẫn đòi thuế **độ trễ**. CPU đa nhân bỏ qua nó ở cache L1/L2 trừ khi chèn rào chắn bộ nhớ, và Attiya với Welch đã chứng minh thời gian phản hồi của mọi lệnh đọc ghi khả tuyến tính luôn bị chặn dưới bởi độ bất định của độ trễ mạng.
 
 ---
 
 ## 3. Sinh ID phân tán và đồng hồ logic
 
-Bảng dữ liệu nào cũng cần khoá chính, và ứng dụng rất hay dựa vào thứ tự ID để đoán chuyện gì xảy ra trước. Bộ đếm `AUTO_INCREMENT` trên một máy đơn đạt chuẩn khả tuyến tính nhờ lệnh nguyên tử **fetch-and-add** của CPU — cho tới khi máy đó sập, nghẽn cổ chai ghi, hoặc bắt người dùng ở Tokyo chờ một vòng mạng sang tận Mỹ chỉ để xin một con số.
+Bảng nào cũng cần khoá, và ứng dụng hay dựa vào thứ tự ID để dựng lại chuyện gì xảy ra trước. `AUTO_INCREMENT` trên một máy khả tuyến tính (lệnh fetch-and-add nguyên tử) cho tới khi máy đó sập, nghẽn, hoặc bắt người dùng ở Tokyo chờ một vòng mạng sang Virginia cho mỗi ID. Các lối thoát dùng giờ đồng hồ đều đánh mất thứ tự nhân quả (`A → B` kéo theo `ts(A) < ts(B)`):
 
-Các đội kỹ sư thường dùng bốn lối thoát khỏi bộ đếm đơn, nhưng mọi mẹo gắn giờ đồng hồ đều đánh mất thứ tự nhân quả:
-
-| Cách sinh ID / Đồng hồ | Duy nhất? | Bám giờ thực? | Giữ thứ tự nhân quả (`A → B ⇒ ts(A) < ts(B)`)? | Đánh đổi cốt lõi |
-|---|---|---|---|---|
-| **Bộ đếm một node** | Có | Không | Có (khả tuyến tính) | Điểm chết đơn; tốn một vòng mạng xuyên vùng |
-| **Chia đoạn / chia chẵn lẻ** | Có | Không | Không | ID `1001` ở node B có thể có trước `17` ở node A |
-| **`UUIDv4` ngẫu nhiên** | Có | Không | Không | 128-bit ngẫu nhiên; phá tính cục bộ B-tree và mất thứ tự |
-| **`UUIDv7` / `ULID` / `Snowflake`** | Có | Có | Chỉ gần đúng | Lệch NTP hoặc đồng hồ nhảy lùi vẫn đảo ngược thứ tự |
-| **Lamport `(counter, nodeId)`** | Có | Không | Có (khi có truyền tin) | Gọn nhẹ, giữ nhân quả nhưng không lọc theo ngày được |
-| **Hybrid Logical Clock (HLC)** | Có | Có (có ngưỡng lệch) | Có (khi có truyền tin) | Chỉ cần NTP chuẩn; CockroachDB và MongoDB đang dùng |
-| **Timestamp Oracle / TrueTime** | Có | Có | Có (khả tuyến tính) | Một máy cấp số theo lô (TiDB) hoặc GPS + đồng hồ nguyên tử (Spanner) |
+| Cách | Giữ nhân quả? | Đánh đổi |
+|---|---|---|
+| **Bộ đếm một node** | Có | Điểm chết đơn; mỗi ID tốn một vòng mạng xuyên vùng |
+| **Chia đoạn / chia chẵn lẻ** | Không | ID `1001` ở node này có thể có trước `17` ở node kia |
+| **`UUIDv4` ngẫu nhiên** | Không | Không có thứ tự; phá tính cục bộ B-tree |
+| **`UUIDv7` / `ULID` / `Snowflake`** | Gần đúng | Lệch NTP hoặc nhảy lùi giờ làm đảo thứ tự |
+| **Lamport `(counter, nodeId)`** | Khi có truyền tin | Gọn, giữ nhân quả nhưng không gắn với giờ thực |
+| **Hybrid Logical Clock (HLC)** | Khi có truyền tin | Chỉ cần NTP; CockroachDB và MongoDB dùng |
+| **Timestamp oracle / TrueTime** | Có | Một oracle nhân bản (TiDB) hoặc GPS cùng đồng hồ nguyên tử (Spanner) |
 
 ### ID lệch nhân quả làm lộ ảnh riêng tư thế nào?
 
-Hãy xem một lỗi tinh vi trên mạng xã hội. Tài khoản của một người dùng ban đầu ở chế độ công khai; dùng laptop, họ bấm chuyển **tài khoản = riêng tư** (`Node A`). Vài giây sau, họ cầm điện thoại bấm đăng một **tấm ảnh nhạy cảm** (`Node B` ở shard khác).
-
-Nếu hai shard lấy mốc thời gian từ đồng hồ NTP cục bộ và `Node B` chạy chậm `120 ms` so với `Node A`, tấm ảnh lại nhận timestamp *nhỏ hơn* (`130 ms`) so với lệnh khoá riêng tư (`200 ms`). Một người lạ chạy đọc snapshot MVCC đúng vào mốc `150 ms` sẽ nhìn thấy bức ảnh đã hiện hữu trong khi tài khoản vẫn mang trạng thái công khai!
+Một người chuyển tài khoản sang riêng tư trên laptop (`Node A`), rồi đăng ảnh từ điện thoại (`Node B`, shard khác). Nếu đồng hồ `Node B` chậm `120 ms`, ảnh được đóng dấu `130 ms` còn lệnh khoá riêng tư `200 ms`. Một lần đọc snapshot ở mốc `150 ms` thấy ảnh đã có trong khi tài khoản vẫn trông công khai.
 
 <ConsensusPhotoLeak lang="vi" />
 
@@ -424,17 +294,17 @@ Nếu hai shard lấy mốc thời gian từ đồng hồ NTP cục bộ và `No
 
 ### Đồng hồ Lamport và Đồng hồ Logic Lai (HLC)
 
-Năm 1978, Leslie Lamport chứng minh ta hoàn toàn xếp được thứ tự nhân quả mà chẳng cần đồng hồ vật lý. Mỗi node giữ một bộ đếm số nguyên và gắn kèm ID node thành cặp `(counter, nodeId)`:
+Năm 1978 Lamport xếp được thứ tự nhân quả mà không cần đồng hồ vật lý. Mỗi node giữ một bộ đếm và đóng dấu `(counter, nodeId)`:
 
-1. Trước khi sinh ID cục bộ, tăng `counter += 1`.
-2. Gắn `counter` hiện tại vào mọi thông điệp gửi sang node khác.
-3. Khi nhận thông điệp mang `c_remote`, nâng `counter = max(counter, c_remote)` trước lần tăng tiếp theo.
+1. Tăng `counter` trước khi sinh ID.
+2. Gắn `counter` vào mọi thông điệp gửi đi.
+3. Khi nhận `c_remote`, đặt `counter = max(counter, c_remote)` rồi mới tăng tiếp.
 
-Nhờ đó `(1, "acct") < (2, "photo")` luôn giữ đúng thứ tự hễ có luồng thông tin đi qua giữa hai node. Nếu hai bộ đếm bằng nhau, tên node đứng sau phân xử để đảm bảo không bao giờ trùng; còn nếu muốn phân biệt hai sự kiện xảy ra song song với sự kiện nhân quả khi không truyền tin, bạn phải dùng **vector clock** (lưu một bộ đếm cho *mỗi* node, tốn dung lượng hơn nhiều).
+Nhờ đó thứ tự nhân quả luôn đúng hễ có thông tin đi qua, còn `nodeId` phân xử khi bằng nhau. Hai sự kiện chưa từng liên lạc vẫn trông như có thứ tự; **vector clock**, mỗi node một bộ đếm, phát hiện được tính đồng thời với giá phải trả là metadata lớn hơn.
 
 <ConsensusLamportSteps lang="vi" />
 
-Bộ đếm Lamport thuần tuý vẫn bó tay trước câu hỏi đời thường kiểu "lấy toàn bộ đơn hàng ngày thứ Ba" vì nó không biết ngày giờ thực. **Hybrid Logical Clock (HLC)** vá chỗ hổng này bằng cặp `(wallTime, logical)`: phần giờ vật lý nhảy theo NTP hoặc timestamp lớn nhất nhận được từ máy khác, còn phần đếm logic `logical` nhích lên mỗi khi nhiều sự kiện dồn vào cùng một tích tắc hoặc khi NTP lùi giờ. Bạn hãy chuyển sang **Tab 2** của khung demo phía trên để thử kéo độ lệch giờ và xem đồng hồ vật lý, Lamport và HLC phản ứng ra sao.
+Bộ đếm không gắn với giờ thực nên không trả lời được câu "đơn hàng ngày thứ Ba". **HLC** gói cặp `(wallTime, logical)`: phần giờ đi theo NTP hoặc timestamp lớn nhất đã thấy, còn `logical` nhích lên khi sự kiện đến nhanh hơn đồng hồ hoặc NTP lùi giờ. Mở **Tab 2** để chèn độ lệch giờ.
 
 </Vi>
 
@@ -442,7 +312,7 @@ Bộ đếm Lamport thuần tuý vẫn bó tay trước câu hỏi đời thư�
 
 <En>
 
-CockroachDB implements this exact HLC rule inside its `Clock` struct: whenever local physical time lags behind the highest wall timestamp seen so far, it keeps the higher `wallTime` and increments `Logical++`, ensuring monotonic timestamps without atomic clocks.
+CockroachDB's `Clock` applies exactly this rule: when physical time lags the highest wall time seen, it keeps the higher `wallTime` and increments `Logical`.
 
 <GitHubCode repo="cockroachdb/cockroach" path="pkg/util/hlc/hlc.go" lines="L417-L437" url="https://github.com/cockroachdb/cockroach/blob/d30c905fff79ef825adc96bcc647f1872a90f2ff/pkg/util/hlc/hlc.go#L417-L437" caption="CockroachDB's Hybrid Logical Clock advances Logical when wall time stalls or lags, resetting Logical to 0 only when physical time moves strictly ahead.">
 ```go
@@ -465,84 +335,57 @@ func (c *Clock) NowAsClockTimestamp() ClockTimestamp {
 ```
 </GitHubCode>
 
-One catch remains: if the laptop (`Node A`) and the phone (`Node B`) never pass a causality token through the client or across shards, **even Lamport clocks and HLC cannot prevent the photo leak**. True linearizable ordering across uncommunicating shards still requires either a single replicated **Timestamp Oracle** (like TiDB's batching server inspired by Percolator) or **Google Spanner's TrueTime**, which uses GPS and atomic clocks to bound skew within ~`7 ms` and waits out the uncertainty interval before committing.
-
-<Concepts>
-
-- **UUIDv7 / ULID / Snowflake**: time-ordered distributed ID formats placing a millisecond wall-clock prefix ahead of shard/sequence or random bits.
-- **Happens-before (`A → B`)**: causal relationship where operation `B` depends on or happens after knowing the effect of `A`.
-- **Lamport clock**: a logical `(counter, nodeId)` timestamp guaranteeing `A → B ⇒ ts(A) < ts(B)` whenever nodes propagate counters on messages.
-- **Vector clock**: a map holding one logical counter per node so systems can tell concurrent writes apart from causally ordered writes.
-- **Hybrid Logical Clock (HLC)**: a timestamp combining NTP wall time with a monotonic logical sub-counter to stay close to real time while preserving causal order.
-
-</Concepts>
+One catch: if the laptop and the phone never pass a causality token through the client or across shards, **even Lamport clocks and HLC cannot prevent the photo leak**. Ordering across shards that never talk needs a single replicated **timestamp oracle** (TiDB) or **TrueTime** (Spanner), which bounds skew with GPS and atomic clocks and waits out the uncertainty interval before committing.
 
 ---
 
 ## 4. Consensus and the FLP impossibility boundary
 
-Suppose you build a linearizable ID generator (or Timestamp Oracle). Can you now run distributed locks or unique-username checks by handing out timestamps and picking whoever got the lowest number?
+Suppose you have a linearizable ID generator. Can you build locks by handing out timestamps and letting the lowest number win? No. Holding `101`, you cannot tell whether a node holding `100` is slow or crashed unless you hear from every node, and one dead machine freezes the cluster.
 
-**No.** Even if you hold timestamp `101`, you cannot tell whether another node holds `100` and is just slow — or crashed permanently — unless you wait to hear back from *every* node. One dead machine would freeze the entire cluster.
-
-What you actually need is **consensus**: getting a group of nodes to decide irreversibly on an outcome as long as a majority stays reachable.
+What you need is **consensus**: a group decides irreversibly as long as a majority stays reachable.
 
 <ConsensusWaitVsQuorum lang="en" />
 
 ### Why FLP didn't stop Raft and Paxos
 
-In 1985, Fischer, Lynch, and Paterson proved the famous **FLP impossibility theorem**: in a purely asynchronous network where messages can be delayed indefinitely, no *deterministic* consensus algorithm can guarantee always terminating if even a single node can crash. The intuitive reason is simple — no protocol can tell with certainty whether a quiet peer has crashed or is merely experiencing a 10-second packet stall.
+Fischer, Lynch and Paterson (1985) proved that in a purely asynchronous network no *deterministic* consensus algorithm can guarantee termination if even one node may crash, because no protocol can tell a crashed peer from one stalled for 10 seconds.
 
-Practical consensus protocols bypass FLP by relaxing two pure assumptions: they allow **timeouts** (suspect a peer may be dead, even if sometimes wrong — known as partial synchrony) and **randomness** (jittered election timers so candidates don't tie forever). Safety properties never depend on clocks; clocks only help the cluster make progress once the network settles down.
+Practical protocols relax two assumptions: **timeouts** (suspect a peer is dead, sometimes wrongly, known as partial synchrony) and **randomness** (jittered election timers so candidates do not tie forever). Safety never depends on clocks; clocks only help progress once the network settles.
 
-### The many faces of consensus (and why Fetch-and-Add stops at 2)
+### The many faces of consensus
 
-Every single-value consensus algorithm guarantees four rules: **uniform agreement** (no two nodes decide differently), **integrity** (no node changes its mind), **validity** (only a proposed value can be decided — disallowing trivial `null` answers), and **termination** (every non-crashed node eventually decides, provided a strict majority is alive).
-
-Remarkably, four seemingly different primitives are mathematically **equivalent** — any solution to one builds all the others for *any* number of nodes (`consensus number = ∞`):
+Single-value consensus guarantees **uniform agreement** (no two nodes decide differently), **integrity** (no one changes its mind), **validity** (only a proposed value is decided) and **termination** (every live node eventually decides while a majority is alive). Four formulations are equivalent, so a solution to one builds the others for any number of nodes:
 
 <ConsensusFamily lang="en" />
 
-| Formulation | What it agrees on | Consensus number | Practical superpower |
-|---|---|---|---|
-| **Single-value consensus** | One winning value `v` among proposals | `∞` | Leader election, single seat/username claim |
-| **Linearizable `CAS`** | Conditional overwrite (`if x == null -> v`) | `∞` | Distributed locks, leases, conditional object-store writes |
-| **Shared log / Total order broadcast** | Exact append sequence seen by every replica | `∞` | State machine replication, Raft, Zab, event logs |
-| **Non-blocking atomic commit** | Commit vs. abort across shards (abort if *any* votes abort) | `∞` | Fault-tolerant replacement for single-coordinator 2PC |
-| **Linearizable `Fetch-and-Add`** | Increments counter atomically and returns old value | **`2`** | Works for 2 nodes only; with 3+ nodes, losers don't know *who* drew `0` if the winner crashes silently |
+| Formulation | Agrees on | Use |
+|---|---|---|
+| **Single-value consensus** | One winner among proposals | Leader election, claiming a seat |
+| **Linearizable `CAS`** | Conditional overwrite | Locks, leases |
+| **Shared log (total order broadcast)** | Same append order on every replica | State machine replication, Raft, Zab |
+| **Non-blocking atomic commit** | Commit or abort across shards | Fault-tolerant replacement for single-coordinator 2PC |
 
-That last row is one of Maurice Herlihy's sharpest results. With two nodes, drawing `0` or `1` from atomic `fetch-and-add` lets both sides learn the winner if they share proposals upfront; with three or more nodes, the two losers know they failed to draw `0`, yet if the winner crashes before broadcasting its ticket, nobody knows whose value won!
+Linearizable `fetch-and-add` is not in the family: its consensus number is `2`. With three nodes the two losers know they did not draw `0`, but if the winner crashes before announcing it, nobody knows whose value won.
 
 <ConsensusFetchAdd lang="en" />
-
-<Concepts>
-
-- **FLP impossibility**: proof that no deterministic algorithm can guarantee termination for async consensus under crash faults without timeouts or randomness.
-- **Safety vs. liveness**: safety means nothing bad ever happens (agreement, no split brain); liveness means good things eventually happen (termination, progress).
-- **Total order broadcast**: a shared log protocol guaranteeing reliable delivery and identical message order across all non-crashed replicas.
-- **Consensus number**: the maximum number of concurrent nodes for which an atomic primitive can solve consensus without blocking (2 for `fetch-and-add`; `∞` for `CAS` and shared logs).
-- **Atomic commit**: ensuring all shards in a distributed transaction unanimously commit or unanimously abort.
-
-</Concepts>
 
 ---
 
 ## 5. How Raft, Paxos, and Zab build a shared log
 
-Among all equivalent forms of consensus, production databases almost universally build **shared logs** (`Raft`, `Zab`, `Viewstamped Replication`, and `Multi-Paxos`). Feed every replica the same deterministic log entries in the same order and every replica lands in the same state — a pattern known as **State Machine Replication**.
+Production databases mostly build **shared logs** (`Raft`, `Zab`, `Viewstamped Replication`, `Multi-Paxos`). Feed every replica the same deterministic entries in the same order and every replica reaches the same state: **state machine replication**.
 
-Building a shared log sounds circular at first: we need a single leader to serialize log writes, yet we need consensus to pick that leader without split brain.
+It sounds circular, because a single leader orders the log and consensus is needed to pick that leader. Two rules break the circle:
 
-Consensus breaks that circle with two rules:
-
-1. **Epoch / term numbers (`at most one leader per term`).** Algorithms do not promise there is only one leader across all of history; they promise at most one leader per monotonically increasing epoch (**term** in Raft, **ballot** in Paxos, **view** in VR). Whenever a higher term appears, every older leader is automatically dethroned.
-2. **Two overlapping rounds of majority voting.** Round 1 elects a leader for term `T` from a majority quorum. Round 2 forces that leader to replicate every new log entry to a majority quorum before acknowledging the client. Because any two majorities out of `n` nodes must overlap by at least one node, a write quorum in an old term is guaranteed to hit at least one replica that already voted in the newer term — blocking any zombie leader.
+1. **Epoch numbers.** At most one leader per increasing epoch (**term** in Raft, **ballot** in Paxos, **view** in VR). A higher epoch dethrones every older leader.
+2. **Two overlapping majority rounds.** Round 1 elects the leader for term `T`; round 2 makes it replicate each entry to a majority before acknowledging the client. Any two majorities share a node, so an old leader's write quorum hits a replica that already voted in the newer term and is refused.
 
 </En>
 
 <Vi>
 
-CockroachDB cài đặt đúng nguyên tắc HLC này trong struct `Clock` của nó: hễ giờ vật lý cục bộ bị tụt lại phía sau `WallTime` lớn nhất từng gặp, nó giữ nguyên `WallTime` cao hơn đó và tăng `Logical++`, bảo đảm timestamp luôn đi tới mà không cần đồng hồ nguyên tử.
+CockroachDB áp dụng đúng quy tắc này trong struct `Clock`: khi giờ vật lý tụt sau `WallTime` lớn nhất từng thấy, nó giữ `wallTime` cao hơn và tăng `Logical`.
 
 <GitHubCode repo="cockroachdb/cockroach" path="pkg/util/hlc/hlc.go" lines="L417-L437" url="https://github.com/cockroachdb/cockroach/blob/d30c905fff79ef825adc96bcc647f1872a90f2ff/pkg/util/hlc/hlc.go#L417-L437" caption="Code HLC thật của CockroachDB: khi giờ vật lý đứng yên hoặc tụt sau, nó tăng bộ đếm Logical và chỉ reset Logical về 0 khi đồng hồ vật lý vượt hẳn lên trước.">
 ```go
@@ -565,95 +408,66 @@ func (c *Clock) NowAsClockTimestamp() ClockTimestamp {
 ```
 </GitHubCode>
 
-Nhưng vẫn còn một điểm chốt cực kỳ quan trọng: nếu laptop (`Node A`) và điện thoại (`Node B`) không truyền một dấu nhân quả (causality token) qua client hay giữa các shard, **ngay cả Lamport clock lẫn HLC cũng không chặn nổi vụ lộ ảnh**. Muốn ép thứ tự thời gian thực giữa các shard không trò chuyện với nhau, bạn vẫn buộc phải dùng **Timestamp Oracle** một cụm như TiDB, hoặc dùng **TrueTime** của Google Spanner (GPS kết hợp đồng hồ nguyên tử thu hẹp sai số về quanh `7 ms` rồi chờ hết khoảng bất định trước khi commit).
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **UUIDv7 / ULID / Snowflake**: các định dạng ID phân tán đặt phần mốc thời gian mili-giây lên đầu để sắp xếp gần theo thời gian.
-- **Happens-before (`A → B`)**: quan hệ nhân quả, khi thao tác `B` chỉ diễn ra sau khi đã biết hoặc chịu tác động từ kết quả của `A`.
-- **Lamport clock**: dấu thời gian logic `(counter, nodeId)` bảo đảm hễ `A → B` thì `ts(A) < ts(B)` nếu các node truyền bộ đếm theo thông điệp.
-- **Vector clock**: cấu trúc giữ một bộ đếm cho từng node, giúp nhận biết hai bản ghi được tạo song song hay có quan hệ trước-sau.
-- **Hybrid Logical Clock (HLC)**: dấu thời gian lai giữa đồng hồ vật lý NTP và bộ đếm logic đi tới, vừa bám sát giờ thực vừa giữ thứ tự nhân quả.
-
-</Concepts>
+Còn một điểm chốt: nếu laptop và điện thoại không truyền dấu nhân quả qua client hay giữa các shard, **ngay cả Lamport lẫn HLC cũng không chặn nổi vụ lộ ảnh**. Muốn ép thứ tự giữa các shard không nói chuyện với nhau, cần một **timestamp oracle** nhân bản (TiDB) hoặc **TrueTime** (Spanner), dùng GPS và đồng hồ nguyên tử chặn sai số rồi chờ hết khoảng bất định trước khi commit.
 
 ---
 
 ## 4. Đồng thuận và ranh giới bất khả thi FLP
 
-Giả sử bạn dựng xong một máy sinh ID khả tuyến tính (hoặc Timestamp Oracle). Liệu bây giờ bạn có dùng nó để cấp khoá phân tán hay kiểm tra trùng username bằng cách phát timestamp cho ai xin được số nhỏ nhất là thắng không?
+Giả sử bạn có máy sinh ID khả tuyến tính. Dựng được khoá bằng cách phát timestamp rồi cho số nhỏ nhất thắng không? Không. Cầm số `101`, bạn không biết node cầm `100` đang chậm hay đã sập, trừ khi nghe được từ *mọi* node, và một máy chết là cả cụm đứng hình.
 
-**Chưa đủ.** Ngay cả khi bạn cầm số `101`, làm sao bạn biết chắc không có máy nào khác đang cầm số `100` và chỉ bị nghẽn mạng — hay đã sập hẳn — trừ phi bạn chờ câu trả lời từ *tất cả* các máy? Chỉ một node chết là cả cụm đứng hình.
-
-Thứ bạn thực sự cần là **đồng thuận (consensus)**: cho phép một nhóm máy chốt không thể đảo ngược một kết quả miễn là phe đa số vẫn liên lạc được với nhau.
+Thứ cần có là **đồng thuận (consensus)**: một nhóm chốt không đảo ngược được kết quả miễn là phe đa số còn liên lạc được.
 
 <ConsensusWaitVsQuorum lang="vi" />
 
 ### Vì sao định lý FLP không cản được Raft và Paxos
 
-Năm 1985, Fischer, Lynch và Paterson chứng minh **định lý bất khả thi FLP**: trong mô hình mạng bất đồng bộ thuần tuý (gói tin có thể trễ vô hạn), không có thuật toán đồng thuận *tất định* nào đảm bảo *luôn dừng được* nếu chỉ một máy có nguy cơ sập. Lý do rất tự nhiên — không giao thức nào phân biệt chắc chắn 100% được giữa một node đã tắt nguồn và một node chỉ đang bị kẹt gói tin 10 giây.
+Fischer, Lynch và Paterson (1985) chứng minh rằng trong mạng bất đồng bộ thuần tuý, không thuật toán đồng thuận *tất định* nào bảo đảm dừng được nếu chỉ một node có thể sập, vì không giao thức nào phân biệt được node đã sập với node chỉ kẹt 10 giây.
 
-Các thuật toán thực tế né được bẫy FLP bằng cách nới hai giả định thuần lý thuyết: chúng cho phép dùng **timeout** (nghi ngờ máy kia đã sập dù đôi lúc đoán nhầm — gọi là đồng bộ từng phần) và **tính ngẫu nhiên** (trộn thời gian chờ bầu cử để các ứng viên không kẹt hoà mãi). Tính an toàn (safety) không bao giờ phụ thuộc đồng hồ; đồng hồ chỉ giúp cụm tiếp tục tiến triển khi mạng ổn định lại.
+Giao thức thực tế nới hai giả định: **timeout** (nghi máy kia đã chết, đôi khi nhầm, gọi là đồng bộ từng phần) và **tính ngẫu nhiên** (hẹn giờ bầu cử có độ lệch để ứng viên không hoà mãi). Tính an toàn không bao giờ phụ thuộc đồng hồ; đồng hồ chỉ giúp cụm tiến triển khi mạng ổn lại.
 
-### Nhiều bộ mặt của đồng thuận (và vì sao Fetch-and-Add dừng ở 2)
+### Nhiều bộ mặt của đồng thuận
 
-Mọi bài toán đồng thuận một giá trị đều phải thoả bốn điều kiện: **đồng thuận đồng nhất** (không hai node nào chốt hai giá trị khác nhau), **toàn vẹn** (đã chốt là không đổi ý), **hợp lệ** (giá trị chốt phải do một node đề xuất — loại trò lúc nào cũng trả về `null`), và **kết thúc** (mọi node còn sống đều chốt được miễn là quá bán node hoạt động).
-
-Điều kỳ diệu là bốn bài toán tưởng chẳng liên quan nhau lại **tương đương nhau về mặt toán học** — giải được một bài là dựng được cả ba bài còn lại cho *bao nhiêu node cũng được* (`chỉ số đồng thuận = ∞`):
+Đồng thuận một giá trị bảo đảm **đồng thuận đồng nhất** (không hai node chốt khác nhau), **toàn vẹn** (đã chốt thì không đổi ý), **hợp lệ** (chỉ chốt giá trị đã được đề xuất) và **kết thúc** (node còn sống nào cũng chốt được khi đa số còn sống). Bốn dạng sau tương đương nhau, nên giải được một dạng là dựng được các dạng còn lại cho bao nhiêu node cũng được:
 
 <ConsensusFamily lang="vi" />
 
-| Dạng bài toán | Thứ cần đồng thuận | Chỉ số đồng thuận | Sức mạnh thực tế |
-|---|---|---|---|
-| **Đồng thuận một giá trị** | Chọn một giá trị thắng `v` trong các đề xuất | `∞` | Bầu leader, chốt chủ nhân ghế cuối hay username |
-| **Linearizable `CAS`** | Ghi có điều kiện (`nếu x == null -> v`) | `∞` | Khoá phân tán, thuê bao (lease), ghi có điều kiện trên object storage |
-| **Log dùng chung / Total order broadcast** | Đúng thứ tự nối vào cuối log trên mọi replica | `∞` | Sao chép máy trạng thái (State Machine Replication), Raft, Zab |
-| **Commit nguyên tử không chặn** | Commit hay abort toàn bộ giao dịch (một bên abort là abort hết) | `∞` | Thay thế 2PC vốn phụ thuộc vào một điều phối viên dễ sập |
-| **Linearizable `Fetch-and-Add`** | Cộng bộ đếm nguyên tử và trả giá trị cũ | **`2`** | Chỉ giải được cho 2 node; từ 3 node trở lên, bên thua biết mình không bốc được số `0` nhưng nếu bên thắng sập trước khi báo tin thì cả nhóm treo cứng |
+| Dạng | Cần chốt | Công dụng |
+|---|---|---|
+| **Đồng thuận một giá trị** | Một giá trị thắng trong các đề xuất | Bầu leader, giành một ghế |
+| **Linearizable `CAS`** | Ghi đè có điều kiện | Khoá, lease |
+| **Log dùng chung (total order broadcast)** | Cùng thứ tự nối log trên mọi replica | Sao chép máy trạng thái, Raft, Zab |
+| **Commit nguyên tử không chặn** | Commit hay abort giữa các shard | Thay 2PC chỉ có một điều phối viên |
 
-Dòng cuối cùng là phát hiện kinh điển của Maurice Herlihy. Nếu chỉ có 2 node, rút số `0` hay `1` từ phép tăng nguyên tử cho phép cả hai tự suy ra người thắng nếu đã trao đổi đề xuất trước; nhưng với từ 3 node trở lên, hai máy bốc số `1` và `2` biết mình thua mà không biết ai thắng nếu người rút số `0` im bặt giữa chừng.
+`fetch-and-add` khả tuyến tính không thuộc nhóm này: chỉ số đồng thuận của nó là `2`. Với ba node, hai bên thua biết mình không bốc được `0`, nhưng nếu bên thắng sập trước khi báo thì không ai biết giá trị của ai thắng.
 
 <ConsensusFetchAdd lang="vi" />
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **FLP impossibility (bất khả thi FLP)**: chứng minh không thuật toán tất định nào đảm bảo đồng thuận luôn kết thúc trong mạng bất đồng bộ thuần tuý nếu có máy sập.
-- **Safety vs. liveness (an toàn vs. tiến triển)**: an toàn nghĩa là không bao giờ ra kết quả sai (không chia đôi não); tiến triển nghĩa là hệ thống cuối cùng vẫn đi tiếp được.
-- **Total order broadcast (phát quảng bá toàn phần theo thứ tự)**: giao thức dựng log chung bảo đảm giao tin tin cậy và đúng y một thứ tự trên mọi máy sống.
-- **Consensus number (chỉ số đồng thuận)**: số máy tối đa mà một phép toán nguyên tử có thể giải quyết bài toán đồng thuận không chặn (`2` với `fetch-and-add`; `∞` với `CAS` và log chung).
-- **Atomic commit (commit nguyên tử)**: bảo đảm mọi shard tham gia giao dịch phân tán cùng commit hoặc cùng abort, không bao giờ làm nửa vời.
-
-</Concepts>
 
 ---
 
 ## 5. Raft, Paxos và Zab dựng nhật ký chung ra sao
 
-Trong tất cả các dạng tương đương của đồng thuận, các hệ thống thực tế gần như luôn chọn **log dùng chung (shared log)** (`Raft`, `Zab`, `Viewstamped Replication` và `Multi-Paxos`). Khi mọi bản sao đều nạp cùng một dãy lệnh tất định theo đúng một thứ tự, toàn bộ bản sao sẽ đi tới cùng một trạng thái — kỹ thuật này gọi là **State Machine Replication (sao chép máy trạng thái)**.
+Database thực tế phần lớn dựng **log dùng chung** (`Raft`, `Zab`, `Viewstamped Replication`, `Multi-Paxos`). Cho mọi replica cùng dãy lệnh tất định theo cùng thứ tự thì mọi replica tới cùng một trạng thái: **sao chép máy trạng thái**.
 
-Mới nghe thì hơi luẩn quẩn: muốn ghi log theo thứ tự cần có một leader duy nhất, mà muốn bầu leader không bị chia đôi não lại cần chính sự đồng thuận.
+Nghe luẩn quẩn: một leader sắp xếp log, mà bầu leader lại cần đồng thuận. Hai quy tắc phá vòng lặp:
 
-Thuật toán đồng thuận phá vòng lặp này bằng đúng hai quy tắc thép:
-
-1. **Số nhiệm kỳ / epoch (`mỗi nhiệm kỳ tối đa một leader`).** Giao thức không hứa cả đời cụm chỉ có một leader; nó chỉ hứa trong một nhiệm kỳ đánh số tăng dần (**term** ở Raft, **ballot** ở Paxos, **view** ở VR) có tối đa một leader. Bất kỳ thông điệp nào mang số nhiệm kỳ cao hơn đều tước quyền leader cũ ngay lập tức.
-2. **Hai vòng bỏ phiếu đa số giao nhau.** Vòng 1 bầu leader mới cho nhiệm kỳ `T` từ một quorum đa số. Vòng 2 bắt leader đó nhân bản mọi mục log mới sang một quorum đa số khác trước khi báo OK cho client. Vì hai nhóm đa số bất kỳ trong cụm `n` node luôn giao nhau tại ít nhất một node, bất cứ quorum nào của leader cũ ở nhiệm kỳ cũ đều đụng phải ít nhất một máy đã biết nhiệm kỳ mới và bị từ chối thẳng tay.
+1. **Số epoch.** Mỗi epoch tăng dần có tối đa một leader (**term** ở Raft, **ballot** ở Paxos, **view** ở VR). Epoch cao hơn tước quyền mọi leader cũ.
+2. **Hai vòng đa số giao nhau.** Vòng 1 bầu leader cho nhiệm kỳ `T`; vòng 2 bắt leader nhân bản từng mục tới một đa số rồi mới báo OK cho client. Hai đa số bất kỳ chung một node, nên quorum ghi của leader cũ đụng phải replica đã bỏ phiếu ở nhiệm kỳ mới và bị từ chối.
 
 </Vi>
 
 <ConsensusRaftEpochs />
 
-<YouTube id="uXEYuDwm7e4" title="Distributed Systems 6.2: Raft" titleVi="Hệ thống phân tán 6.2: Giao thức Raft" start={0} end={457} caption="In the first 7.5 minutes of his Cambridge lecture, Martin Kleppmann walks through how Raft nodes transition between Follower, Candidate, and Leader across incrementing terms." captionVi="Trong 7 phút rưỡi đầu bài giảng tại Đại học Cambridge, Martin Kleppmann minh hoạ cách các node trong Raft chuyển trạng thái giữa Follower, Candidate và Leader qua các nhiệm kỳ (term) tăng dần." sourceTitle="Martin Kleppmann — Distributed Systems 6.2: Raft" />
+<YouTube id="uXEYuDwm7e4" title="Distributed Systems 6.2: Raft" titleVi="Hệ thống phân tán 6.2: Giao thức Raft" start={0} end={457} caption="In the first 7.5 minutes of his Cambridge lecture, Martin Kleppmann walks through how Raft nodes transition between Follower, Candidate, and Leader across incrementing terms." captionVi="Trong 7 phút rưỡi đầu bài giảng tại Đại học Cambridge, Martin Kleppmann trình bày cách các node trong Raft chuyển trạng thái giữa Follower, Candidate và Leader qua các nhiệm kỳ (term) tăng dần." sourceTitle="Martin Kleppmann — Distributed Systems 6.2: Raft" />
 
 <En>
 
 ### Subtleties that break naive implementations
 
-Even with two quorum rounds, real consensus engines handle edge cases that naive single-leader failover skips:
-
-- **Protecting already-committed entries.** Raft ensures safety by refusing to elect a candidate unless its log is at least as up-to-date as a majority of voters. Multi-Paxos takes the opposite route: any node can win leadership, then it collects and repairs uncommitted tail entries from a quorum before serving new writes.
-- **Linearizable reads still need quorum checks.** A partitioned leader with an expired lease can return stale data if it reads locally. Raft and `etcd` either route reads through a heartbeat quorum (`ReadIndex`) or use a lease synchronized carefully against bounded clock drift.
-- **Pre-Vote stops leadership ping-pong.** If a single node behind a flaky network link keeps timing out, its term climbs repeatedly; when packets briefly get through, its higher term forces a healthy leader to step down, halting the cluster. Adding a **Pre-Vote** phase checks whether a majority *would* vote before incrementing `Term`.
-- **Dynamic membership reconfiguration.** Adding or removing nodes safely requires two-phase joint consensus or single-server-at-a-time transitions so two disjoint majorities can never form during a resize.
+- **Protecting committed entries.** Raft refuses to elect a candidate whose log is less up to date than a majority of voters. Multi-Paxos lets any node win, then repairs the uncommitted tail from a quorum before serving writes.
+- **Reads still need a quorum check.** A partitioned leader with an expired lease returns stale data if it reads locally. Raft and `etcd` route reads through a heartbeat quorum (`ReadIndex`) or a lease bounded by clock drift.
+- **Pre-Vote stops leadership ping-pong.** A node behind a flaky link times out repeatedly and its term climbs; when packets get through, its higher term forces a healthy leader to step down. **Pre-Vote** asks whether a majority *would* vote before incrementing `Term`.
+- **Membership changes.** Adding or removing nodes safely needs joint consensus or one server at a time, so two disjoint majorities never exist during a resize.
 
 <ConsensusPreVote lang="en" />
 
@@ -677,42 +491,30 @@ func (r *raft) becomePreCandidate() {
 ```
 </GitHubCode>
 
-<Callout type="warning" title="When systems break the rule on purpose: Kafka unclean leader election">
-Consensus forbids promoting an out-of-date replica to leader because doing so overwrites committed log entries. Apache Kafka exposes `unclean.leader.election.enable` for emergencies when every in-sync replica goes down: setting it to `true` keeps the partition available by promoting a lagging follower, at the cost of permanently dropping un-replicated messages when the old leader rejoins. Because silent data loss burned users, Kafka flipped the default from `true` to `false` in `0.11.0.0`.
+<Callout type="warning" title="Breaking the rule on purpose: Kafka unclean leader election">
+Consensus forbids promoting an out-of-date replica because it overwrites committed entries. Kafka's `unclean.leader.election.enable` does it anyway when every in-sync replica is down: the partition comes back, and un-replicated messages are lost for good when the old leader rejoins. Because silent data loss burned users, Kafka changed the default from `true` to `false` in `0.11.0.0`.
 </Callout>
 
-Consensus is not free, which is why databases only run it where safety demands it: a 3-node cluster survives 1 crash, a 5-node cluster survives 2, adding more voting nodes *slows down* every write quorum, minority partitions stall completely, and mis-tuned heartbeat timeouts across WAN links can trap a cluster in endless re-elections.
-
-<Concepts>
-
-- **State Machine Replication**: keeping replicas identical by feeding each one the same deterministic sequence of log commands.
-- **Epoch / Term / Ballot**: a strictly increasing round number ensuring at most one valid leader exists per epoch.
-- **Quorum intersection**: the property that any two majority subsets of `n` nodes share at least one node in common.
-- **Pre-Vote**: a lightweight check before raising `Term` so a semi-disconnected node cannot repeatedly force a healthy leader to step down.
-- **Unclean leader election**: allowing an out-of-sync replica to become leader, trading consensus safety and durability for partition availability.
-
-</Concepts>
+Consensus is not free: a 3-node cluster survives 1 crash and a 5-node cluster survives 2, more voters slow every write quorum, minority partitions stall, and mis-tuned timeouts across WAN links cause endless re-elections.
 
 ---
 
 ## 6. Coordination services: ZooKeeper, etcd, and Consul
 
-Running a Raft group across 1,000 database shards as one giant voting cluster would grind writes to a halt. Instead, large distributed systems **outsource consensus** to a tiny, dedicated 3- or 5-node **coordination service** (`ZooKeeper`, `etcd`, `Consul`), modeled on Google's Chubby lock service.
+One Raft group across 1,000 database shards would grind writes to a halt. Big systems **outsource consensus** to a small 3- or 5-node **coordination service** (`ZooKeeper`, `etcd`, `Consul`, modeled on Google's Chubby) that holds small, slow-changing control data: shard maps, leader records, config flags. Never terabytes of user rows. On top of the log it layers four primitives:
 
-Coordination services hold **small, slow-changing control metadata** (megabytes of shard maps, leader records, and config flags — never terabytes of user rows or thousands of writes per second). On top of their consensus log they layer four primitives that turn raw consensus into usable infrastructure:
-
-1. **Atomic CAS locks and leases** so only one worker claims a shard or leadership slot.
-2. **Monotonic fencing tokens** derived from the log index (`zxid` / `cversion` in ZooKeeper, `revision` in `etcd`) so storage servers reject delayed writes from paused zombie lock holders.
-3. **Ephemeral nodes and heartbeat sessions** that automatically release locks when a client crashes or misses lease renewals.
-4. **Watch notifications** pushing key changes to subscribers so nodes don't hammer the service with polling loops.
+1. **Atomic `CAS` locks and leases**, so one worker claims a shard or leadership.
+2. **Monotonic fencing tokens** from the log index (`zxid` in ZooKeeper, `revision` in `etcd`), so storage rejects delayed writes from a paused zombie lock holder.
+3. **Ephemeral nodes and heartbeat sessions**, which release locks when a client crashes or stops renewing.
+4. **Watches**, which push key changes so nodes need not poll.
 
 <ConsensusCoordService lang="en" />
 
-| Coordination system | Consensus protocol | Reads linearizable by default? | Fencing token ID | Scaling read-only traffic |
-|---|---|---|---|---|
-| **ZooKeeper** | `Zab` | No (writes linearizable; reads may hit a lagging follower unless `sync()` runs) | `zxid` / `cversion` | **Observers** receive the log without voting |
-| **etcd (v3+)** | `Raft` | Yes (quorum/ReadIndex check by default; `Serializable` flag opts out for speed) | Global `revision` | Learner nodes + serializable local reads |
-| **Consul** | `Raft` | Configurable (`consistent` checks leader quorum; default allows bounded staleness) | `ModifyIndex` | Stale reads served locally with short staleness tolerance |
+| System | Protocol | Reads linearizable by default? | Scaling reads |
+|---|---|---|---|
+| **ZooKeeper** | `Zab` | No (writes are; reads may hit a lagging follower unless `sync()` runs) | **Observers** get the log without voting |
+| **etcd (v3+)** | `Raft` | Yes (`ReadIndex`; the `Serializable` flag opts out for speed) | Learners and serializable local reads |
+| **Consul** | `Raft` | Configurable (`consistent` checks the leader quorum; default allows bounded staleness) | Stale reads served locally |
 
 <QuoteCard author="Kyle Kingsbury" role="Jepsen" sourceTitle="Jepsen: etcd 3.4.3" sourceUrl="https://jepsen.io/analyses/etcd-3.4.3">
 While the Raft paper discusses the need to thread reads through the consensus system to ensure liveness, etcd performed reads on any leader, locally, without checking to see whether a newer leader could have more recent state. The etcd team implemented an optional quorum flag, and in version 3.0 of the etcd API, made linearizability the default for all operations except for watches.
@@ -722,51 +524,91 @@ While the Raft paper discusses the need to thread reads through the consensus sy
 
 ### Case: when an etcd lock did not keep the second writer out
 
-**Setup.** A team uses a lock service so only one worker at a time updates a shared resource. etcd ships exactly that: a lock bound to a lease, which the client keeps alive with heartbeats. The maintainers' own example locked an `etcdctl put`, but nothing tied the lock key to the write itself.
+A team uses an etcd lock bound to a lease, kept alive by heartbeats, so only one worker updates a shared resource. In January 2020, Kyle Kingsbury's [Jepsen analysis of etcd 3.4.3](https://jepsen.io/analyses/etcd-3.4.3) showed that multiple clients can hold the same lock at once, even in a healthy cluster with synchronized clocks. With 1 to 3 second lease TTLs, mutual exclusion generally failed within minutes. In a test guarding updates to a shared set (2-second TTLs, five processes, a pause every five seconds), about 18% of acknowledged updates were lost.
 
-**What broke.** In January 2020, Kyle Kingsbury's [Jepsen analysis of etcd 3.4.3](https://jepsen.io/analyses/etcd-3.4.3) showed that multiple clients can hold the same etcd lock at once, even in a healthy cluster with synchronized clocks. Locks with 1, 2, or 3-second lease TTLs generally failed to provide mutual exclusion after only a few minutes of testing. In a test that used the lock to protect updates to a shared set, with 2-second TTLs, five processes, and a process pause every five seconds, about 18% of acknowledged updates were lost. A server-side bug made it worse: after a client waited for a lock and lost its lease in the meantime, the server did not re-check the lease before telling it the lock was now its own.
-
-**Which idea resolves it.** A lock service must be able to take a lock away from a client that looks dead, so it can never promise that the old holder has really stopped. The fix lives at the resource, as in the fencing-token pattern above: every write carries the lock key's revision, a number that only grows, and the resource rejects anything older than what it has already seen. Jepsen's recommended form is a transaction that checks the lock key's version is above zero, so a write cannot take effect once the lock is gone. Jepsen notes this isolates a single guarded write but does not make a multi-step update atomic.
+A lock service must be able to take a lock from a client that looks dead, so it can never promise the old holder has stopped. The fix lives at the resource, as in the fencing-token pattern: every write carries the lock key's revision, which only grows, and the resource rejects anything older than it has seen. Jepsen's recommended form is a transaction checking that the lock key's version is above zero. That isolates one guarded write; it does not make a multi-step update atomic.
 
 <ConsensusLockFencing lang="en" />
 
-### Service discovery doesn't need linearizability — use observers
+### Service discovery doesn't need linearizability, use observers
 
-Think carefully before routing every microservice lookup through a consensus quorum. If your service discovery goes unavailable during a network hiccup, the whole platform stops calling downstream APIs, whereas caching a list of healthy IP addresses for a few seconds with a TTL (or falling back on connection error) keeps traffic moving.
-
-That is why ZooKeeper supports **observers** — non-voting replicas that copy the log asynchronously without slowing down write quorums. Reads from an observer can lag slightly behind, yet remain fast and available even across partitions.
+Do not route every microservice lookup through a consensus quorum. If discovery goes unavailable during a network hiccup the whole platform stops calling downstream APIs, while a TTL cache of healthy addresses keeps traffic moving. That is why ZooKeeper has **observers**: non-voting replicas that copy the log asynchronously without slowing write quorums, fast and available even across partitions, if slightly stale.
 
 <LinkCard url="https://etcd.io/docs/v3.5/learning/api_guarantees/" title="etcd API guarantees — official consistency specification" description="How etcd v3 separates linearizable quorum reads from fast serializable reads, and how global revisions provide monotonic fencing." tag="Reference" />
 
-<Concepts>
-
-- **Coordination service**: a small (3- or 5-node) consensus-backed key-value store managing cluster metadata, leader leases, and shard ownership.
-- **Fencing token**: a monotonically increasing ID attached to a lock lease so downstream storage can reject late requests from an expired lock holder.
-- **Ephemeral node / lease**: a key tied to a client heartbeat session that automatically vanishes if the client stops renewing.
-- **Watch**: a server-pushed change stream notifying clients when watched keys or prefixes update.
-- **Observer**: a non-voting consensus replica that receives committed log entries to scale read throughput without slowing down quorum writes.
-
-</Concepts>
-
 ---
 
-## Key takeaways
+## Remember this
 
-- **Distinguish linearizability from serializability.** Linearizability guarantees real-time recency on a single object; serializability isolates multi-object transactions without guaranteeing real-time recency — only strict serializability delivers both.
-- **Never trust Dynamo quorums (`w + r > n`) or wall clocks for ordering.** Standard quorums still allow stale reads after newer reads unless synchronous read repair and pre-write reads are enabled, and `UUIDv7` or NTP clocks reverse causal events under clock skew.
-- **Use HLC for causal timestamps without atomic clocks, and consensus for locks.** Hybrid Logical Clocks keep `A → B` order across communicating nodes within NTP bounds, whereas fault-tolerant locks, unique keys, and fencing tokens require true consensus (not just `fetch-and-add`, which stops at consensus number 2).
-- **Keep your consensus cluster small and clean.** Let Raft/Paxos/Zab enforce unique leaders per term via overlapping quorums and Pre-Vote, keep `unclean.leader.election.enable=false` unless you knowingly accept data loss, and outsource cluster coordination to a 3- or 5-node service like `etcd` or ZooKeeper.
-- **Opt out of linearizability when speed and availability win.** For high-read service discovery or offline-capable clients, use TTL caches, serializable local reads, or ZooKeeper observers instead of paying a consensus round trip on every lookup.
+| Idea | In one line |
+|---|---|
+| Linearizability | The system acts as if there is one copy; a read that starts after a write finishes must see it |
+| Serializability / strict | Multi-object transactions as if one at a time; strict also respects real time |
+| Register, `CAS` | One key readable and writable on its own; a conditional write that fails if someone changed it first |
+| Split brain | Two nodes both act as leader and accept conflicting writes |
+| `w + r > n` | Read and write sets overlap, yet it is not linearizable without synchronous read repair |
+| CAP | During a partition choose consistent or available; it ignores latency and every other fault |
+| Lamport clock | `(counter, nodeId)`; causal order holds when messages carry the counter, concurrency is invisible |
+| Vector clock | One counter per node; tells concurrent from ordered |
+| HLC | `(wallTime, logical)`; near real time and causal, needs only NTP |
+| Timestamp oracle / TrueTime | A replicated counter, or GPS and atomic clocks with a wait for uncertainty |
+| FLP | No deterministic async consensus always terminates; timeouts and randomness get around it |
+| Safety / liveness | Nothing bad ever happens, versus something good eventually does |
+| Shared log, state machine replication | Same ordered entries on every replica, so the same state |
+| Term, epoch, ballot | An increasing number; at most one leader per value |
+| Quorum intersection | Any two majorities share a node, which blocks an old leader |
+| Pre-Vote | Check that a majority would vote before raising the term |
+| Unclean leader election | A lagging replica becomes leader; availability bought with lost data |
+| Fencing token | A growing number checked by the resource, so a delayed old lock holder is rejected |
+| Ephemeral node, watch, observer | A key tied to a session; a pushed change; a non-voting replica for reads |
 
----
+**Rules of thumb**
 
-## Review questions
+- Do not order events with wall clocks or `UUIDv7` when causality matters; pass a logical clock or use an oracle.
+- Do not trust `w + r > n` as a lock or uniqueness check; use consensus.
+- A lock without a fencing token checked at the resource is not safe, however good the lease.
+- Linearizable reads need a quorum or lease; reading on the leader alone is not enough.
+- Keep consensus clusters small (3 or 5), leave unclean election off, and let lookups use cached or observer reads.
 
-1. In a `n = 3, w = 2, r = 2` Dynamo setup, how can Bob read `0` *after* Alice has already finished reading `1`, and what synchronous step fixes that read anomaly without adding consensus? *(Section 2)*
-2. Why can a user flipping their account to private on a laptop and then uploading a photo on a phone still expose the photo to strangers even if both shards run Hybrid Logical Clocks? *(Section 3)*
-3. Why can `CAS` solve distributed consensus for 100 nodes while linearizable `fetch-and-add` fails above 2 nodes? *(Section 4)*
-4. Explain how Raft's two rounds of quorum voting plus term numbers stop an isolated old leader from overwriting committed entries once a network partition heals, and why disabling this check (`unclean.leader.election.enable=true`) risks data loss. *(Section 5)*
-5. Why should you avoid using a 3-node `etcd` or ZooKeeper cluster as your main application database, and when should service discovery read from an observer instead of linearizable quorum reads? *(Section 6)*
+## Check yourself
+
+1. How can a second reader see `0` after the first has already seen `1` with `n = 3, w = 2, r = 2`, and what synchronous step fixes it without consensus? ([Which setups stay linearizable](#which-replication-setups-actually-stay-linearizable))
+2. Why can a private-account photo still leak with both shards on HLC? ([Photo leak](#how-non-causal-ids-leak-a-private-photo))
+3. Why does `CAS` solve consensus for 100 nodes while `fetch-and-add` stops at 2? ([Many faces](#the-many-faces-of-consensus))
+4. How do terms and two majority rounds stop an old leader from overwriting committed entries? ([Raft, Paxos, Zab](#5-how-raft-paxos-and-zab-build-a-shared-log))
+5. Why was an etcd lock not enough to keep a second writer out, and what stops it? ([Case](#case-when-an-etcd-lock-did-not-keep-the-second-writer-out))
+
+## Asked in interviews
+
+<InterviewQ q="What is the difference between linearizability and serializability?">
+- Linearizability is about one object and recency: a read after a finished write sees it.
+- Serializability is about multi-object transactions behaving as if run one at a time, in any order, even a stale one.
+- Strict serializability gives both; Spanner and FoundationDB do.
+</InterviewQ>
+
+<InterviewQ q="A leaderless store runs with n = 3, w = 2, r = 2. Are reads linearizable?">
+- Usually not: the read and write sets overlap, but delays and asynchronous read repair let a later read see an older value.
+- Synchronous read repair and a pre-write read of the highest timestamp narrow the gap.
+- Even then there is no `CAS`; for locks and uniqueness you need consensus.
+</InterviewQ>
+
+<InterviewQ q="Why not order events across servers with synchronized timestamps?">
+- Clock skew and NTP jumps can stamp a causally later event earlier; `UUIDv7` and Snowflake inherit that.
+- A Lamport clock keeps causal order, and a hybrid logical clock also stays near real time.
+- Neither orders events that never exchange messages; that takes a timestamp oracle or TrueTime.
+</InterviewQ>
+
+<InterviewQ q="What does the FLP result say, and why do Raft and Paxos still work?">
+- No deterministic algorithm can guarantee consensus terminates in a fully asynchronous network if one node may crash.
+- Real protocols add timeouts and randomized election timers, so they make progress once the network settles.
+- Safety never relies on timing; only liveness does.
+</InterviewQ>
+
+<InterviewQ q="How do you make a distributed lock safe against a paused client?">
+- A lease expiring does not stop the old holder; it may wake up and write.
+- Take a monotonically increasing token from the lock service, such as a revision, and send it with every write.
+- The resource rejects anything older than the highest token it has seen.
+</InterviewQ>
 
 </En>
 
@@ -774,12 +616,10 @@ That is why ZooKeeper supports **observers** — non-voting replicas that copy t
 
 ### Những cái bẫy thực tế phá vỡ cài đặt ngây thơ
 
-Dù đã có hai vòng quorum, các engine đồng thuận thật vẫn phải xử lý những tình huống mà failover đơn giản hay bỏ qua:
-
-- **Bảo vệ các bản ghi đã commit.** Raft giữ an toàn bằng cách cấm bất kỳ node nào đắc cử nếu log của nó không mới bằng ít nhất đa số cử tri. Multi-Paxos đi hướng ngược lại: node nào thắng cũng được, nhưng trước khi nhận ghi mới nó phải đi hỏi quorum để vá lại phần đuôi log chưa chốt.
-- **Đọc khả tuyến tính vẫn phải kiểm tra quorum.** Một leader bị cô lập mạng và hết hạn lease vẫn có thể trả nhầm dữ liệu cũ nếu chỉ đọc trong RAM cục bộ. Raft và `etcd` xử lý bằng cách kiểm tra heartbeat qua quorum (`ReadIndex`) hoặc dùng lease bám chặt độ trôi đồng hồ cho phép.
-- **Pre-Vote chặn vòng lặp cướp quyền leader.** Nếu một node duy nhất bị chập chờn đường truyền liên tục hết timeout, số nhiệm kỳ của nó tăng vọt; chỉ cần mạng thông thoáng một giây, con số nhiệm kỳ cao hơn đó ép leader đang khoẻ phải thoái vị, làm cả cụm đứng hình. Pha **Pre-Vote** hỏi thử đa số trước khi thực sự tăng `Term`.
-- **Thay đổi thành viên cụm lúc đang chạy.** Thêm hoặc bớt máy mà không dừng hệ thống đòi hỏi cơ chế chuyển tiếp hai pha (joint consensus) hoặc thay từng máy một để hai nhóm đa số tách rời không bao giờ cùng tồn tại.
+- **Bảo vệ các mục đã commit.** Raft từ chối bầu ứng viên có log kém mới hơn đa số cử tri. Multi-Paxos cho node nào thắng cũng được, rồi vá phần đuôi log chưa chốt từ một quorum trước khi nhận ghi.
+- **Đọc vẫn cần kiểm tra quorum.** Leader bị cô lập và hết lease sẽ trả dữ liệu cũ nếu đọc cục bộ. Raft và `etcd` cho lệnh đọc đi qua heartbeat quorum (`ReadIndex`) hoặc dùng lease bị chặn bởi độ trôi đồng hồ.
+- **Pre-Vote chặn vòng lặp cướp quyền.** Node ở sau đường truyền chập chờn hết timeout liên tục nên term tăng vọt; khi gói tin thông, term cao đó ép leader khoẻ phải thoái vị. **Pre-Vote** hỏi trước xem đa số *có* bỏ phiếu không rồi mới tăng `Term`.
+- **Đổi thành viên cụm.** Thêm hay bớt máy an toàn cần joint consensus hoặc từng máy một, để hai đa số tách rời không bao giờ cùng tồn tại lúc đổi kích cỡ.
 
 <ConsensusPreVote lang="vi" />
 
@@ -803,42 +643,30 @@ func (r *raft) becomePreCandidate() {
 ```
 </GitHubCode>
 
-<Callout type="warning" title="Khi hệ thống cố ý phá luật: unclean leader election trong Kafka">
-Lý thuyết đồng thuận cấm tuyệt đối việc bầu một bản sao tụt hậu lên làm leader vì nó sẽ ghi đè lên các dòng log đã chốt. Apache Kafka có cờ `unclean.leader.election.enable` cho tình huống khẩn cấp khi toàn bộ replica đồng bộ (ISR) đều sập: bật `true` giúp partition nhận traffic lại ngay bằng cách chọn bừa một follower còn sống dù thiếu tin, chấp nhận mất vĩnh viễn các tin chưa kịp chép khi leader cũ hồi phục. Vì quá nhiều hệ thống mất dữ liệu do cờ này, từ bản `0.11.0.0` Kafka đã đổi mặc định về `false`.
+<Callout type="warning" title="Cố ý phá luật: unclean leader election trong Kafka">
+Đồng thuận cấm đưa replica tụt hậu lên làm leader vì nó ghi đè các mục đã commit. Cờ `unclean.leader.election.enable` của Kafka vẫn làm vậy khi mọi replica đồng bộ đều sập: partition sống lại, và các tin chưa kịp chép mất vĩnh viễn khi leader cũ quay về. Vì mất dữ liệu âm thầm làm khổ người dùng, từ bản `0.11.0.0` Kafka đổi mặc định từ `true` về `false`.
 </Callout>
 
-Đồng thuận không hề miễn phí, nên các database chỉ dùng nó ở chỗ an toàn thực sự bắt buộc: cụm 3 node chịu được 1 máy hỏng, cụm 5 node chịu được 2 máy, càng thêm nhiều máy bỏ phiếu thì quorum ghi càng *chậm đi*, nửa thiểu số khi đứt mạng bị khoá cứng hoàn toàn, và đặt timeout quá gắt qua mạng liên lục địa dễ đẩy cụm vào vòng lặp bầu cử liên miên.
-
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **State Machine Replication (sao chép máy trạng thái)**: giữ các bản sao giống hệt nhau bằng cách cho mọi máy chạy cùng một chuỗi lệnh tất định theo đúng thứ tự log.
-- **Epoch / Term / Ballot (số nhiệm kỳ)**: số thứ tự tăng nghiêm ngặt bảo đảm mỗi nhiệm kỳ chỉ có tối đa một leader hợp lệ.
-- **Quorum intersection (giao điểm quorum)**: tính chất hai nhóm đa số bất kỳ trong `n` node luôn chung ít nhất một node.
-- **Pre-Vote (tiền bỏ phiếu)**: bước thăm dò trước khi tăng số nhiệm kỳ, ngăn một node chập chờn mạng ép leader khoẻ phải nhường ghế.
-- **Unclean leader election (bầu leader không sạch)**: cho phép replica thiếu dữ liệu làm leader, đánh đổi an toàn đồng thuận lấy tính sẵn sàng khi sập toàn bộ ISR.
-
-</Concepts>
+Đồng thuận không miễn phí: cụm 3 node chịu được 1 máy hỏng, cụm 5 node chịu được 2, thêm máy bỏ phiếu làm mọi quorum ghi chậm đi, phía thiểu số bị đứng, và timeout đặt sai qua mạng WAN gây bầu cử lại liên miên.
 
 ---
 
 ## 6. Dịch vụ điều phối: ZooKeeper, etcd và Consul
 
-Chạy một cụm Raft phủ lên toàn bộ 1.000 shard dữ liệu như một khối bỏ phiếu khổng lồ sẽ làm lệnh ghi lê lết. Thay vào đó, các hệ thống phân tán lớn **thuê ngoài phần đồng thuận** cho một **dịch vụ điều phối (coordination service)** gọn nhẹ gồm 3 hoặc 5 node (`ZooKeeper`, `etcd`, `Consul`), phỏng theo dịch vụ khoá Chubby của Google.
+Một cụm Raft phủ 1.000 shard dữ liệu sẽ làm lệnh ghi lê lết. Hệ thống lớn **thuê ngoài đồng thuận** cho **dịch vụ điều phối** nhỏ 3 hoặc 5 node (`ZooKeeper`, `etcd`, `Consul`, phỏng theo Chubby của Google), nơi chỉ giữ dữ liệu điều khiển nhỏ, ít đổi: bản đồ shard, bản ghi leader, cờ cấu hình, không bao giờ là hàng terabyte dữ liệu người dùng. Trên nền log, nó thêm bốn công cụ:
 
-Dịch vụ điều phối chỉ giữ **dữ liệu điều khiển nhỏ, ít đổi** (vài megabyte bản đồ shard, bản ghi leader, cờ cấu hình — tuyệt đối không chứa hàng terabyte dữ liệu người dùng hay hứng hàng nghìn lệnh ghi mỗi giây). Trên nền log đồng thuận, chúng gắn thêm bốn công cụ biến lý thuyết thành hạ tầng dùng ngay được:
-
-1. **Khoá và thuê bao (lease) qua `CAS` nguyên tử** để đúng một worker giành được shard hay ghế leader.
-2. **Fencing token tăng đơn điệu** lấy thẳng từ chỉ số log (`zxid` / `cversion` ở ZooKeeper, `revision` ở `etcd`) để tầng lưu trữ chặn đứng gói tin đi trễ của leader cũ vừa tỉnh lại sau cơn treo máy.
-3. **Nút tạm (ephemeral node) và phiên heartbeat** tự động thu hồi khoá ngay khi client sập hoặc hết hạn gia hạn lease.
-4. **Thông báo thay đổi (watch)** đẩy thẳng cập nhật tới client đăng ký, bỏ hoàn toàn vòng lặp hỏi thăm (polling).
+1. **Khoá và lease qua `CAS` nguyên tử**, để đúng một worker giành shard hay quyền leader.
+2. **Fencing token tăng đơn điệu** lấy từ chỉ số log (`zxid` ở ZooKeeper, `revision` ở `etcd`), để tầng lưu trữ từ chối lệnh ghi đi trễ của người giữ khoá cũ vừa tỉnh dậy sau cơn treo.
+3. **Nút tạm (ephemeral node) và phiên heartbeat**, tự thu hồi khoá khi client sập hoặc ngừng gia hạn.
+4. **Watch**, đẩy thay đổi của khoá tới client để khỏi phải polling.
 
 <ConsensusCoordService lang="vi" />
 
-| Hệ thống điều phối | Giao thức đồng thuận | Đọc mặc định có khả tuyến tính? | Mã fencing token | Mở rộng tải đọc chỉ đọc |
-|---|---|---|---|---|
-| **ZooKeeper** | `Zab` | Không (ghi khả tuyến tính; đọc có thể trúng follower trễ trừ khi gọi `sync()`) | `zxid` / `cversion` | **Observer** nhận log ngầm nhưng không bỏ phiếu |
-| **etcd (v3+)** | `Raft` | Có (kiểm tra quorum/ReadIndex mặc định; cờ `Serializable` cho phép tắt để tăng tốc) | `revision` toàn cục | Node Learner + đọc cục bộ serializable |
-| **Consul** | `Raft` | Tuỳ cấu hình (`consistent` kiểm tra quorum leader; mặc định cho phép trễ nhẹ) | `ModifyIndex` | Đọc cục bộ với ngưỡng trễ giới hạn |
+| Hệ thống | Giao thức | Đọc mặc định khả tuyến tính? | Mở rộng tải đọc |
+|---|---|---|---|
+| **ZooKeeper** | `Zab` | Không (ghi thì có; đọc có thể trúng follower trễ trừ khi gọi `sync()`) | **Observer** nhận log mà không bỏ phiếu |
+| **etcd (v3+)** | `Raft` | Có (`ReadIndex`; cờ `Serializable` cho phép tắt để nhanh hơn) | Learner và đọc cục bộ serializable |
+| **Consul** | `Raft` | Tuỳ cấu hình (`consistent` kiểm tra quorum leader; mặc định cho phép trễ có giới hạn) | Đọc cũ phục vụ cục bộ |
 
 <QuoteCard author="Kyle Kingsbury" role="Jepsen" sourceTitle="Jepsen: etcd 3.4.3" sourceUrl="https://jepsen.io/analyses/etcd-3.4.3">
 Dù bài báo Raft nhấn mạnh lệnh đọc phải đi qua hệ thống đồng thuận để bảo đảm an toàn, etcd từng xử lý lệnh đọc cục bộ ngay trên leader mà không kiểm tra xem đã có leader mới hơn hay chưa. Đội ngũ etcd sau đó thêm cờ quorum tuỳ chọn, và từ API bản 3.0 đã đặt tính khả tuyến tính làm mặc định cho mọi thao tác trừ watch.
@@ -848,50 +676,90 @@ Dù bài báo Raft nhấn mạnh lệnh đọc phải đi qua hệ thống đồ
 
 ### Tình huống thật: khi khoá etcd không chặn nổi người ghi thứ hai
 
-**Bối cảnh.** Một nhóm dùng dịch vụ khoá để mỗi lúc chỉ có một worker cập nhật tài nguyên chung. etcd có sẵn món đó: một khoá gắn với lease, client giữ lease sống bằng heartbeat. Ví dụ của chính nhóm duy trì etcd khoá một lệnh `etcdctl put`, nhưng không buộc khoá đó vào chính lệnh ghi.
+Một nhóm dùng khoá etcd gắn với lease, giữ sống bằng heartbeat, để mỗi lúc chỉ một worker cập nhật tài nguyên chung. Tháng 1 năm 2020, [bản phân tích Jepsen về etcd 3.4.3](https://jepsen.io/analyses/etcd-3.4.3) của Kyle Kingsbury cho thấy nhiều client có thể cùng giữ một khoá, kể cả trong cụm khoẻ với đồng hồ đồng bộ. Với lease TTL 1 đến 3 giây, tính loại trừ lẫn nhau thường hỏng sau vài phút. Trong bài thử bảo vệ việc cập nhật một tập hợp dùng chung (TTL 2 giây, năm tiến trình, cứ năm giây tạm dừng một lần), khoảng 18% cập nhật đã được xác nhận bị mất.
 
-**Cái gì hỏng.** Tháng 1 năm 2020, [bản phân tích Jepsen về etcd 3.4.3](https://jepsen.io/analyses/etcd-3.4.3) của Kyle Kingsbury cho thấy nhiều client có thể cùng giữ một khoá etcd, kể cả trong cụm khoẻ mạnh với đồng hồ đồng bộ. Khoá có lease TTL 1, 2 hoặc 3 giây thường mất tính loại trừ lẫn nhau chỉ sau vài phút chạy thử. Trong bài thử dùng khoá bảo vệ việc cập nhật một tập hợp dùng chung, với TTL 2 giây, năm tiến trình và một lần tạm dừng tiến trình mỗi năm giây, khoảng 18% cập nhật đã được xác nhận bị mất. Một lỗi phía server làm tệ thêm: khi client chờ khoá rồi mất lease trong lúc chờ, server không kiểm tra lại lease trước khi báo rằng khoá giờ đã thuộc về nó.
-
-**Ý tưởng nào giải quyết.** Dịch vụ khoá buộc phải có khả năng giật khoá khỏi client trông như đã chết, nên nó không bao giờ hứa được rằng người giữ cũ đã thật sự dừng. Cách sửa nằm ở tài nguyên, đúng như mẫu fencing token ở trên: mỗi lệnh ghi mang theo revision của khoá, một con số chỉ tăng, và tài nguyên từ chối mọi thứ cũ hơn mức nó đã thấy. Dạng Jepsen khuyến nghị là một transaction kiểm tra version của khoá lớn hơn không, để lệnh ghi không thể có hiệu lực khi khoá đã mất. Jepsen lưu ý cách này cô lập được một lệnh ghi đơn có bảo vệ, nhưng không làm cho một cập nhật nhiều bước thành nguyên tử.
+Dịch vụ khoá buộc phải giật được khoá khỏi client trông như đã chết, nên không bao giờ hứa được rằng người giữ cũ đã thật sự dừng. Cách sửa nằm ở tài nguyên, đúng như mẫu fencing token: mỗi lệnh ghi mang revision của khoá, con số chỉ tăng, và tài nguyên từ chối mọi thứ cũ hơn mức nó đã thấy. Dạng Jepsen khuyến nghị là một transaction kiểm tra version của khoá lớn hơn không. Cách này cô lập một lệnh ghi có bảo vệ, chứ không làm cập nhật nhiều bước thành nguyên tử.
 
 <ConsensusLockFencing lang="vi" />
 
-### Service discovery không cần khả tuyến tính — hãy dùng observer
+### Service discovery không cần khả tuyến tính, hãy dùng observer
 
-Đừng đẩy mọi truy vấn tìm địa chỉ microservice đi qua một vòng quorum đồng thuận. Nếu hệ thống service discovery ngừng trả lời mỗi khi mạng rung lắc, cả nền tảng sẽ tê liệt; trong khi cache danh sách IP khoẻ vài giây bằng TTL (và bỏ qua cache nếu kết nối lỗi) lại giúp lưu lượng chạy êm ru.
-
-Đó là lý do ZooKeeper hỗ trợ **observer** — những bản sao không có quyền bỏ phiếu, chép log bất đồng bộ để không làm chậm quorum ghi. Đọc từ observer có thể chậm hơn hiện tại một chút, nhưng đổi lại cực nhanh và vẫn phục vụ bình thường ngay cả khi mạng bị chia cắt.
+Đừng đẩy mọi truy vấn tìm địa chỉ microservice qua một vòng quorum đồng thuận. Nếu discovery ngừng trả lời lúc mạng rung lắc thì cả nền tảng ngừng gọi API phía sau, trong khi cache danh sách địa chỉ khoẻ bằng TTL giữ cho lưu lượng chạy tiếp. Đó là lý do ZooKeeper có **observer**: bản sao không bỏ phiếu, chép log bất đồng bộ để không làm chậm quorum ghi, nhanh và vẫn sẵn sàng khi mạng bị chia cắt dù hơi cũ.
 
 <LinkCard url="https://etcd.io/docs/v3.5/learning/api_guarantees/" title="etcd API guarantees — tài liệu cam kết nhất quán chính thức" description="Cách etcd v3 tách biệt lệnh đọc quorum khả tuyến tính với lệnh đọc serializable tốc độ cao, cùng cơ chế revision làm fencing token." tag="Tài liệu gốc" />
 
-<Concepts title="Giải thích nhanh mấy thuật ngữ ở trên">
-
-- **Coordination service (dịch vụ điều phối)**: kho key-value nhỏ (3 hoặc 5 node) dùng đồng thuận để quản lý metadata cụm, lease leader và phân bổ shard.
-- **Fencing token (thẻ rào chắn)**: con số tăng đơn điệu gắn kèm khoá thuê bao để hệ thống lưu trữ từ chối request đi trễ từ máy đã mất quyền khoá.
-- **Ephemeral node / lease (nút tạm / thuê bao)**: khoá gắn với phiên heartbeat của client, tự động biến mất nếu client ngừng báo sống.
-- **Watch (theo dõi thay đổi)**: luồng thông báo đẩy từ server báo cho client ngay khi khoá đang theo dõi cập nhật.
-- **Observer (bản sao quan sát)**: replica không bỏ phiếu trong cụm đồng thuận, chỉ nhận log đã chốt để gánh tải đọc mà không làm chậm lệnh ghi.
-
-</Concepts>
-
 ---
 
-## Điểm rút ra
+## Cần nhớ
 
-- **Phân biệt rạch ròi linearizability và serializability.** Linearizability bảo đảm tính mới nhất theo giờ thực trên một đối tượng; serializability cô lập giao dịch nhiều đối tượng nhưng vẫn cho phép đọc dữ liệu cũ — chỉ strict serializability mới cho cả hai.
-- **Đừng tin quorum kiểu Dynamo (`w + r > n`) hay đồng hồ vật lý để xếp thứ tự.** Quorum chuẩn vẫn trả nhầm giá trị cũ sau khi người khác vừa thấy giá trị mới nếu thiếu sửa đồng bộ khi đọc và đọc trước khi ghi, còn `UUIDv7` hay NTP sẽ đảo ngược nhân quả khi đồng hồ lệch.
-- **Dùng HLC để giữ nhân quả không cần đồng hồ nguyên tử, và dùng đồng thuận cho khoá.** HLC giữ được thứ tự `A → B` giữa các node có trao đổi thông điệp trong ngưỡng lệch NTP; còn khoá phân tán, ràng buộc duy nhất và fencing token bắt buộc phải có đồng thuận thực thụ (không phải `fetch-and-add`, vốn chỉ giải được cho tối đa 2 node).
-- **Giữ cụm đồng thuận nhỏ và sạch.** Hãy để Raft/Paxos/Zab bảo vệ ngôi leader duy nhất mỗi nhiệm kỳ qua quorum giao nhau và Pre-Vote, giữ `unclean.leader.election.enable=false` trừ phi bạn chủ đích chấp nhận mất dữ liệu, và thuê ngoài phần điều phối cho cụm 3 hoặc 5 node như `etcd` hay ZooKeeper.
-- **Chủ động bỏ qua khả tuyến tính ở nơi tốc độ và sẵn sàng là vua.** Với service discovery đọc nhiều hay ứng dụng chạy offline, hãy dùng TTL cache, đọc serializable cục bộ hoặc ZooKeeper observer thay vì tốn một vòng đồng thuận cho mọi lần tra cứu.
+| Ý | Một dòng |
+|---|---|
+| Linearizability | Hệ thống như chỉ có một bản sao; lệnh đọc bắt đầu sau khi lệnh ghi kết thúc phải thấy nó |
+| Serializability / strict | Giao dịch nhiều đối tượng như chạy lần lượt; strict còn khớp giờ thực |
+| Register, `CAS` | Một khoá đọc ghi độc lập; ghi có điều kiện, hỏng nếu người khác đã đổi trước |
+| Split brain | Hai node cùng đóng vai leader và nhận ghi mâu thuẫn |
+| `w + r > n` | Tập đọc và tập ghi giao nhau, nhưng chưa khả tuyến tính nếu thiếu sửa đồng bộ khi đọc |
+| CAP | Khi đứt mạng chọn nhất quán hoặc sẵn sàng; bỏ qua độ trễ và mọi lỗi khác |
+| Lamport clock | `(counter, nodeId)`; giữ nhân quả khi thông điệp mang bộ đếm, không thấy được tính đồng thời |
+| Vector clock | Mỗi node một bộ đếm; phân biệt đồng thời với có thứ tự |
+| HLC | `(wallTime, logical)`; gần giờ thực và giữ nhân quả, chỉ cần NTP |
+| Timestamp oracle / TrueTime | Bộ đếm nhân bản, hoặc GPS cùng đồng hồ nguyên tử và chờ hết bất định |
+| FLP | Không thuật toán đồng thuận tất định bất đồng bộ nào luôn dừng; timeout và ngẫu nhiên giúp né |
+| Safety / liveness | Không bao giờ có điều xấu, so với rồi sẽ có điều tốt |
+| Log dùng chung, sao chép máy trạng thái | Cùng các mục theo cùng thứ tự trên mọi replica, nên cùng trạng thái |
+| Term, epoch, ballot | Số tăng dần; mỗi giá trị có tối đa một leader |
+| Quorum intersection | Hai đa số bất kỳ chung một node, chặn leader cũ |
+| Pre-Vote | Kiểm tra đa số có bỏ phiếu không rồi mới tăng term |
+| Unclean leader election | Replica tụt hậu thành leader; mua sẵn sàng bằng dữ liệu mất |
+| Fencing token | Số tăng dần do tài nguyên kiểm tra, để người giữ khoá cũ đến trễ bị từ chối |
+| Ephemeral node, watch, observer | Khoá gắn phiên; thay đổi được đẩy tới; replica không bỏ phiếu để gánh lệnh đọc |
 
----
+**Quy tắc ngón tay cái**
 
-## Câu hỏi ôn tập
+- Đừng xếp thứ tự sự kiện bằng giờ đồng hồ hay `UUIDv7` khi nhân quả quan trọng; truyền đồng hồ logic hoặc dùng oracle.
+- Đừng tin `w + r > n` làm khoá hay kiểm tra trùng; dùng đồng thuận.
+- Khoá không có fencing token được tài nguyên kiểm tra thì không an toàn, lease tốt cỡ nào cũng vậy.
+- Đọc khả tuyến tính cần quorum hoặc lease; chỉ đọc trên leader là chưa đủ.
+- Giữ cụm đồng thuận nhỏ (3 hoặc 5), để unclean election tắt, và cho truy vấn tra cứu dùng cache hoặc observer.
 
-1. Trong cụm Dynamo `n = 3, w = 2, r = 2`, vì sao Bob vẫn có thể đọc trúng `0` *sau khi* Alice đã đọc xong `1`, và bước đồng bộ nào khi đọc giải quyết được lỗi này mà chưa cần đồng thuận? *(Phần 2)*
-2. Vì sao khi người dùng chuyển tài khoản sang riêng tư trên laptop rồi đăng ảnh từ điện thoại, người lạ vẫn có nguy cơ thấy ảnh đó dù cả hai shard đều chạy Hybrid Logical Clock? *(Phần 3)*
-3. Vì sao `CAS` giải được đồng thuận phân tán cho 100 node trong khi `fetch-and-add` khả tuyến tính lại bó tay khi vượt quá 2 node? *(Phần 4)*
-4. Hãy giải thích cách hai vòng bỏ phiếu quorum cộng thêm số nhiệm kỳ trong Raft ngăn một leader cũ bị cô lập ghi đè log đã chốt khi mạng nối lại, và vì sao tắt kiểm tra này (`unclean.leader.election.enable=true`) dễ gây mất dữ liệu. *(Phần 5)*
-5. Vì sao không nên biến cụm `etcd` hay ZooKeeper 3 node thành database chính cho dữ liệu ứng dụng, và khi nào service discovery nên đọc từ observer thay vì ép đọc quorum khả tuyến tính? *(Phần 6)*
+## Tự ôn
+
+1. Với `n = 3, w = 2, r = 2`, vì sao người đọc thứ hai thấy `0` sau khi người đầu đã thấy `1`, và bước đồng bộ nào sửa được mà không cần đồng thuận? ([Mô hình nào giữ được](#mô-hình-sao-chép-nào-thực-sự-giữ-được))
+2. Vì sao ảnh của tài khoản riêng tư vẫn có thể lộ khi cả hai shard đều dùng HLC? ([Lộ ảnh](#id-lệch-nhân-quả-làm-lộ-ảnh-riêng-tư-thế-nào))
+3. Vì sao `CAS` giải được đồng thuận cho 100 node còn `fetch-and-add` dừng ở 2? ([Nhiều bộ mặt](#nhiều-bộ-mặt-của-đồng-thuận))
+4. Số term và hai vòng đa số chặn leader cũ ghi đè các mục đã commit thế nào? ([Raft, Paxos, Zab](#5-raft-paxos-và-zab-dựng-nhật-ký-chung-ra-sao))
+5. Vì sao khoá etcd chưa đủ để chặn người ghi thứ hai, và cái gì chặn được? ([Tình huống](#tình-huống-thật-khi-khoá-etcd-không-chặn-nổi-người-ghi-thứ-hai))
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Linearizability khác serializability thế nào?" label="Gợi ý trả lời">
+- Linearizability nói về một đối tượng và tính mới nhất: lệnh đọc sau lệnh ghi đã xong phải thấy nó.
+- Serializability nói về giao dịch nhiều đối tượng chạy như lần lượt theo một thứ tự nào đó, kể cả thứ tự cũ.
+- Strict serializability có cả hai; Spanner và FoundationDB làm được.
+</InterviewQ>
+
+<InterviewQ q="Một store không leader chạy với n = 3, w = 2, r = 2. Đọc có khả tuyến tính không?" label="Gợi ý trả lời">
+- Thường là không: tập đọc và tập ghi giao nhau, nhưng độ trễ và sửa ngầm bất đồng bộ cho phép lần đọc sau thấy giá trị cũ hơn.
+- Sửa đồng bộ khi đọc và đọc timestamp cao nhất trước khi ghi thu hẹp khe hở.
+- Dù vậy vẫn không có `CAS`; muốn khoá và kiểm tra trùng thì cần đồng thuận.
+</InterviewQ>
+
+<InterviewQ q="Vì sao không xếp thứ tự sự kiện giữa các server bằng timestamp đồng bộ?" label="Gợi ý trả lời">
+- Lệch đồng hồ và NTP nhảy giờ có thể đóng dấu sự kiện xảy ra sau về trước; `UUIDv7` và Snowflake thừa hưởng điều đó.
+- Đồng hồ Lamport giữ thứ tự nhân quả, đồng hồ logic lai còn bám sát giờ thực.
+- Cả hai không xếp được sự kiện chưa từng trao đổi thông điệp; việc đó cần timestamp oracle hoặc TrueTime.
+</InterviewQ>
+
+<InterviewQ q="Kết quả FLP nói gì, và vì sao Raft với Paxos vẫn chạy được?" label="Gợi ý trả lời">
+- Không thuật toán tất định nào bảo đảm đồng thuận dừng được trong mạng hoàn toàn bất đồng bộ nếu một node có thể sập.
+- Giao thức thực thêm timeout và hẹn giờ bầu cử ngẫu nhiên, nên tiến triển khi mạng ổn lại.
+- An toàn không bao giờ dựa vào thời gian; chỉ tính sống (liveness) mới dựa.
+</InterviewQ>
+
+<InterviewQ q="Làm sao để khoá phân tán an toàn trước client bị treo?" label="Gợi ý trả lời">
+- Lease hết hạn không chặn được người giữ cũ; nó có thể tỉnh dậy và ghi.
+- Lấy từ dịch vụ khoá một token tăng đơn điệu, như revision, và gửi kèm mỗi lệnh ghi.
+- Tài nguyên từ chối mọi thứ cũ hơn token cao nhất nó đã thấy.
+</InterviewQ>
 
 </Vi>
