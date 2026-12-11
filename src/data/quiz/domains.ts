@@ -223,7 +223,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'transactions-acid-isolation-anomalies-serializability': 3, // condensed for interviews, 2026-12-10
   'trouble-with-distributed-systems-networks-clocks-fencing': 3, // condensed for interviews, 2026-12-10
   'consistency-consensus-linearizability-logical-clocks-raft': 3, // condensed for interviews, 2026-12-10
-  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 2,
+  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 3, // condensed for interviews, 2026-12-10
   'stream-processing-event-logs-cdc-windows-joins': 2,
   'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 2,
   'doing-the-right-thing-ethics-privacy-algorithmic-bias': 2,
@@ -253,7 +253,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
 // Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
-export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft']);
+export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
