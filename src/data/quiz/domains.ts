@@ -144,7 +144,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-risk-matrix-and-risk-storming': 'v2', // 25 questions
   'arch-diagramming-c4': 'v2', // 25 questions
   'arch-teams-negotiation-leadership': 'v2', // 25 questions
-  'arch-intersections-and-laws': 'v2', // 20 questions
+  'arch-intersections-and-laws': 'v2', // 25 questions
   'arch-summary': 'v2', // 20 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
