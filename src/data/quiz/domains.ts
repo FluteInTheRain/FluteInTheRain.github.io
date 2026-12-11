@@ -125,27 +125,27 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
-  'arch-big-picture': 'v2', // 20 questions
-  'arch-thinking-like-an-architect': 'v2', // 20 questions
-  'arch-modularity-cohesion-coupling-connascence': 'v2', // 20 questions
-  'arch-characteristics-defining-and-finding': 'v2', // 20 questions
-  'arch-fitness-functions-governance': 'v2', // 20 questions
-  'arch-quantum-scope': 'v2', // 20 questions
-  'arch-component-based-thinking': 'v2', // 20 questions
-  'arch-monolith-or-distributed': 'v2', // 20 questions
-  'arch-layered-and-modular-monolith': 'v2', // 20 questions
-  'arch-pipeline-and-microkernel': 'v2', // 20 questions
+  'arch-big-picture': 'v2', // 25 questions
+  'arch-thinking-like-an-architect': 'v2', // 25 questions
+  'arch-modularity-cohesion-coupling-connascence': 'v2', // 25 questions
+  'arch-characteristics-defining-and-finding': 'v2', // 25 questions
+  'arch-fitness-functions-governance': 'v2', // 25 questions
+  'arch-quantum-scope': 'v2', // 25 questions
+  'arch-component-based-thinking': 'v2', // 25 questions
+  'arch-monolith-or-distributed': 'v2', // 25 questions
+  'arch-layered-and-modular-monolith': 'v2', // 25 questions
+  'arch-pipeline-and-microkernel': 'v2', // 25 questions
   'arch-service-based': 'v2', // 25 questions
-  'arch-event-driven-broker-mediator': 'v2', // 20 questions
-  'arch-space-based-load-spikes': 'v2', // 20 questions
-  'arch-soa-and-microservices': 'v2', // 20 questions
-  'arch-choosing-a-style-and-patterns': 'v2', // 20 questions
-  'arch-decisions-and-adrs': 'v2', // 20 questions
-  'arch-risk-matrix-and-risk-storming': 'v2', // 20 questions
-  'arch-diagramming-c4': 'v2', // 20 questions
-  'arch-teams-negotiation-leadership': 'v2', // 20 questions
-  'arch-intersections-and-laws': 'v2', // 20 questions
-  'arch-summary': 'v2', // 20 questions
+  'arch-event-driven-broker-mediator': 'v2', // 25 questions
+  'arch-space-based-load-spikes': 'v2', // 25 questions
+  'arch-soa-and-microservices': 'v2', // 25 questions
+  'arch-choosing-a-style-and-patterns': 'v2', // 25 questions
+  'arch-decisions-and-adrs': 'v2', // 25 questions
+  'arch-risk-matrix-and-risk-storming': 'v2', // 25 questions
+  'arch-diagramming-c4': 'v2', // 25 questions
+  'arch-teams-negotiation-leadership': 'v2', // 25 questions
+  'arch-intersections-and-laws': 'v2', // 25 questions
+  'arch-summary': 'v2', // 25 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
   'spacing-is-a-system': 'v2', // 40 questions
