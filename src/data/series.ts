@@ -2018,7 +2018,7 @@ const softwareArchitecture: Series = {
       id: 'full',
       label: { en: 'Read it all', vi: 'Đọc cả 21 bài' },
       order: [
-        A.intro, A.thinking, A.modularity, A.characteristics, A.governance, A.quantum, A.components,
+        A.intro, A.thinking, A.modularity, A.characteristics, A.quantum, A.components, A.governance,
         A.distributed, A.layered, A.pipeline, A.serviceBased, A.eventDriven, A.spaceBased, A.microservices, A.choosing,
         A.decisions, A.risk, A.diagramming, A.teams, A.laws, A.summary,
       ],
