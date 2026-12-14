@@ -53,7 +53,7 @@ test('every kata has exactly one bilingual decision per step, each with an owner
   }
 });
 
-test('the quanta step agrees with posts 6, 11 and 15', () => {
+test('the quanta step agrees with posts 5, 11 and 15', () => {
   assert.match(walk('sandwiches', 2).decision.en, /^One quantum/);
   assert.match(walk('green', 2).decision.en, /Three clusters/);
   assert.match(walk('auction', 2).decision.en, /^Several quanta/);
