@@ -52,7 +52,7 @@ import StreamBCheckpoint from '../../components/mdx/StreamBCheckpoint.astro';
 
 ## 1. Why message queues scramble your order
 
-Batch jobs wait for a finished input. Fraud checks, live inventory and dashboards cannot wait, so producers hand each **event** to consumers through a messaging system. Two questions shape every design. What if producers outrun consumers? You can drop messages, buffer them in a queue until memory or disk fills, or apply **backpressure**, which slows the producer down the way TCP and Unix pipes do. What if a node crashes? Messages kept only in RAM are fast and are lost with the node; writing them to disk or replicating them costs latency.
+Batch jobs ([post 11](/blog/batch-processing-unix-pipes-shuffle-dataflow-lakehouse/)) wait for a finished input. Fraud checks, live inventory and dashboards cannot wait, so a **producer** hands each **event** (a small record saying that something happened) to **consumers** through a messaging system, a server in the middle called a **broker**. Two questions shape every design. What if producers outrun consumers? You can drop messages, buffer them in a queue until memory or disk fills, or apply **backpressure**, which slows the producer down the way TCP and Unix pipes do. What if a node crashes? Messages kept only in RAM are fast and are lost with the node; writing them to disk or replicating them costs latency.
 
 Direct channels skip the broker: UDP multicast for market feeds, StatsD counters, webhooks. A consumer that is offline simply misses messages. Traditional brokers (AMQP and JMS, implemented by RabbitMQ and ActiveMQ) buffer on a server and offer two patterns. **Load balancing** hands each message to one consumer in a pool so workers share the cost. **Fan-out** gives every message to every subscriber.
 
@@ -62,7 +62,7 @@ Direct channels skip the broker: UDP multicast for market feeds, StatsD counters
 
 ## 1. Vì sao hàng đợi tin nhắn làm đảo thứ tự
 
-Batch job chờ đầu vào đã kết thúc. Chống gian lận, tồn kho trực tiếp và dashboard thì không chờ được, nên producer đưa từng **sự kiện (event)** cho consumer qua một hệ thống nhắn tin. Hai câu hỏi định hình mọi thiết kế. Nếu producer nhanh hơn consumer thì sao? Bạn có thể vứt tin, đệm tin trong hàng đợi cho tới khi hết RAM hay đĩa, hoặc dùng **backpressure** để ép producer chậm lại, như TCP và Unix pipe vẫn làm. Nếu một node sập thì sao? Tin chỉ nằm trong RAM thì nhanh nhưng mất theo node; ghi xuống đĩa hay sao chép thì tốn độ trễ.
+Batch job ([bài 11](/blog/batch-processing-unix-pipes-shuffle-dataflow-lakehouse/)) chờ đầu vào đã kết thúc. Chống gian lận, tồn kho trực tiếp và dashboard thì không chờ được, nên một **producer** đưa từng **sự kiện (event)**, tức một bản ghi nhỏ nói rằng có chuyện vừa xảy ra, cho các **consumer** qua một hệ thống nhắn tin, một server đứng giữa gọi là **broker**. Hai câu hỏi định hình mọi thiết kế. Nếu producer nhanh hơn consumer thì sao? Bạn có thể vứt tin, đệm tin trong hàng đợi cho tới khi hết RAM hay đĩa, hoặc dùng **backpressure** để ép producer chậm lại, như TCP và Unix pipe vẫn làm. Nếu một node sập thì sao? Tin chỉ nằm trong RAM thì nhanh nhưng mất theo node; ghi xuống đĩa hay sao chép thì tốn độ trễ.
 
 Kênh trực tiếp bỏ qua broker: UDP multicast cho luồng giá thị trường, bộ đếm StatsD, webhook. Consumer đang offline thì mất tin. Broker truyền thống (AMQP và JMS, do RabbitMQ và ActiveMQ cài đặt) đệm tin trên một server và có hai kiểu. **Load balancing (chia tải)** đưa mỗi tin cho một consumer trong nhóm để các worker chia nhau công việc. **Fan-out (phát tán)** đưa mọi tin cho mọi bên đăng ký.
 
@@ -94,6 +94,10 @@ A second trap is the **poison pill**: a malformed message crashes every worker t
 | Order on retry | Caller decides | Scrambled under load balancing | Kept within each partition |
 | Re-reading old events | Not possible | Gone once ACKed | Read again from any offset |
 
+The last column is the fix, and the next section builds it.
+
+> **Say it in an interview:** A queue broker deletes a message after the ACK and scrambles order when a crashed worker's message is retried, so pick a log when order and replay matter.
+
 </En>
 
 <Vi>
@@ -106,6 +110,10 @@ Cái bẫy thứ hai là **poison pill (tin độc)**: một tin sai định d�
 | Thứ tự khi retry | Tuỳ bên gọi | Bị đảo khi chia tải | Giữ trong từng partition |
 | Đọc lại sự kiện cũ | Không thể | Mất sau khi ACK | Đọc lại từ offset bất kỳ |
 
+Cột cuối là lời giải, và phần sau dựng nó.
+
+> **Điểm cần nhớ khi phỏng vấn:** A queue broker deletes a message after the ACK and scrambles order when a crashed worker's message is retried, so pick a log when order and replay matter.
+
 </Vi>
 
 ---
@@ -114,9 +122,9 @@ Cái bẫy thứ hai là **poison pill (tin độc)**: một tin sai định d�
 
 ## 2. Log-based brokers and non-destructive reads
 
-A traditional queue deletes a message once it is acknowledged. A database keeps data until someone removes it. **Log-based brokers** (Apache Kafka, Amazon Kinesis, Redpanda) combine the two: durable storage with low-latency notification. Think of `tail -f` on a file. Producers append records to the end of a log, and consumers read left to right and wait at the tail.
+Section 1 ended with queues that forget a message the moment it is acknowledged, which is why they cannot keep order or replay. A database does the opposite: it keeps data until someone removes it, but it does not tell anyone when something new arrives. **Log-based brokers** (Apache Kafka, Amazon Kinesis, Redpanda) combine the two: durable storage with low-latency notification. Think of `tail -f` on a file. Producers append records to the end of a log, and consumers read left to right and wait at the tail.
 
-To scale past one disk, a topic is split into **partitions**, each an independent append-only log on some broker. Inside a partition the broker stamps each record with an increasing integer **offset**. One partition is totally ordered, so using `user_id` as the **partition key** puts every event of one user in one partition, in order. There is no order across partitions.
+To scale past one disk, a topic is split into **partitions**, each an independent append-only log on some broker (the same idea as the shards of [post 7](/blog/sharding-keys-ranges-hashes-hot-spots/): a piece of the data kept on one server). Inside a partition the broker stamps each record with an increasing integer **offset**. One partition is totally ordered, so using `user_id` as the **partition key** puts every event of one user in one partition, in order. There is no order across partitions.
 
 </En>
 
@@ -124,9 +132,9 @@ To scale past one disk, a topic is split into **partitions**, each an independen
 
 ## 2. Broker dạng log và cách đọc không phá huỷ
 
-Hàng đợi truyền thống xoá tin ngay khi nhận ACK. Database thì giữ dữ liệu cho tới khi có người xoá. **Broker dạng log** (Apache Kafka, Amazon Kinesis, Redpanda) ghép cả hai: lưu bền kèm thông báo độ trễ thấp. Hãy nghĩ tới `tail -f` trên một file. Producer nối bản ghi vào cuối log, còn consumer đọc từ trái sang phải và đợi ở cuối.
+Phần 1 kết thúc ở những hàng đợi quên tin ngay khi nhận ACK, nên chúng không giữ được thứ tự hay phát lại. Database thì ngược lại: giữ dữ liệu cho tới khi có người xoá, nhưng không báo cho ai khi có dữ liệu mới. **Broker dạng log** (Apache Kafka, Amazon Kinesis, Redpanda) ghép cả hai: lưu bền kèm thông báo độ trễ thấp. Hãy nghĩ tới `tail -f` trên một file. Producer nối bản ghi vào cuối log, còn consumer đọc từ trái sang phải và đợi ở cuối.
 
-Để vượt giới hạn một ổ đĩa, topic được chia thành các **partition**, mỗi partition là một log chỉ nối thêm độc lập nằm trên một broker nào đó. Trong một partition, broker đóng dấu mỗi bản ghi bằng một số nguyên tăng dần gọi là **offset**. Một partition có thứ tự toàn phần, nên đặt `user_id` làm **partition key** sẽ gom mọi sự kiện của một người dùng vào một partition, đúng thứ tự. Giữa các partition thì không có thứ tự nào.
+Để vượt giới hạn một ổ đĩa, topic được chia thành các **partition**, mỗi partition là một log chỉ nối thêm độc lập nằm trên một broker nào đó (cùng ý với shard ở [bài 7](/blog/sharding-keys-ranges-hashes-hot-spots/): một mảnh dữ liệu nằm trên một server). Trong một partition, broker đóng dấu mỗi bản ghi bằng một số nguyên tăng dần gọi là **offset**. Một partition có thứ tự toàn phần, nên đặt `user_id` làm **partition key** sẽ gom mọi sự kiện của một người dùng vào một partition, đúng thứ tự. Giữa các partition thì không có thứ tự nào.
 
 </Vi>
 
@@ -158,6 +166,8 @@ Old segments are deleted after a retention window, so the log behaves like a hug
 
 A consumer that crashes after processing some records but before saving their offset is replaced by one that resumes from the last saved offset, so those records run twice. That is **at-least-once** delivery. Committing the offset before processing gives the opposite, **at-most-once**: a crash after the commit skips records for good. Only **exactly-once** counts each record once, and Section 6 shows how.
 
+> **Say it in an interview:** A log-based broker keeps records in order per partition and each consumer group tracks its own offset, so reading deletes nothing and any group can replay, while parallelism is capped by the partition count.
+
 </En>
 
 <Vi>
@@ -168,6 +178,8 @@ Segment cũ bị xoá sau một khoảng lưu giữ, nên log hoạt động nh�
 
 Một consumer sập sau khi xử lý một số bản ghi nhưng trước khi lưu offset của chúng sẽ được thay bằng consumer đọc tiếp từ offset đã lưu gần nhất, nên các bản ghi đó chạy hai lần. Đó là giao **at-least-once (ít nhất một lần)**. Commit offset trước khi xử lý cho kết quả ngược lại, **at-most-once (nhiều nhất một lần)**: sập sau lần commit thì các bản ghi bị bỏ qua vĩnh viễn. Chỉ **exactly-once (đúng một lần)** mới đếm mỗi bản ghi một lần, và Phần 6 chỉ cách làm.
 
+> **Điểm cần nhớ khi phỏng vấn:** A log-based broker keeps records in order per partition and each consumer group tracks its own offset, so reading deletes nothing and any group can replay, while parallelism is capped by the partition count.
+
 </Vi>
 
 ---
@@ -176,11 +188,11 @@ Một consumer sập sau khi xử lý một số bản ghi nhưng trước khi l
 
 ## 3. Keeping databases and indexes in sync
 
-Real systems use several engines: an OLTP database for transactions, a cache, a search index, a warehouse. When a row changes, every derived copy must follow.
+A log that any number of readers can follow, in order, solves a problem databases have: keeping their copies current. Real systems use several engines: an OLTP database for transactions, a cache, a search index, a warehouse. When a row changes, every derived copy must follow.
 
-The naive fix is a **dual write**: application code writes to the database, then publishes to a broker or updates the cache. Two bugs break it even before any crash is considered. With a partial failure, the first write commits and the second times out; no transaction spans both stores, and making them atomic with two-phase commit (2PC) costs latency and blocks when one store is down. With concurrent writers, two clients' updates can reach the two stores in opposite orders, so the stores end up permanently different even though both calls returned success.
+The naive fix is a **dual write**: application code writes to the database, then publishes to a broker or updates the cache. Two bugs break it even before any crash is considered. With a partial failure, the first write commits and the second times out; no transaction spans both stores, and making them atomic with two-phase commit (2PC, the coordinator protocol of [post 8](/blog/transactions-acid-isolation-anomalies-serializability/)) costs latency and blocks when one store is down. With concurrent writers, two clients' updates can reach the two stores in opposite orders, so the stores end up permanently different even though both calls returned success.
 
-The clean alternative is **Change Data Capture (CDC)**: write only to the system of record, let its commit log fix one total order, and stream those committed changes through a log-based broker to every derived store. The primary becomes the single leader and the other stores behave like asynchronous followers.
+The clean alternative is **Change Data Capture (CDC)**: write only to the system of record, let its commit log fix one total order, and stream those committed changes through a log-based broker to every derived store. This is the replication log of [post 6](/blog/replication-when-copies-disagree/) lent to other stores: the primary becomes the single leader and the other stores behave like asynchronous followers.
 
 </En>
 
@@ -188,11 +200,11 @@ The clean alternative is **Change Data Capture (CDC)**: write only to the system
 
 ## 3. Giữ database và index đồng bộ với nhau
 
-Hệ thống thật dùng nhiều engine: database OLTP cho giao dịch, cache, search index, warehouse. Khi một dòng đổi, mọi bản sao dẫn xuất phải theo kịp.
+Một log mà bao nhiêu người đọc cũng theo dõi được, theo đúng thứ tự, giải được một bài toán của database: giữ các bản sao luôn mới. Hệ thống thật dùng nhiều engine: database OLTP cho giao dịch, cache, search index, warehouse. Khi một dòng đổi, mọi bản sao dẫn xuất phải theo kịp.
 
-Cách chữa ngây thơ là **dual write**: code ứng dụng ghi vào database, rồi gửi lên broker hoặc cập nhật cache. Có hai lỗi làm nó hỏng, ngay cả khi chưa tính tới chuyện sập máy. Với lỗi một phần, lần ghi đầu đã commit còn lần ghi sau bị timeout; không transaction nào bao cả hai kho, và làm chúng nguyên tử bằng two-phase commit (2PC) thì tốn độ trễ và bị chặn khi một kho chết. Với nhiều bên ghi đồng thời, cập nhật của hai client có thể tới hai kho theo thứ tự ngược nhau, nên hai kho lệch nhau vĩnh viễn dù cả hai lời gọi đều báo thành công.
+Cách chữa ngây thơ là **dual write**: code ứng dụng ghi vào database, rồi gửi lên broker hoặc cập nhật cache. Có hai lỗi làm nó hỏng, ngay cả khi chưa tính tới chuyện sập máy. Với lỗi một phần, lần ghi đầu đã commit còn lần ghi sau bị timeout; không transaction nào bao cả hai kho, và làm chúng nguyên tử bằng two-phase commit (2PC, giao thức có bộ điều phối ở [bài 8](/blog/transactions-acid-isolation-anomalies-serializability/)) thì tốn độ trễ và bị chặn khi một kho chết. Với nhiều bên ghi đồng thời, cập nhật của hai client có thể tới hai kho theo thứ tự ngược nhau, nên hai kho lệch nhau vĩnh viễn dù cả hai lời gọi đều báo thành công.
 
-Cách thay thế sạch là **Change Data Capture (CDC)**: chỉ ghi vào hệ thống gốc, để commit log của nó chốt một thứ tự toàn phần, rồi phát các thay đổi đã commit qua một broker dạng log tới mọi kho dẫn xuất. Database chính trở thành leader duy nhất, các kho còn lại hoạt động như follower bất đồng bộ.
+Cách thay thế sạch là **Change Data Capture (CDC)**: chỉ ghi vào hệ thống gốc, để commit log của nó chốt một thứ tự toàn phần, rồi phát các thay đổi đã commit qua một broker dạng log tới mọi kho dẫn xuất. Đó là replication log của [bài 6](/blog/replication-when-copies-disagree/) được cho các kho khác mượn: database chính trở thành leader duy nhất, các kho còn lại hoạt động như follower bất đồng bộ.
 
 </Vi>
 
@@ -200,7 +212,7 @@ Cách thay thế sạch là **Change Data Capture (CDC)**: chỉ ghi vào hệ t
 
 ### Debezium, the Outbox pattern, and log compaction
 
-Tools like **Debezium** (on Kafka Connect) read PostgreSQL's logical replication stream (WAL) or MySQL's `binlog`. Because CDC exposes raw tables, **your internal schema becomes a public API**: renaming a column can break downstream services. The **transactional Outbox pattern** avoids that. In one local ACID transaction the service updates its own tables and inserts a clean domain event into an `outbox` table. Debezium tails only that table, so internal migrations stay private and consumers see a stable contract. It also fixes the dual write, since there is only one write.
+Tools like **Debezium** (on Kafka Connect) read PostgreSQL's logical replication stream (its write-ahead log) or MySQL's `binlog`. Because CDC exposes raw tables, **your internal schema becomes a public API**: renaming a column can break downstream services. The **transactional Outbox pattern** avoids that. In one local ACID transaction the service updates its own tables and inserts a clean domain event into an `outbox` table. Debezium tails only that table, so internal migrations stay private and consumers see a stable contract. It also fixes the dual write, since there is only one write.
 
 </En>
 
@@ -208,7 +220,7 @@ Tools like **Debezium** (on Kafka Connect) read PostgreSQL's logical replication
 
 ### Debezium, Outbox pattern và log compaction
 
-Công cụ như **Debezium** (chạy trên Kafka Connect) đọc luồng logical replication (WAL) của PostgreSQL hoặc `binlog` của MySQL. Vì CDC phơi ra bảng thô, **schema nội bộ của bạn trở thành API công khai**: đổi tên một cột có thể làm hỏng service phía sau. **Transactional Outbox pattern** tránh việc đó. Trong một transaction ACID cục bộ, service cập nhật bảng của mình và chèn một domain event gọn gàng vào bảng `outbox`. Debezium chỉ đọc bảng đó, nên migration nội bộ vẫn riêng tư và consumer thấy một hợp đồng ổn định. Nó cũng chữa luôn dual write, vì chỉ còn một lần ghi.
+Công cụ như **Debezium** (chạy trên Kafka Connect) đọc luồng logical replication (write-ahead log) của PostgreSQL hoặc `binlog` của MySQL. Vì CDC phơi ra bảng thô, **schema nội bộ của bạn trở thành API công khai**: đổi tên một cột có thể làm hỏng service phía sau. **Transactional Outbox pattern** tránh việc đó. Trong một transaction ACID cục bộ, service cập nhật bảng của mình và chèn một domain event gọn gàng vào bảng `outbox`. Debezium chỉ đọc bảng đó, nên migration nội bộ vẫn riêng tư và consumer thấy một hợp đồng ổn định. Nó cũng chữa luôn dual write, vì chỉ còn một lần ghi.
 
 </Vi>
 
@@ -254,7 +266,7 @@ Binlog đã ghi mọi thay đổi đã commit theo đúng thứ tự, nên Shopi
 
 ### State is the integral; the stream is the derivative
 
-CDC reads mutable rows and extracts a changelog. **Event sourcing** starts from the other end: immutable intent events (`OrderCancelled`, `ItemRemovedFromCart`) are the system of record, and current state is what you get by replaying them. State is the **integral** of the event stream over time, and the change stream is the **derivative** of state. Intent events carry something a row diff does not, such as why an order was cancelled. Immutability gives a free audit trail, until a privacy rule like GDPR demands erasure: old log segments and backups still hold the name, so teams encrypt each user's events under their own key and delete the key (**crypto-shredding**).
+CDC reads mutable rows and extracts a changelog. **Event sourcing** (the event-log way of storing data from [post 3](/blog/data-models-and-query-languages/)) starts from the other end: immutable intent events (`OrderCancelled`, `ItemRemovedFromCart`) are the system of record, and current state is what you get by replaying them. State is the **integral** of the event stream over time, and the change stream is the **derivative** of state. Intent events carry something a row diff does not, such as why an order was cancelled. Immutability gives a free audit trail, until a privacy rule like GDPR demands erasure: old log segments and backups still hold the name, so teams encrypt each user's events under their own key and delete the key (**crypto-shredding**).
 
 </En>
 
@@ -262,11 +274,23 @@ CDC reads mutable rows and extracts a changelog. **Event sourcing** starts from 
 
 ### Trạng thái là tích phân; luồng sự kiện là đạo hàm
 
-CDC đọc các dòng có thể đổi rồi rút ra changelog. **Event sourcing** bắt đầu từ đầu kia: các sự kiện ý định bất biến (`OrderCancelled`, `ItemRemovedFromCart`) là hệ thống gốc, và trạng thái hiện tại là kết quả phát lại chúng. Trạng thái là **tích phân** của luồng sự kiện theo thời gian, còn luồng thay đổi là **đạo hàm** của trạng thái. Sự kiện ý định mang thứ mà một bản so sánh dòng không có, chẳng hạn vì sao đơn bị huỷ. Bất biến cho bạn nhật ký kiểm toán miễn phí, cho tới khi một quy định riêng tư như GDPR đòi xoá: segment log cũ và backup vẫn giữ tên người dùng, nên các nhóm mã hoá sự kiện của từng người bằng khoá riêng rồi xoá khoá (**crypto-shredding**).
+CDC đọc các dòng có thể đổi rồi rút ra changelog. **Event sourcing** (cách lưu dữ liệu bằng nhật ký sự kiện ở [bài 3](/blog/data-models-and-query-languages/)) bắt đầu từ đầu kia: các sự kiện ý định bất biến (`OrderCancelled`, `ItemRemovedFromCart`) là hệ thống gốc, và trạng thái hiện tại là kết quả phát lại chúng. Trạng thái là **tích phân** của luồng sự kiện theo thời gian, còn luồng thay đổi là **đạo hàm** của trạng thái. Sự kiện ý định mang thứ mà một bản so sánh dòng không có, chẳng hạn vì sao đơn bị huỷ. Bất biến cho bạn nhật ký kiểm toán miễn phí, cho tới khi một quy định riêng tư như GDPR đòi xoá: segment log cũ và backup vẫn giữ tên người dùng, nên các nhóm mã hoá sự kiện của từng người bằng khoá riêng rồi xoá khoá (**crypto-shredding**).
 
 </Vi>
 
 <StreamBIntegral lang="en" />
+
+<En>
+
+> **Say it in an interview:** Never dual-write: write once to the system of record or to an outbox table in the same transaction, and stream the commit log with CDC to every derived store.
+
+</En>
+
+<Vi>
+
+> **Điểm cần nhớ khi phỏng vấn:** Never dual-write: write once to the system of record or to an outbox table in the same transaction, and stream the commit log with CDC to every derived store.
+
+</Vi>
 
 ---
 
@@ -274,9 +298,11 @@ CDC đọc các dòng có thể đổi rồi rút ra changelog. **Event sourcing
 
 ## 4. Processing streams and live SQL views
 
-Once events sit in durable ordered streams, you can write them to a store, alert people, or run stream processors that turn input streams into derived streams. Four workloads cover most uses. **Complex Event Processing (CEP)** works like a regular expression over events: standing rules ("one card used in two countries within 10 minutes") with a small state machine per key (Esper, Flink CEP). **Stream analytics** computes rolling counts and percentiles, and bounds memory with probabilistic sketches such as **HyperLogLog** for distinct counts; the approximation is a chosen trade-off, not a flaw of streaming. **Search on streams** stores thousands of saved queries and matches each new document against all of them, using an index over the queries so that most are never run (Elasticsearch Percolator, Luwak). **Incremental View Maintenance (IVM)** keeps a live SQL view current.
+Section 3 got every change into durable ordered streams, so the next step is to compute from them instead of only copying them. You can write events to a store, alert people, or run stream processors that turn input streams into derived streams. Four workloads cover most uses, so pick by the question you need answered. **Complex Event Processing (CEP)** works like a regular expression over events: standing rules ("one card used in two countries within 10 minutes") with a small state machine per key (Esper, Flink CEP). **Stream analytics** computes rolling counts and percentiles, and bounds memory with probabilistic sketches such as **HyperLogLog** for distinct counts; the approximation is a chosen trade-off, not a flaw of streaming. **Search on streams** stores thousands of saved queries and matches each new document against all of them, using an index over the queries so that most are never run (Elasticsearch Percolator, Luwak). **Incremental View Maintenance (IVM)** keeps a live SQL view current.
 
 A plain `REFRESH MATERIALIZED VIEW` reruns the whole query every time, which is slow on big tables and stale between runs, and hand-written triggers break once SQL has joins or `GROUP BY`. Engines such as Materialize, RisingWave and Feldera (built on DBSP) compile SQL into incremental dataflow. Rows carry signed weights (**Z-sets**: `+1` inserts, `-1` deletes, an update is a `-1` and a `+1`), so each operator does work proportional to the delta instead of rescanning the table.
+
+> **Say it in an interview:** A stream processor turns input streams into derived streams, and incremental view maintenance keeps a SQL view current by processing only the delta instead of rescanning the table.
 
 </En>
 
@@ -284,9 +310,11 @@ A plain `REFRESH MATERIALIZED VIEW` reruns the whole query every time, which is 
 
 ## 4. Xử lý stream và materialized view chạy liên tục
 
-Khi sự kiện đã nằm trong các luồng bền có thứ tự, bạn có thể ghi chúng vào một kho, cảnh báo cho người, hoặc chạy các stream processor biến luồng đầu vào thành luồng dẫn xuất. Bốn khối lượng công việc bao phần lớn cách dùng. **Complex Event Processing (CEP)** hoạt động như biểu thức chính quy trên sự kiện: các luật thường trực ("một thẻ dùng ở hai nước trong 10 phút") với một máy trạng thái nhỏ cho mỗi khoá (Esper, Flink CEP). **Stream analytics** tính số đếm trượt và percentile, và giới hạn bộ nhớ bằng sketch xác suất như **HyperLogLog** cho số đếm phân biệt; sự xấp xỉ là đánh đổi có chủ ý, không phải lỗi của streaming. **Search on streams** lưu hàng nghìn truy vấn đã lưu và đối chiếu mỗi tài liệu mới với tất cả, dùng một chỉ mục trên các truy vấn để phần lớn chúng không cần chạy (Elasticsearch Percolator, Luwak). **Incremental View Maintenance (IVM)** giữ một view SQL luôn mới.
+Phần 3 đưa mọi thay đổi vào các luồng bền có thứ tự, nên bước tiếp theo là tính toán từ chúng thay vì chỉ sao chép. Bạn có thể ghi sự kiện vào một kho, cảnh báo cho người, hoặc chạy các stream processor biến luồng đầu vào thành luồng dẫn xuất. Bốn khối lượng công việc bao phần lớn cách dùng, nên hãy chọn theo câu hỏi bạn cần trả lời. **Complex Event Processing (CEP)** hoạt động như biểu thức chính quy trên sự kiện: các luật thường trực ("một thẻ dùng ở hai nước trong 10 phút") với một máy trạng thái nhỏ cho mỗi khoá (Esper, Flink CEP). **Stream analytics** tính số đếm trượt và percentile, và giới hạn bộ nhớ bằng sketch xác suất như **HyperLogLog** cho số đếm phân biệt; sự xấp xỉ là đánh đổi có chủ ý, không phải lỗi của streaming. **Search on streams** lưu hàng nghìn truy vấn đã lưu và đối chiếu mỗi tài liệu mới với tất cả, dùng một chỉ mục trên các truy vấn để phần lớn chúng không cần chạy (Elasticsearch Percolator, Luwak). **Incremental View Maintenance (IVM)** giữ một view SQL luôn mới.
 
 `REFRESH MATERIALIZED VIEW` thông thường chạy lại cả truy vấn mỗi lần, chậm trên bảng lớn và cũ giữa hai lần chạy, còn trigger viết tay thì hỏng khi SQL có join hay `GROUP BY`. Các engine như Materialize, RisingWave và Feldera (dựng trên DBSP) biên dịch SQL thành dataflow gia tăng. Mỗi dòng mang trọng số có dấu (**Z-set**: `+1` là chèn, `-1` là xoá, một lần cập nhật là một `-1` và một `+1`), nên mỗi toán tử làm việc tỉ lệ với phần thay đổi thay vì quét lại cả bảng.
+
+> **Điểm cần nhớ khi phỏng vấn:** A stream processor turns input streams into derived streams, and incremental view maintenance keeps a SQL view current by processing only the delta instead of rescanning the table.
 
 </Vi>
 
@@ -296,7 +324,7 @@ Khi sự kiện đã nằm trong các luồng bền có thứ tự, bạn có th
 
 ## 5. Reasoning about time and windows
 
-"What was the request rate over the last five minutes?" depends on whose clock defines those five minutes. Batch jobs read the timestamp inside each event. Many stream processors default to **processing time**, the wall clock of the machine reading the message. When a consumer pauses for a deploy or replays a backlog, processing time invents phantom gaps and fake spikes, while **event time** (when the action happened at the source) stays flat.
+Every stream workload in Section 4 asks about a stretch of time, and a stream never ends, so first you must decide whose clock measures that stretch. "What was the request rate over the last five minutes?" depends on whose clock defines those five minutes. Batch jobs read the timestamp inside each event. Many stream processors default to **processing time**, the wall clock of the machine reading the message. When a consumer pauses for a deploy or replays a backlog, processing time invents phantom gaps and fake spikes, while **event time** (when the action happened at the source) stays flat.
 
 </En>
 
@@ -304,7 +332,7 @@ Khi sự kiện đã nằm trong các luồng bền có thứ tự, bạn có th
 
 ## 5. Bài toán thời gian và các loại cửa sổ
 
-"Tốc độ request năm phút vừa qua là bao nhiêu?" phụ thuộc vào việc đồng hồ của ai định nghĩa năm phút đó. Batch job đọc mốc giờ nằm trong từng sự kiện. Nhiều stream processor mặc định dùng **processing time (thời gian xử lý)**, tức đồng hồ của máy đang đọc tin. Khi consumer tạm dừng để deploy hay chạy bù backlog, processing time bịa ra khoảng tụt và đỉnh giả, trong khi **event time (thời gian sự kiện)**, lúc hành động xảy ra ở nguồn, vẫn phẳng.
+Mọi khối lượng công việc stream ở Phần 4 đều hỏi về một khoảng thời gian, mà stream thì không bao giờ kết thúc, nên trước hết phải quyết định đồng hồ của ai đo khoảng đó. "Tốc độ request năm phút vừa qua là bao nhiêu?" phụ thuộc vào việc đồng hồ của ai định nghĩa năm phút đó. Batch job đọc mốc giờ nằm trong từng sự kiện. Nhiều stream processor mặc định dùng **processing time (thời gian xử lý)**, tức đồng hồ của máy đang đọc tin. Khi consumer tạm dừng để deploy hay chạy bù backlog, processing time bịa ra khoảng tụt và đỉnh giả, trong khi **event time (thời gian sự kiện)**, lúc hành động xảy ra ở nguồn, vẫn phẳng.
 
 </Vi>
 
@@ -354,7 +382,7 @@ Mobile apps add a second clock bug: a phone can sit offline in a tunnel and its 
 
 ### Choosing a window shape—try it live
 
-Once each timestamp is trustworthy, you group events into windows. **Tumbling** windows are fixed and do not overlap, so each event lands in exactly one. **Hopping** windows have a fixed size and step by a smaller hop, so they overlap, as in a 5-minute window every minute. **Sliding** windows group events that lie within an interval `Δ` of each other, whatever the clock minute. **Session** windows group a burst of activity and close after an inactivity gap. In the simulator below, switch on the 60-second consumer pause: processing time shows a fake zero and a 2× spike while event time stays flat, and the watermark slack decides whether the offline phone's straggler is dropped, retracted or on time.
+Once each timestamp is trustworthy, you group events into windows, bounded chunks that let an endless stream produce a number. **Tumbling** windows are fixed and do not overlap, so each event lands in exactly one. **Hopping** windows have a fixed size and step by a smaller hop, so they overlap, as in a 5-minute window every minute. **Sliding** windows group events that lie within an interval `Δ` of each other, whatever the clock minute. **Session** windows group a burst of activity and close after an inactivity gap. In the simulator below, switch on the 60-second consumer pause: processing time shows a fake zero and a 2× spike while event time stays flat, and the watermark slack decides whether the offline phone's straggler is dropped, retracted or on time.
 
 </En>
 
@@ -362,7 +390,7 @@ Once each timestamp is trustworthy, you group events into windows. **Tumbling** 
 
 ### Chọn hình dạng cửa sổ—thử trực tiếp
 
-Khi mỗi mốc giờ đã đáng tin, bạn gom sự kiện vào cửa sổ. Cửa sổ **tumbling** cố định và không chồng nhau, nên mỗi sự kiện rơi vào đúng một cửa sổ. Cửa sổ **hopping** có kích thước cố định và bước theo một hop nhỏ hơn, nên chồng nhau, như cửa sổ 5 phút mỗi phút một lần. Cửa sổ **sliding** gom các sự kiện cách nhau không quá `Δ`, bất kể phút trên đồng hồ. Cửa sổ **session** gom một chuỗi hoạt động và đóng sau một khoảng nghỉ. Trong trình mô phỏng bên dưới, bật khoảng dừng consumer 60 giây: processing time hiện số không giả và đỉnh gấp đôi trong khi event time vẫn phẳng, và slack của watermark quyết định straggler từ điện thoại offline bị bỏ, bị thu hồi hay vẫn kịp.
+Khi mỗi mốc giờ đã đáng tin, bạn gom sự kiện vào cửa sổ, những khúc có giới hạn để một luồng vô tận cho ra được một con số. Cửa sổ **tumbling** cố định và không chồng nhau, nên mỗi sự kiện rơi vào đúng một cửa sổ. Cửa sổ **hopping** có kích thước cố định và bước theo một hop nhỏ hơn, nên chồng nhau, như cửa sổ 5 phút mỗi phút một lần. Cửa sổ **sliding** gom các sự kiện cách nhau không quá `Δ`, bất kể phút trên đồng hồ. Cửa sổ **session** gom một chuỗi hoạt động và đóng sau một khoảng nghỉ. Trong trình mô phỏng bên dưới, bật khoảng dừng consumer 60 giây: processing time hiện số không giả và đỉnh gấp đôi trong khi event time vẫn phẳng, và slack của watermark quyết định straggler từ điện thoại offline bị bỏ, bị thu hồi hay vẫn kịp.
 
 </Vi>
 
@@ -370,23 +398,35 @@ Khi mỗi mốc giờ đã đáng tin, bạn gom sự kiện vào cửa sổ. C�
 
 <StreamWindow />
 
+<En>
+
+> **Say it in an interview:** Group by event time, not processing time, and use a watermark to decide when a window is complete; choose a straggler policy of drop-and-count or retract before launch.
+
+</En>
+
+<Vi>
+
+> **Điểm cần nhớ khi phỏng vấn:** Group by event time, not processing time, and use a watermark to decide when a window is complete; choose a straggler policy of drop-and-count or retract before launch.
+
+</Vi>
+
 ---
 
 <En>
 
 ## 6. Stream joins and fault tolerance
 
-Streams need joins too, but events never stop arriving, so you cannot wait for the end of the file. All three patterns keep **local state**. A **stream-stream (window) join** matches two event streams over a bounded window: the operator indexes both sides, and when one side expires without a match it emits a "no match" record so ratios stay honest. A **stream-table join (enrichment)** keeps a local copy of a table inside the processor, fed by a log-compacted CDC stream, instead of querying a remote database per event. A **table-table join** maintains a materialized view from two changelogs: if the stream `u'` is the derivative of table `u`, then `(u · v)′ = u′v + uv′`, so each new row on one side joins the current rows of the other.
+Windows count events of one stream; joins combine several streams and tables, and both keep state that a crash must not corrupt. Streams need joins too, but events never stop arriving, so you cannot wait for the end of the file (the way [post 11](/blog/batch-processing-unix-pipes-shuffle-dataflow-lakehouse/) joined finished inputs). All three patterns keep **local state**. A **stream-stream (window) join** matches two event streams over a bounded window: the operator indexes both sides, and when one side expires without a match it emits a "no match" record so ratios stay honest. A **stream-table join (enrichment)** keeps a local copy of a table inside the processor, fed by a log-compacted CDC stream, instead of querying a remote database per event. A **table-table join** maintains a materialized view from two changelogs: if the stream `u'` is the derivative of table `u`, then `(u · v)′ = u′v + uv′`, so each new row on one side joins the current rows of the other.
 
 Joins depend on time. If a fee table changes mid-month and you replay last month's orders against the current table, old orders get today's fee, the same trap data warehouses call a **slowly changing dimension**. Tag each fee with an immutable version ID, or copy the fee into the order event when the order is made.
 
 ### Fault tolerance: checkpoints, barriers, and idempotent sinks
 
-A batch task that fails deletes its partial output and retries. An endless stream job cannot replay years of events nor hide output until it is finished. Engines reach **effectively-once** results in two ways. **Microbatching** (Spark Streaming) cuts the stream into short batches and runs each as a deterministic batch job, which ties latency to batch size. **Asynchronous barrier snapshotting** (Flink, adapted from the Chandy-Lamport snapshot) injects **checkpoint barriers** into the input streams; operators align barriers across inputs, save their state to durable storage without stopping, and roll back to the last barrier after a crash.
+All that state lives in the processor, so what happens when it crashes? A batch task that fails deletes its partial output and retries. An endless stream job cannot replay years of events nor hide output until it is finished. Engines reach **effectively-once** results in two ways. **Microbatching** (Spark Streaming) cuts the stream into short batches and runs each as a deterministic batch job, which ties latency to batch size. **Asynchronous barrier snapshotting** (Flink, adapted from the Chandy-Lamport snapshot) injects **checkpoint barriers** into the input streams; operators align barriers across inputs, save their state to durable storage without stopping, and roll back to the last barrier after a crash, like loading a save point.
 
 <Figure src={flinkCheckpoints} alt="Three stages of Flink checkpoint barrier alignment across two input channels feeding an operator and asynchronously persisting state" caption="Apache Flink injects Chandy-Lamport checkpoint barriers inline with data records. Once an operator aligns barriers from all input streams, it snapshots local state asynchronously while resuming normal processing." sourceTitle="Apache Flink Documentation — Stateful Stream Processing" sourceUrl="https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/stateful-stream-processing/" />
 
-Kafka adds two tools. The idempotent producer tags each batch with a producer ID and sequence number so the broker drops retried duplicates, and Kafka transactions (KIP-98) commit output records across partitions together with the consumed offsets as one unit. But all of that covers stream-to-stream state. Once output leaves the processor, to PostgreSQL, a cache or an email, the engine cannot undo a repeated side effect. Make the write idempotent: store the Kafka offset next to the row and update only if it is newer (`WHERE last_offset < $incoming_offset`), and give the worker a **fencing token** so a stalled zombie cannot overwrite newer data.
+Kafka adds two tools. The idempotent producer tags each batch with a producer ID and sequence number so the broker drops retried duplicates, and Kafka transactions (KIP-98) commit output records across partitions together with the consumed offsets as one unit. But all of that covers stream-to-stream state. Once output leaves the processor, to PostgreSQL, a cache or an email, the engine cannot undo a repeated side effect. Make the write idempotent, the exactly-once recipe of [post 8](/blog/transactions-acid-isolation-anomalies-serializability/) (a unique key makes a repeat harmless): store the Kafka offset next to the row and update only if it is newer (`WHERE last_offset < $incoming_offset`), and give the worker a **fencing token** (a number that grows with each lease, so the store rejects an old holder, as in [post 9](/blog/trouble-with-distributed-systems-networks-clocks-fencing/)) so a stalled zombie cannot overwrite newer data.
 
 </En>
 
@@ -394,21 +434,33 @@ Kafka adds two tools. The idempotent producer tags each batch with a producer ID
 
 ## 6. Join luồng sự kiện và chịu lỗi không trùng lặp
 
-Stream cũng cần join, nhưng sự kiện không bao giờ ngừng tới, nên bạn không thể chờ tới cuối file. Cả ba kiểu đều giữ **trạng thái cục bộ**. **Stream-stream join (window join)** ghép hai luồng sự kiện trong một cửa sổ có giới hạn: toán tử đánh index cả hai bên, và khi một bên hết hạn mà chưa khớp thì phát bản ghi "không khớp" để các tỷ lệ vẫn trung thực. **Stream-table join (làm giàu dữ liệu)** giữ một bản sao cục bộ của bảng trong processor, nạp từ luồng CDC đã log-compaction, thay vì truy vấn database từ xa cho mỗi sự kiện. **Table-table join** duy trì một materialized view từ hai changelog: nếu luồng `u'` là đạo hàm của bảng `u` thì `(u · v)′ = u′v + uv′`, nên mỗi dòng mới ở một bên join với các dòng hiện có của bên kia.
+Cửa sổ đếm sự kiện của một luồng; join kết hợp nhiều luồng và bảng, và cả hai đều giữ trạng thái mà một lần sập không được làm hỏng. Stream cũng cần join, nhưng sự kiện không bao giờ ngừng tới, nên bạn không thể chờ tới cuối file (như cách [bài 11](/blog/batch-processing-unix-pipes-shuffle-dataflow-lakehouse/) join các đầu vào đã xong). Cả ba kiểu đều giữ **trạng thái cục bộ**. **Stream-stream join (window join)** ghép hai luồng sự kiện trong một cửa sổ có giới hạn: toán tử đánh index cả hai bên, và khi một bên hết hạn mà chưa khớp thì phát bản ghi "không khớp" để các tỷ lệ vẫn trung thực. **Stream-table join (làm giàu dữ liệu)** giữ một bản sao cục bộ của bảng trong processor, nạp từ luồng CDC đã log-compaction, thay vì truy vấn database từ xa cho mỗi sự kiện. **Table-table join** duy trì một materialized view từ hai changelog: nếu luồng `u'` là đạo hàm của bảng `u` thì `(u · v)′ = u′v + uv′`, nên mỗi dòng mới ở một bên join với các dòng hiện có của bên kia.
 
 Join phụ thuộc vào thời gian. Nếu bảng phí đổi giữa tháng và bạn phát lại các đơn của tháng trước với bảng hiện tại, đơn cũ bị tính phí của hôm nay, cùng cái bẫy mà data warehouse gọi là **slowly changing dimension**. Hãy gắn mỗi mức phí một version ID bất biến, hoặc chép mức phí vào sự kiện đơn hàng ngay lúc đặt.
 
 ### Chịu lỗi: checkpoint, barrier và sink idempotent
 
-Một batch task lỗi thì xoá output dở và chạy lại. Một job stream vô tận không thể phát lại nhiều năm sự kiện, cũng không thể giấu output cho tới khi xong. Engine đạt kết quả **effectively-once** bằng hai cách. **Microbatching** (Spark Streaming) cắt stream thành các batch ngắn và chạy mỗi batch như một job batch tất định, nên độ trễ gắn với kích thước batch. **Asynchronous barrier snapshotting** (Flink, chuyển thể từ snapshot Chandy-Lamport) chèn **checkpoint barrier** vào các luồng vào; toán tử căn chỉnh barrier giữa các đầu vào, lưu trạng thái vào nơi bền mà không dừng, và lùi về barrier gần nhất sau khi sập.
+Toàn bộ trạng thái đó nằm trong processor, vậy nó sập thì sao? Một batch task lỗi thì xoá output dở và chạy lại. Một job stream vô tận không thể phát lại nhiều năm sự kiện, cũng không thể giấu output cho tới khi xong. Engine đạt kết quả **effectively-once** bằng hai cách. **Microbatching** (Spark Streaming) cắt stream thành các batch ngắn và chạy mỗi batch như một job batch tất định, nên độ trễ gắn với kích thước batch. **Asynchronous barrier snapshotting** (Flink, chuyển thể từ snapshot Chandy-Lamport) chèn **checkpoint barrier** vào các luồng vào; toán tử căn chỉnh barrier giữa các đầu vào, lưu trạng thái vào nơi bền mà không dừng, và lùi về barrier gần nhất sau khi sập, như nạp lại một điểm lưu game.
 
 <Figure src={flinkCheckpoints} alt="Ba bước căn chỉnh checkpoint barrier trên hai luồng vào của một toán tử trong Apache Flink để chụp trạng thái bất đồng bộ" caption="Apache Flink chèn checkpoint barrier theo thuật toán Chandy-Lamport chạy xen kẽ cùng bản ghi dữ liệu. Khi barrier từ mọi luồng vào gặp nhau tại toán tử, trạng thái cục bộ được chụp bất đồng bộ trong khi luồng xử lý chính vẫn tiếp tục chạy." sourceTitle="Apache Flink Documentation — Stateful Stream Processing" sourceUrl="https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/stateful-stream-processing/" />
 
-Kafka thêm hai công cụ. Idempotent producer gắn cho mỗi batch một producer ID và số thứ tự để broker bỏ các bản trùng do retry, còn transaction của Kafka (KIP-98) commit các bản ghi đầu ra ở nhiều partition cùng với các offset đã đọc như một khối. Nhưng tất cả chỉ phủ trạng thái giữa các stream. Khi output rời processor, tới PostgreSQL, một cache hay một email, engine không thể hoàn tác tác dụng phụ bị lặp. Hãy làm lần ghi idempotent: lưu offset Kafka cạnh dòng và chỉ cập nhật nếu nó mới hơn (`WHERE last_offset < $incoming_offset`), và cấp cho worker một **fencing token** để một zombie bị đứng không ghi đè dữ liệu mới hơn.
+Kafka thêm hai công cụ. Idempotent producer gắn cho mỗi batch một producer ID và số thứ tự để broker bỏ các bản trùng do retry, còn transaction của Kafka (KIP-98) commit các bản ghi đầu ra ở nhiều partition cùng với các offset đã đọc như một khối. Nhưng tất cả chỉ phủ trạng thái giữa các stream. Khi output rời processor, tới PostgreSQL, một cache hay một email, engine không thể hoàn tác tác dụng phụ bị lặp. Hãy làm lần ghi idempotent, công thức exactly-once của [bài 8](/blog/transactions-acid-isolation-anomalies-serializability/) (một khoá duy nhất khiến lần lặp vô hại): lưu offset Kafka cạnh dòng và chỉ cập nhật nếu nó mới hơn (`WHERE last_offset < $incoming_offset`), và cấp cho worker một **fencing token** (một con số tăng dần theo mỗi lần cấp lease, để kho từ chối người giữ cũ, như ở [bài 9](/blog/trouble-with-distributed-systems-networks-clocks-fencing/)) để một zombie bị đứng không ghi đè dữ liệu mới hơn.
 
 </Vi>
 
 <StreamBCheckpoint lang="en" />
+
+<En>
+
+> **Say it in an interview:** A stream job gets exactly-once results from at-least-once replay plus idempotent writes; checkpoints and Kafka transactions protect state inside the pipeline, but an external sink needs an offset or version key.
+
+</En>
+
+<Vi>
+
+> **Điểm cần nhớ khi phỏng vấn:** A stream job gets exactly-once results from at-least-once replay plus idempotent writes; checkpoints and Kafka transactions protect state inside the pipeline, but an external sink needs an offset or version key.
+
+</Vi>
 
 ---
 
@@ -416,41 +468,14 @@ Kafka thêm hai công cụ. Idempotent producer gắn cho mỗi batch một prod
 
 ## Remember this
 
-| Idea | In one line |
-|---|---|
-| Backpressure | Slow the producer down instead of dropping or buffering without limit |
-| Load balancing / fan-out | One consumer per message, or every subscriber gets every message |
-| Redelivery reordering | A crashed worker's message is retried after a later one, so order breaks |
-| DLQ | Side queue for a poison pill that keeps failing, so the main stream moves on |
-| Partition / offset | One ordered append-only shard; the integer position in it |
-| Consumer group | Each partition goes to one consumer in the group; other groups read independently |
-| Head-of-line blocking | One slow record stalls everything behind it in the same partition |
-| At-most-once / at-least-once / exactly-once | Commit first and lose records on a crash / process first and repeat them / make the effect count once |
-| Dual write | App writes two stores itself; partial failure and reordering leave them different |
-| CDC / Outbox | Stream the database's commit log; write events in the same transaction as the data |
-| Log compaction / tombstone | Keep the latest record per key; a `null` record marks a delete |
-| Event sourcing | Immutable intent events are the record; state is their replay |
-| Event time / processing time | When it happened at the source / when the worker saw it |
-| Watermark / straggler | "Nothing older than `t` is coming" / an event that arrives after it |
-| Tumbling / hopping / sliding / session | Fixed disjoint / fixed overlapping / within `Δ` of each other / closed by an inactivity gap |
-| Effectively-once | At-least-once replay plus idempotent writes, so the visible result counts once |
-
-**Rules of thumb**
-
-- Use a log-based broker when order and replay matter, and a queue for unordered task work.
-- Never dual-write from application code: write once to the system of record or an outbox and stream the changes out.
-- Group by event time with a watermark, and choose a straggler policy (drop and count, or retract) before launch.
-- A group never uses more consumers than partitions, so size the partition count first.
-- Checkpoints and Kafka transactions protect state inside the pipeline; for an outside sink, store the offset or a version key so a repeat is ignored.
-
-## Check yourself
-
-1. Why does a broker that promises queue order still deliver `[m4, m3]`? ([Why message queues scramble your order](#1-why-message-queues-scramble-your-order))
-2. Why can one partition give per-user order while a topic cannot give global order, and why does a 30-consumer group on 12 partitions not run faster? ([Consumer groups and offsets](#consumer-groups-and-offsets))
-3. Which three problems of `updated_at` polling disappeared when Shopify read the binlog? ([A real case](#a-real-case-shopify-stops-polling-and-reads-the-binlog))
-4. How does the Outbox pattern avoid both the dual write and a leaked schema? ([Debezium, the Outbox pattern, and log compaction](#debezium-the-outbox-pattern-and-log-compaction))
-5. Why does a processing-time chart dip to zero and then spike during a consumer pause, while event time stays flat? ([Reasoning about time and windows](#5-reasoning-about-time-and-windows))
-6. Why are checkpoints and microbatches not enough to stop a duplicate write into PostgreSQL, and how does storing the offset fix it? ([Fault tolerance](#fault-tolerance-checkpoints-barriers-and-idempotent-sinks))
+1. A queue broker deletes a message after the ACK, so a retry can reorder messages and a poison pill needs a dead-letter queue; under overload, apply backpressure rather than drop or buffer without limit.
+2. A log-based broker keeps records per partition under an increasing offset, so reading deletes nothing; consumer groups read independently, and a group never uses more consumers than partitions.
+3. Commit the offset first and a crash loses records (at-most-once); process first and a crash repeats them (at-least-once); exactly-once needs the effect itself to count once.
+4. Never dual-write from application code: write once to the system of record or an outbox, and stream the commit log (CDC) to every derived store.
+5. Compact the CDC topic to keep the latest record per key (a `null` tombstone marks a delete), and use event sourcing when the reason for a change must be a fact.
+6. Pick the stream workload by the question: event patterns (CEP), rolling analytics, search on streams, or a live SQL view that does work proportional to the delta.
+7. Group by event time with a watermark, choose a window shape (tumbling, hopping, sliding, session), and decide the straggler policy (drop and count, or retract) before launch.
+8. Joins keep local state; checkpoints and Kafka transactions protect it inside the pipeline, and an outside sink needs an idempotent write with a stored offset or version key plus a fencing token.
 
 ## Asked in interviews
 
@@ -490,41 +515,14 @@ Kafka thêm hai công cụ. Idempotent producer gắn cho mỗi batch một prod
 
 ## Cần nhớ
 
-| Ý | Một dòng |
-|---|---|
-| Backpressure | Ép producer chậm lại thay vì vứt tin hay đệm vô hạn |
-| Load balancing / fan-out | Mỗi tin cho một consumer, hoặc mọi bên đăng ký đều nhận mọi tin |
-| Redelivery reordering | Tin của worker đã sập được thử lại sau tin đến sau, nên thứ tự vỡ |
-| DLQ | Hàng đợi phụ cho tin độc cứ lỗi mãi, để luồng chính đi tiếp |
-| Partition / offset | Một mảnh chỉ nối thêm có thứ tự; vị trí số nguyên trong đó |
-| Consumer group | Mỗi partition giao cho một consumer trong nhóm; các nhóm khác đọc độc lập |
-| Head-of-line blocking | Một bản ghi chậm làm kẹt mọi thứ sau nó trong cùng partition |
-| At-most-once / at-least-once / exactly-once | Commit trước thì mất bản ghi khi sập / xử lý trước thì lặp lại chúng / làm tác dụng chỉ tính một lần |
-| Dual write | Ứng dụng tự ghi hai kho; lỗi một phần và đảo thứ tự làm hai kho lệch nhau |
-| CDC / Outbox | Phát commit log của database; ghi sự kiện cùng transaction với dữ liệu |
-| Log compaction / tombstone | Giữ bản ghi mới nhất cho mỗi khoá; bản ghi `null` đánh dấu một lần xoá |
-| Event sourcing | Sự kiện ý định bất biến là bản gốc; trạng thái là kết quả phát lại chúng |
-| Event time / processing time | Lúc nó xảy ra ở nguồn / lúc worker thấy nó |
-| Watermark / straggler | "Không còn gì cũ hơn `t` sẽ tới" / sự kiện đến sau đó |
-| Tumbling / hopping / sliding / session | Cố định rời nhau / cố định chồng nhau / cách nhau trong `Δ` / đóng bởi khoảng nghỉ |
-| Effectively-once | Phát lại at-least-once cộng ghi idempotent, để kết quả nhìn thấy được chỉ đếm một lần |
-
-**Quy tắc ngón tay cái**
-
-- Dùng broker dạng log khi thứ tự và phát lại quan trọng, dùng queue cho việc không cần thứ tự.
-- Không bao giờ dual write từ code ứng dụng: ghi một lần vào hệ thống gốc hoặc outbox rồi phát thay đổi ra ngoài.
-- Gom theo event time với watermark, và chọn chính sách cho straggler (bỏ và đếm, hoặc thu hồi) trước khi chạy thật.
-- Một nhóm không bao giờ dùng nhiều consumer hơn số partition, nên tính số partition trước.
-- Checkpoint và transaction Kafka bảo vệ trạng thái trong pipeline; với sink bên ngoài, lưu offset hoặc khoá phiên bản để lần lặp bị bỏ qua.
-
-## Tự ôn
-
-1. Vì sao một broker hứa giữ thứ tự hàng đợi vẫn giao `[m4, m3]`? ([Vì sao hàng đợi tin nhắn làm đảo thứ tự](#1-vì-sao-hàng-đợi-tin-nhắn-làm-đảo-thứ-tự))
-2. Vì sao một partition cho thứ tự theo người dùng còn cả topic thì không có thứ tự toàn cục, và vì sao nhóm 30 consumer trên 12 partition không chạy nhanh hơn? ([Consumer group và offset](#consumer-group-và-offset))
-3. Ba vấn đề nào của polling `updated_at` biến mất khi Shopify đọc binlog? ([Ca thực tế](#ca-thực-tế-shopify-bỏ-polling-chuyển-sang-đọc-binlog))
-4. Outbox pattern tránh cả dual write lẫn lộ schema bằng cách nào? ([Debezium, Outbox pattern và log compaction](#debezium-outbox-pattern-và-log-compaction))
-5. Vì sao biểu đồ processing time tụt về không rồi vọt lên trong lúc consumer tạm dừng, còn event time vẫn phẳng? ([Bài toán thời gian và các loại cửa sổ](#5-bài-toán-thời-gian-và-các-loại-cửa-sổ))
-6. Vì sao checkpoint và microbatch chưa đủ để chặn một lần ghi trùng vào PostgreSQL, và lưu offset sửa nó ra sao? ([Chịu lỗi](#chịu-lỗi-checkpoint-barrier-và-sink-idempotent))
+1. Queue broker xoá tin sau ACK, nên retry có thể đảo thứ tự và tin độc cần dead-letter queue; khi quá tải thì dùng backpressure thay vì vứt tin hay đệm vô hạn.
+2. Broker dạng log giữ bản ghi theo từng partition với offset tăng dần, nên đọc không xoá gì; các consumer group đọc độc lập, và một nhóm không bao giờ dùng nhiều consumer hơn số partition.
+3. Commit offset trước thì sập sẽ mất bản ghi (at-most-once); xử lý trước thì sập sẽ lặp bản ghi (at-least-once); exactly-once cần chính tác dụng chỉ được tính một lần.
+4. Không bao giờ dual write từ code ứng dụng: ghi một lần vào hệ thống gốc hoặc outbox, rồi phát commit log (CDC) tới mọi kho dẫn xuất.
+5. Compaction topic CDC để giữ bản ghi mới nhất cho mỗi khoá (tombstone `null` đánh dấu một lần xoá), và dùng event sourcing khi lý do của một thay đổi phải là một sự thật được lưu.
+6. Chọn khối lượng công việc stream theo câu hỏi cần trả lời: mẫu sự kiện (CEP), phân tích trượt, tìm kiếm trên stream, hoặc view SQL chạy liên tục làm việc tỉ lệ với phần thay đổi.
+7. Gom theo event time với watermark, chọn hình dạng cửa sổ (tumbling, hopping, sliding, session), và quyết định chính sách cho straggler (bỏ và đếm, hoặc thu hồi) trước khi chạy thật.
+8. Join giữ trạng thái cục bộ; checkpoint và transaction Kafka bảo vệ nó bên trong pipeline, còn sink bên ngoài cần lần ghi idempotent với offset hoặc khoá phiên bản đã lưu cộng fencing token.
 
 ## Câu hỏi phỏng vấn
 
