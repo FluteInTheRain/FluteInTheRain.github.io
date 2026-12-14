@@ -71,9 +71,13 @@ post.
 | 11 | `backend-performance-p99` | Averages hide the slow 1% | percentiles, load test, `pprof` on a live service, pool/timeout tuning, N+1 and cache fixes measured |
 | 12 | `backend-production-deploy` | A service is a process someone else will restart | 12-factor config, Docker multi-stage build, health/readiness, graceful shutdown, K8s manifests, zero-downtime rollout |
 
-Slugs are kept where the topic is the same; `backend-async-concurrency-workers` becomes
-`backend-concurrency-in-a-service` (new URL, redirect at cutover). Acts: foundations 1–3 / building 4–7 /
-operating 8–12 (act names and blurbs are the builder's call).
+**Slugs (amended 2026-12-14):** the Python posts are live under `backend-<topic>`, so the new posts cannot reuse those
+slugs while both exist. New slugs are `backend-go-<topic>` (for example `backend-go-http-request-lifecycle`; post 7 is
+`backend-go-concurrency-in-a-service`). The slug column above shows the old Python slug for orientation. At cutover each
+old `backend-<topic>` URL redirects to its `backend-go-<topic>` successor, so inbound links survive.
+
+**Levels (Khang, 2026-12-14):** keep all 12 posts. The series page marks 1–8 "needed for junior" and 9–12 "for
+mid-level". Acts: foundations 1–3 / building 4–7 / operating 8–12 (act names and blurbs are the builder's call).
 
 ### Concept ledger (term → owning post)
 
@@ -113,8 +117,10 @@ The builder completes the ledger from the actual drafts before writing and keeps
 - **Interview framing**: sections end with an English interview line. Post 12 has no separate mock-interview post;
   each post's `Asked in interviews` carries the interview load (the Go series has a mock-interview post 13; the
   backend series does not add one now, a possible later addition).
-- **Length**: prose per post 4,000–6,500 words (EN + VI, code excluded), counted by a copy of
-  `scripts/go/prose-words.ts`. Soft cap; "nothing lost" wins.
+- **Length (Khang, 2026-12-14: short, tight, easy to memorise):** prose per post 2,500–3,500 words EN + VI together
+  (about 1,250–1,750 per language, code excluded), checked with the existing `scripts/go/prose-words.ts --min 2500
+  --max 3500` (no copy). 6–8 numbered sections. Short on purpose: one idea per section, one interview line each.
+  Depth that the Python post had and a junior interview does not ask for is cut, not carried over.
 - **Figures** about 1 per 200–250 words of prose (code and terminal do not count), on-page SVG with site tokens,
   `BeG<NN><Name>.astro` naming (new prefix so the Python `BeP*` figures can be deleted cleanly), icons only via
   `DiagramIcon`. Light and dark both correct.
@@ -134,7 +140,7 @@ ask for), stdlib only (purest, but no framework knowledge for interviews).
 ## Order of work
 
 1. Plan file `docs/superpowers/plans/2026-12-14-backend-go-ladder.md` (English, checkbox steps) with the full ledger.
-2. Tooling: `demo-go/` skeleton + `docker-compose.yml`, `scripts/backend/ladder.ts` (+ test), `prose-words` copy,
+2. Tooling: `demo-go/` skeleton + `docker-compose.yml`, `scripts/backend/ladder.ts` (+ test), `prose-words` reused,
    quiz domain entries for the 12 new slugs (`'interview'`), draft `series.ts` entry (not wired live).
 3. **Pilot post 1** on its own branch from an integration branch `feat/backend-go`. Khang reviews voice on the local
    dev server. After approval the shape is frozen.
@@ -150,7 +156,7 @@ ask for), stdlib only (purest, but no framework knowledge for interviews).
 
 ## Risks
 
-- **Size**: roughly 12 × 5,000 words EN+VI plus 300 quiz questions plus ~60 figures. Several days of agent work.
+- **Size**: roughly 12 × 3,000 words EN+VI plus 300 quiz questions plus ~60 figures. Delivered in waves of 3 posts (Khang, 2026-12-14); pilot post 1 first.
   Mitigation: pilot first, waves, scripts do the mechanical checks.
 - **Old-content loss**: the Python posts hold real cases and measurements. Reviewer diffs each new post against its
   Python predecessor's headings, cases and numbers.
