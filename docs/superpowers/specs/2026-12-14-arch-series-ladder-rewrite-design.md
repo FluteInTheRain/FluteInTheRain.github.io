@@ -1,6 +1,6 @@
 # Software Architecture series as a ladder: each post rests on the one before
 
-Date: 2026-12-14. Status: **pilot (post 1) approved by Khang 2026-12-14; this document waits for Khang's review.**
+Date: 2026-12-14. Status: **implemented on branch `feat/arch-ladder` (all 21 posts), PR open, waiting for Khang to merge.**
 Follows the shape of `2026-12-14-go-series-ladder-rewrite-design.md` (Go ladder). Everything in
 `2026-12-01-software-architecture-series-design.md`, `2026-12-04-arch-quiz-applied-design.md` and the 5-set quiz standard
 still holds unless this document changes it.
