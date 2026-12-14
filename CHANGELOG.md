@@ -4,6 +4,15 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-14 — DDIA: viết lại 14 bài thành bậc thang (bài sau đứng trên bài trước)
+
+- **Đã làm (nhánh `feat/ddia-ladder`, spec `docs/superpowers/specs/2026-12-14-ddia-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-14-ddia-series-ladder-rewrite.md`):** cả 14 bài theo khuôn "chương bậc thang" như Go và Architecture: mục đánh số, câu đầu mỗi mục nối với mục trước, cuối mỗi mục một câu phỏng vấn tiếng Anh (cả EN và VI), `Cần nhớ` là danh sách 5–8 ý, giữ 5 `InterviewQ`, bỏ `Tự ôn`, bảng Remember, Rules of thumb, TL;DR. Giữ nguyên thứ tự sách và URL (không dời bài nào). Mỗi ý có thêm vì sao có, giúp gì, dùng thế nào, chữ thường trước thuật ngữ sau. Idempotence / exactly-once do bài 8 sở hữu, các bài khác chỉ nhắc một mệnh đề và link về. `builds` và pitch trong `src/data/series.ts` khớp thứ tự.
+- **Công cụ:** `scripts/ddia/ladder.ts` (+ test) kiểm khái niệm dùng trước khi dạy và EN/VI ngang nhau (`node scripts/ddia/ladder.ts <slug>|--all [--strict]`). Các dòng "early" còn lại là mệnh đề một câu hoặc slug trong link, không phải lỗi.
+- **Độ dài:** giữ gần nguyên theo lựa chọn A của Khang (±10%): tổng 93.007 → 100.848 từ (+8,4%). Bài 5 (+10,0%), bài 14 (+10,1%) sát trần; bài 6 dài nhất, 10.063 từ.
+- **Quiz:** giữ 40 câu / 8 bộ mỗi bài. Chỉ đổi anchor `reread` ở bài 2, 3, 8; sửa chữ một câu (bài 2, s03q5, bỏ từ "idempotent" vì là thuật ngữ bài 8). Nhiều câu cần suy luận hoặc công thức nằm trong đề chứ không có trong bài; danh sách theo từng bài nằm trong báo cáo `post-NN-report.md` của lần chạy.
+- **Ai quyết:** Khang chốt "làm tương tự Arch", chọn giữ độ dài (A), bỏ đoạn mở nêu ý gốc, nâng lên 3 bài song song mỗi đợt và bỏ bước reviewer (Khang tự review). AI chọn giữ thứ tự sách sau audit (dời bài 9 lên trước bài 6 tạo 31 chỗ dùng sớm).
+- **Chưa chốt:** chưa ai đọc độc lập các bài 2–14 (không reviewer), chưa xem hình/demo bằng mắt; câu quiz không trả lời được chỉ từ bài; bài 6 dài hơn mục tiêu 8.000–9.000 từ.
+
 ## 2026-12-14 — Software Architecture: viết lại 21 bài thành bậc thang (bài sau đứng trên bài trước)
 
 - **Đã làm (nhánh `feat/arch-ladder`, spec `docs/superpowers/specs/2026-12-14-arch-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-14-arch-series-ladder-rewrite.md`):** cả 21 bài `arch-*` viết lại theo khuôn "chương bậc thang" của series Go: đoạn mở nêu ý gốc và bài nó dựa vào, mục đánh số mở bằng câu nối, mỗi mục kết bằng một câu phỏng vấn tiếng Anh, `Cần nhớ` là danh sách 5–8 ý, giữ 5 `<InterviewQ>`; bỏ `Tự ôn`, các hộp `<Concepts>` và TL;DR. Chỉ đổi **một thứ tự**: Fitness functions từ bài 5 xuống bài 7 (sau Quantum 5, Components 6); bài 8–21 giữ số. Tổng chữ (EN+VI) 149.893 → 119.823 (-20,1%); từng bài -13% đến -23%. Quiz giữ 25 câu / 5 bộ, chỉ đổi `reread.anchor` sang slug mục đánh số, vài câu sửa chữ khi bài đã bỏ ý mà câu dựa vào (bài 4), và khôi phục mệnh đề bài còn thiếu khi reviewer thấy đáp án mất chỗ dựa (bài 6, 8, 17, 19).
