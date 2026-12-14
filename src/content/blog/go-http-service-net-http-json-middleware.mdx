@@ -46,11 +46,11 @@ import heroSorter from '../../assets/blog/go-http-service-net-http-json-middlewa
 
 <Figure src={heroSorter} alt="A British Post Office high-speed letter sorting machine on display at The Postal Museum" caption="Every letter goes through the same machine in the same order, and the machine never needs to know what the letter says. A middleware chain gives every HTTP request the same treatment before your handler sees it. This is a Post Office high-speed letter sorting machine (153-box version)." sourceTitle="Wikimedia Commons: BLW High Speed Sorting Machine (Mike Peel, CC BY-SA 2.0 UK), from The Postal Museum collection" sourceUrl="https://commons.wikimedia.org/wiki/File:BLW_High_Speed_Sorting_Machine..jpg" />
 
-An HTTP service is where small Go defaults turn into outages, so interviewers like it. Each section below is one question: a short answer, a small program, then the trap. The running example is a todo API with `getTodo` and `createTodo` handlers and a mutex-guarded store (the pattern from [the mutex post](/blog/go-context-timeouts-mutexes/)). Every program and output here was run on Go 1.27.1.
+This chapter starts from one idea: **a handler is a function that gets a request and writes a response**. Everything else in an HTTP service is built around that function. Something must route each request to the right handler, the handler reads and writes JSON, and it has to stop when it fails. Layers wrap handlers, timeouts and a graceful shutdown keep the server healthy, and the service also calls others, logs, handles time, uses a database and is tested. Each section builds on the one before it and ends with the sentence you can say in an interview. The running example is a todo API with `getTodo` and `createTodo` handlers and a mutex-guarded store (the pattern from [the mutex post](/blog/go-context-timeouts-mutexes/)). Every program and output here was run on Go 1.27.1.
 
-## How do you route requests with ServeMux?
+## 1. Handlers and routing with ServeMux
 
-**Short answer.** A `ServeMux` is a table from patterns to handlers. Since Go 1.22 a pattern can start with a method and contain named wildcards, and the handler reads a wildcard with `r.PathValue`. Build your own mux with `http.NewServeMux()`.
+A handler is a function with the signature `func(w http.ResponseWriter, r *http.Request)`: it reads the request `r` and writes the response to `w`. A server has many handlers, so something must choose one for each request. That is a `ServeMux`, a table from patterns to handlers. Since Go 1.22 a pattern can start with a method and contain named wildcards, and the handler reads a wildcard with `r.PathValue`. Build your own mux with `http.NewServeMux()`.
 
 ```go
 mux := http.NewServeMux()
@@ -70,7 +70,7 @@ func (s *server) getTodo(w http.ResponseWriter, r *http.Request) {
 
 <GoP10Mux />
 
-The rules that get asked: the path is matched first, then the method. A path that matches with the wrong method gets `405 Method Not Allowed` and an `Allow` header from the mux itself, and your handlers never run. `GET` also matches `HEAD`. When two patterns both match, the more specific one wins, so `GET /todos/latest` and `GET /todos/{id}` can live side by side. A pattern ending in `/` matches the whole subtree, and `{$}` matches only the exact path (`GET /{$}` is the home page).
+The rules that get asked: the path is matched first, then the method. A path that matches with the wrong method gets `405 Method Not Allowed` and an `Allow` header from the mux itself, and your handlers never run. `GET` also matches `HEAD`. When two patterns both match, the more specific one wins, so `GET /todos/latest` and `GET /todos/{id}` can live side by side. A pattern ending in `/` matches the whole subtree, and `{$}` matches only the exact path (`GET /{$}` is the home page). A wildcard written `{name...}` swallows the rest of the path, so `GET /files/{name...}` gives `a/b/c.txt` for `/files/a/b/c.txt`. Two patterns that both match some path, with neither more specific, make registration panic: `GET /a/{x}/b` and `GET /a/c/{y}` both match `/a/c/b`.
 
 <TerminalOutput command="curl -i -X DELETE localhost:8091/todos" label="Go 1.27.1 · darwin/arm64" caption="First lines of the answer. The 405 body is plain text, not your JSON error shape.">
 ```text
@@ -79,11 +79,13 @@ Allow: GET, HEAD, POST
 ```
 </TerminalOutput>
 
-**The trap.** `http.DefaultServeMux` is global, and any imported package can register routes on it (`net/http/pprof` does). A mux you create has only the routes you wrote.
+**The trap.** `http.DefaultServeMux` is global, and any imported package can register routes on it (the standard package that adds debugging endpoints does). A mux you create has only the routes you wrote.
 
-## How do you read and write JSON in a handler?
+> **Say it in an interview:** A `ServeMux` maps patterns like `GET /todos/{id}` to handlers: the path is matched first, then the method, the most specific pattern wins, and a wrong method gets a 405.
 
-**Short answer.** Decode the body, validate, do the work, write one JSON answer. Cap the body with `http.MaxBytesReader`, decode with a `json.Decoder`, and call `DisallowUnknownFields` if a misspelled key should be an error.
+## 2. Reading and writing JSON
+
+Routing picks the handler, so now the handler has to do its job. Most APIs speak JSON, and the steps are always the same: decode the body, validate it, do the work, write one JSON answer. Cap the body with `http.MaxBytesReader`, decode with a `json.Decoder`, and call `DisallowUnknownFields` if a misspelled key should be an error.
 
 ```go
 func (s *server) createTodo(w http.ResponseWriter, r *http.Request) {
@@ -117,9 +119,11 @@ The usual status rule: a body that cannot be read (bad JSON, unknown key, too la
 
 **The trap.** In `writeJSON` the order is headers, then `WriteHeader`, then the body. After `WriteHeader` the status line is gone, so an encoding error can only be logged, not turned into a `500`. Setting a header after writing the body does nothing.
 
-## What are the common encoding/json traps?
+> **Say it in an interview:** Cap the body with `MaxBytesReader`, decode with a `Decoder`, validate, then answer once: 400 when the body cannot be read, 422 when it breaks a rule.
 
-**Short answer.** Tags choose the key; `omitempty` leaves out zero values; a nil slice encodes as `null` while an empty one encodes as `[]`; unknown keys are ignored unless you ask otherwise; numbers decoded into `any` are `float64`. One program shows them all:
+## 3. Traps in encoding/json
+
+The decoder and encoder in that handler follow rules that are easy to forget. Tags choose the key; `omitempty` leaves out zero values; a nil slice encodes as `null` while an empty one encodes as `[]`; unknown keys are ignored unless you ask otherwise; numbers decoded into `any` are `float64`. One program shows them all:
 
 ```go
 type Item struct {
@@ -154,7 +158,7 @@ fmt.Printf("%v (%T)\n", m["id"], m["id"])
 ```
 </TerminalOutput>
 
-Key matching on decode ignores case, and the unknown `color` was dropped without a word. A `float64` holds whole numbers exactly only up to 2^53, so a big database ID decoded into `any` is rounded. Decode into a struct field of type `int64`, or call `UseNumber()` on the decoder.
+Key matching on decode ignores case, and the unknown `color` was dropped without a word. A `float64` holds whole numbers exactly only up to 2^53, so a big database ID decoded into `any` is rounded. Decode into a struct field of type `int64`, or call `UseNumber()` on the decoder. The reverse also bites: `{"qty": 3.0}` into an `int` field fails with `cannot unmarshal number 3.0 into Go struct field .qty of type int`, so the handler answers 400.
 
 **The trap that surprises people.** Embedding `time.Time` in a struct promotes its `MarshalJSON` method to your struct, so the whole struct encodes as a bare timestamp and the other fields vanish. Give the time a name:
 
@@ -173,9 +177,11 @@ type Fixed struct {
 
 For the first one the output is `"2026-11-23T09:30:00Z"`; for `Fixed` it is `{"id":7,"title":"write post","at":"2026-11-23T09:30:00Z"}`.
 
-## Does http.Error stop the handler?
+> **Say it in an interview:** A nil slice encodes as `null`, `omitempty` does not hide a struct, numbers decoded into `any` are `float64`, and an embedded `time.Time` takes over the whole struct's JSON.
 
-**Short answer.** No. `http.Error` writes a status and a text body and returns; your function keeps running, and anything it writes next is appended to the same response. Put `return` after every `http.Error` and every `writeError`.
+## 4. http.Error does not stop the handler
+
+Look again at the handler in section 2: every error path ends with `return`, and that is not decoration. `http.Error` writes a status and a text body and then returns like any other function, so your handler keeps running, and anything it writes next is appended to the same response. Put `return` after every `http.Error` and every `writeError`.
 
 ```go
 id, err := strconv.Atoi(r.PathValue("id"))
@@ -201,9 +207,11 @@ body "id must be a number\ntodo not found\n"
 
 **The trap.** The client sees a clean `400`, so the bug hides in a test that only checks the status. In a bigger handler the code after the missing `return` might write to a database.
 
-## What is middleware, and does the order matter?
+> **Say it in an interview:** `http.Error` writes the error but does not stop the handler, so put `return` after every `http.Error` and every `writeError`.
 
-**Short answer.** A middleware is a function that takes an `http.Handler` and returns an `http.Handler`: it does something, calls the next handler, and may do something after. `http.HandlerFunc` turns a plain function into a `Handler`, so each layer is a closure that remembers `next`.
+## 5. Middleware and order
+
+Some work is the same for every route: giving each request an ID, logging it, turning a panic into a `500`. Copying that into each handler is noise, so a middleware wraps the handler instead. It is a function that takes an `http.Handler` and returns an `http.Handler`: it does something, calls the next handler, and may do something after. `http.HandlerFunc` turns a plain function into a `Handler`, so each layer is a closure that remembers `next`.
 
 ```go
 type middleware func(http.Handler) http.Handler
@@ -253,9 +261,11 @@ func (s *server) logging(next http.Handler) http.Handler {
 
 **The traps.** `recoverPanic` covers only the handler's own goroutine; a panic in a goroutine the handler started ends the whole program. A wrapper like `statusRecorder` hides optional interfaces of the real writer (such as `http.Flusher`), so streaming can silently break. Requests are not edited in place: `r.WithContext(ctx)` returns a copy.
 
-## What does r.Context() give you?
+> **Say it in an interview:** A middleware is `func(http.Handler) http.Handler` and the first one in the chain is the outermost, so put the request ID first and panic recovery innermost.
 
-**Short answer.** The request's context. It is cancelled when the client disconnects or when the handler returns, so pass it to every database query and outgoing call, and slow work stops when nobody is waiting. Middleware attaches values to it (a request ID) with `context.WithValue`, using your own key type so packages cannot collide.
+## 6. The request context, r.Context()
+
+A middleware can hand data down to the handler through the request itself, and the request carries one more thing: its context. `r.Context()` is cancelled when the client disconnects or when the handler returns, so pass it to every database query and outgoing call, and slow work stops when nobody is waiting. Middleware attaches values to it (a request ID) with `context.WithValue`, using your own key type so packages cannot collide.
 
 **The trap: goroutines that outlive the request.** A goroutine started in a handler and tied to `r.Context()` sees it cancelled as soon as the handler returns. If the work must continue (sending an email after a `202`), detach with `context.WithoutCancel`, which keeps the values and drops the cancellation, and give that goroutine its own timeout and a way to be stopped.
 
@@ -277,9 +287,11 @@ request ctx: context canceled | detached: <nil>
 
 Never touch `w` from a goroutine after the handler returns: it is no longer valid.
 
-## Which http.Server timeouts do you set?
+> **Say it in an interview:** `r.Context()` is cancelled when the client leaves or the handler returns, so pass it to every slow call, and detach with `context.WithoutCancel` for work that must outlive the request.
 
-**Short answer.** All of them. `http.ListenAndServe(addr, h)` builds a server with every timeout at zero and no way to change that, so a client that sends its headers one byte at a time, or never finishes them, keeps a goroutine and a socket for as long as it likes. Cloudflare's timeout guide warns that such clients "might leak file descriptors". Build the `http.Server` yourself:
+## 7. Server timeouts
+
+A request context only helps once a request has arrived. A client that never finishes sending its request still holds a goroutine and a socket, so the server needs limits of its own. `http.ListenAndServe(addr, h)` builds a server with every timeout at zero and no way to change that, so a client that sends its headers one byte at a time, or never finishes them, keeps them for as long as it likes. Cloudflare's timeout guide warns that such clients "might leak file descriptors". Build the `http.Server` yourself and set all four timeouts:
 
 ```go
 srv := &http.Server{
@@ -312,9 +324,11 @@ ReadHeaderTimeout 1s: after 1s: EOF
 
 **The trap.** The numbers fit a small JSON API. A handler that streams a large download needs a bigger `WriteTimeout`, and `WriteTimeout` makes writes fail once the limit has passed even while the handler still runs, so keep handlers short or pass `r.Context()` to slow work.
 
-## Why is http.DefaultClient dangerous, and what do you use instead?
+> **Say it in an interview:** `http.ListenAndServe` has every timeout at zero, so build your own `http.Server` and set at least `ReadHeaderTimeout`.
 
-**Short answer.** `http.DefaultClient` is `&Client{}`: its `Timeout` is 0, which means no timeout, and `http.Get`, `Head` and `Post` use it. One upstream that accepts the request and never answers pins your goroutine for ever.
+## 8. The client side: http.DefaultClient
+
+Your service is also a client of other services, and the standard client has the timeout problem in reverse. `http.DefaultClient` is `&Client{}`: its `Timeout` is 0, which means no timeout, and `http.Get`, `Head` and `Post` use it. One upstream that accepts the request and never answers pins your goroutine for ever.
 
 <TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Against a server that sleeps 3 seconds. http.Get was still waiting after 1 second; a client with Timeout 500ms gave up on time. The port in the error changes per run.">
 ```text
@@ -342,9 +356,11 @@ client := &http.Client{
 
 **The trap.** A timeout set per call, with a `context` (`http.NewRequestWithContext`), is still needed for calls that must give up sooner than the client default. `Transport.MaxIdleConnsPerHost` defaults to 2: at a high rate to one host, most connections are closed and opened again, so raise it to the number of parallel calls you make.
 
-## Why close and drain resp.Body?
+> **Say it in an interview:** `http.DefaultClient` has no timeout, so build one shared `http.Client` with a `Timeout` and a `Transport`.
 
-**Short answer.** Every successful `Get` returns a `resp` whose `Body` you must close, or the connection is never released. Closing is not quite enough: the client puts a connection back in its idle pool for reuse (keep-alive) only when the whole body was read. Close early and the connection is thrown away, and the next request pays for a new TCP connection and TLS handshake.
+## 9. Closing and draining resp.Body
+
+A client with a timeout still has one duty left: the response. Every successful `Get` returns a `resp` whose `Body` you must close, or the connection is never released. Closing is not quite enough: the client puts a connection back in its idle pool for reuse (keep-alive) only when the whole body was read. Close early and the connection is thrown away, and the next request pays for a new TCP connection and TLS handshake.
 
 ```go
 resp, err := client.Get(url)
@@ -370,9 +386,11 @@ drain=true : 5 requests used 1 connection(s)
 
 **The traps.** Put the `defer` after the error check: when `err` is not `nil`, `resp` is `nil`, and `resp.Body.Close()` would panic. A non-2xx status is not an error, so the body must be closed for a `404` too. The same pattern holds for anything that holds an OS resource: `defer rows.Close()` for `sql.Rows`, `defer f.Close()` for files (check the error from `Close` on files you write).
 
-## How do you shut a server down gracefully?
+> **Say it in an interview:** Put `defer resp.Body.Close()` after the error check and read the body to the end, or the connection is not reused.
 
-**Short answer.** On SIGTERM (what Docker and Kubernetes send), stop accepting connections, let running requests finish, then exit. `Server.Shutdown(ctx)` does that, and the context sets the deadline: if requests take longer, `Shutdown` returns an error instead of waiting for ever.
+## 10. Graceful shutdown
+
+The server and the client are now safe while they run; the last moment is stopping. A deploy sends SIGTERM (what Docker and Kubernetes send), and killing the process then cuts requests in half. The goal is to stop accepting connections, let running requests finish, then exit. `Server.Shutdown(ctx)` does that, and the context sets the deadline: if requests take longer, `Shutdown` returns an error instead of waiting for ever.
 
 ```go
 ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -407,9 +425,11 @@ new request after Shutdown fails: true
 
 **The traps.** `ListenAndServe` returns `http.ErrServerClosed` right after `Shutdown` is called, so treat that error as success, or you log a failure on every clean stop. `Shutdown` does not wait for hijacked connections such as WebSockets. Calling `os.Exit` in `main` skips deferred calls, so keep the work in a `run() error` function and let `main` only print the error and exit.
 
-## How do you log with log/slog?
+> **Say it in an interview:** Catch SIGTERM, call `Server.Shutdown(ctx)` with a deadline, and treat `http.ErrServerClosed` as success, not failure.
 
-**Short answer.** `log/slog` (standard library since Go 1.21) writes structured logs: a message plus key-value pairs. A JSON handler makes each line an object a log system can filter by field. `With` attaches pairs to every line of a logger, and `slog.Group` nests them.
+## 11. Logging with log/slog
+
+A server that runs for weeks needs a record of what it did. `log/slog` (standard library since Go 1.21) writes structured logs: a message plus key-value pairs. A JSON handler makes each line an object a log system can filter by field. `With` attaches pairs to every line of a logger, and `slog.Group` nests them.
 
 ```go
 base := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -431,24 +451,28 @@ log.Info("request", slog.Group("http", "method", "GET", "status", 200))
 
 **The trap.** The pairs are loosely typed, so a key without a value is a bug the compiler cannot see; `go vet` reports it ("missing a final value"). Inject the logger (a field on `server`) instead of calling a global one in every handler.
 
-## Which time traps hit a service?
+> **Say it in an interview:** `log/slog` writes a message plus key-value pairs; use a JSON handler, attach shared pairs with `With`, and inject the logger.
 
-**Short answer.** Three. A bare number is nanoseconds: `time.Sleep(1000)` sleeps 1 µs, so always write the unit (`5 * time.Second`). `==` on `time.Time` compares the monotonic clock reading too, so use `Equal`, `Before` and `After`; a time that went through JSON has lost its monotonic reading, so `t1 == t2` is false while `t1.Equal(t2)` is true. And `time.After` in a loop used to leak one timer per iteration.
+## 12. Time traps
+
+Logs, timeouts and JSON all carry durations and points in time, and `time` has three traps. A bare number is nanoseconds: `time.Sleep(1000)` sleeps 1 µs, so always write the unit (`5 * time.Second`). `==` on `time.Time` compares the monotonic clock reading too, so use `Equal`, `Before` and `After`; a time that went through JSON has lost its monotonic reading, so `t1 == t2` is false while `t1.Equal(t2)` is true. And `time.After` in a loop used to leak one timer per iteration.
 
 <TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Sleep(1000) returned in under 100 microseconds. The last line is 1,000,000 loops with a one-minute time.After each; on Go 1.22.12 the same loop held about 199 MB.">
 ```text
 1µs 1s
 slept less than 100µs: true
 t1 == t2: false  t1.Equal(t2): true
-live heap: 0.2 MB before, 0.2 MB after 1,000,000 loops
+memory in use: 0.2 MB before, 0.2 MB after 1,000,000 loops
 ```
 </TerminalOutput>
 
-**The trap.** The `time.After` advice is out of date: since Go 1.23 timers nobody refers to are garbage-collected even if they never fired, and the module's `go` line decides which behaviour you get. In older code, create one `time.NewTimer` outside the loop and `Reset` it.
+**The trap.** The `time.After` advice is out of date: since Go 1.23 timers nobody refers to are freed even if they never fired, and the module's `go` line decides which behaviour you get. In older code, create one `time.NewTimer` outside the loop and `Reset` it.
 
-## What should you know about database/sql?
+> **Say it in an interview:** Write the unit on every duration, compare times with `Equal` and not `==`, and know that `time.After` in a loop leaked timers before Go 1.23.
 
-**Short answer.** `*sql.DB` is a pool of connections, not one connection. `sql.Open` checks its arguments and connects to nothing, so it succeeds even when the database is down; call `db.PingContext(ctx)` at start-up to find out. When all `SetMaxOpenConns` connections are taken, the next caller waits in line, and only its `context` can get it out.
+## 13. Talking to a database with database/sql
+
+Most handlers end at a database, and `database/sql` brings a pool and its own ways to hang a service. `*sql.DB` is a pool of connections, not one connection. `sql.Open` checks its arguments and connects to nothing, so it succeeds even when the database is down; call `db.PingContext(ctx)` at start-up to find out. When all `SetMaxOpenConns` connections are taken, the next caller waits in line, and only its `context` can get it out.
 
 <TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Run with a fake driver that only counts opened connections. Two callers held both connections, a third waited and gave up after 200 ms, and after one was released the next caller reused it.">
 ```text
@@ -476,9 +500,11 @@ return out, rows.Err() // Next also returns false when an error stopped the read
 
 **The traps.** An unclosed `sql.Rows` holds a connection like an unread response body, and the pool shrinks by one each time that path runs. `rows.Next()` is false both at the end and after an error, so check `rows.Err()`. `SetMaxOpenConns` defaults to 0 (unlimited), so a burst can open more connections than the database allows; `SetMaxIdleConns` defaults to 2, and `SetConnMaxLifetime` replaces connections a firewall may have dropped quietly.
 
-## How do you test a handler?
+> **Say it in an interview:** `*sql.DB` is a pool: `sql.Open` does not connect, so ping at start-up, close every `Rows`, and check `rows.Err()`.
 
-**Short answer.** A `Handler` is a value with `ServeHTTP`, so a test needs no network. Build a request with `httptest.NewRequest`, a `httptest.NewRecorder` to write into, call `ServeHTTP`, and check `rec.Code` and `rec.Body`. Run the tests through `routes()` so the patterns and middleware are covered too. Use `httptest.NewServer` only when you need a real listener, such as to test a client.
+## 14. Testing a handler and a client
+
+A handler is just a function, so it needs no network to test. A `Handler` is a value with `ServeHTTP`, so a test builds a request with `httptest.NewRequest`, passes an `httptest.NewRecorder` as the writer, calls the handler, and reads `rec.Code` and `rec.Body`. No port, no server. Run table cases through `routes()` so the patterns and middleware are covered too.
 
 ```go
 func TestCreateTodo(t *testing.T) {
@@ -517,33 +543,78 @@ func TestCreateTodo(t *testing.T) {
 ```
 </TerminalOutput>
 
-**The trap.** A recorder skips the real server, so it never shows server timeouts, connection reuse or a closed connection. `-race` turns on the race detector, which matters because every request runs in its own goroutine.
+A client is the other half. To test code that calls an HTTP server, `httptest.NewServer` starts a real server on a free local port, and `srv.URL` is what you point the client at. The recorder fits a handler and the test server fits a client:
+
+```go
+func ping(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Write([]byte("pong"))
+}
+
+func TestPingRecorder(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ping(rec, httptest.NewRequest(http.MethodPost, "/ping", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("status = %d, want 405", rec.Code)
+	}
+}
+
+func TestPingServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(ping))
+	defer srv.Close()
+
+	resp, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "pong" {
+		t.Errorf("body = %q", body)
+	}
+}
+```
+
+**The trap.** Calling the handler directly skips routing and middleware. The mux is what fills `r.PathValue`, so the same request that works through `routes()` fails when sent straight to `getTodo`:
+
+```go
+req := httptest.NewRequest("GET", "/todos/1", nil)
+
+direct := httptest.NewRecorder()
+s.getTodo(direct, req) // no mux: r.PathValue("id") is ""
+t.Logf("direct: %d", direct.Code)
+
+routed := httptest.NewRecorder()
+s.routes().ServeHTTP(routed, req) // the mux matches {id} and runs the chain
+t.Logf("routed: %d", routed.Code)
+```
+
+<TerminalOutput command="go test -v -race -run TestDirect" label="Go 1.27.1 · darwin/arm64" caption="The same GET /todos/1: without the mux the id is empty and Atoi fails.">
+```text
+=== RUN   TestDirect
+    direct_test.go:14: direct: 400
+    direct_test.go:18: routed: 200
+--- PASS: TestDirect (0.00s)
+```
+</TerminalOutput>
+
+If the route or a middleware is what you want to check, send the request through the whole `http.Handler` or use the test server. A recorder also skips the real server, so it never shows server timeouts, connection reuse or a closed connection. Close the test server and every response body, or the test leaks. `-race` turns on the race detector, which matters because every request runs in its own goroutine.
+
+> **Say it in an interview:** Test a handler with `httptest.NewRecorder` through `routes()`, test a client with `httptest.NewServer`, and remember a direct handler call skips routing and middleware.
 
 ## Remember this
 
-| Idea | In one line |
-|---|---|
-| `ServeMux` (1.22) | `"GET /todos/{id}"`; path first, then method; wrong method gives 405 with `Allow`; most specific pattern wins. |
-| JSON body | `MaxBytesReader`, `Decoder`, `DisallowUnknownFields`, then validate; 400 unreadable, 422 breaks a rule. |
-| `encoding/json` | Nil slice is `null`, empty is `[]`; `omitempty` does not hide a struct; numbers in `any` are `float64`. |
-| Embedded `time.Time` | Its `MarshalJSON` is promoted and replaces the struct's JSON; name the field. |
-| `http.Error` | Writes the error and returns; you must `return`. |
-| Middleware | `func(http.Handler) http.Handler`; first in the chain is outermost. |
-| `r.Context()` | Cancelled when the client leaves or the handler returns; detach with `context.WithoutCancel`. |
-| Server timeouts | `ListenAndServe` has none; set `ReadHeaderTimeout` at least. |
-| `http.DefaultClient` | `Timeout` is 0; build one shared client with a timeout. |
-| `resp.Body` | Close it and read it to the end, or the connection is not reused. |
-| `Server.Shutdown` | Stops the listener, waits for running requests, bounded by a context; `ErrServerClosed` is not a failure. |
-| `database/sql` | A pool; `Open` does not connect; close `Rows` and check `rows.Err()`. |
-
-**Rules of thumb**
-
-- Build the `http.Server` and the `http.Client` yourself and set their timeouts.
-- `return` after every `http.Error`; `defer resp.Body.Close()` after the error check.
-- Pass `r.Context()` down to every slow call.
-- A goroutine started in a handler needs its own context and its own exit.
-- Write the unit on every duration; compare times with `Equal`.
-- Test through `routes()` with `httptest`, not handler by handler.
+1. A handler is `func(w, r)`, and a `ServeMux` routes `"GET /todos/{id}"` by path first, then method; a wrong method gets 405 with `Allow`.
+2. For a JSON body use `MaxBytesReader`, `Decoder`, `DisallowUnknownFields`, then validate; 400 means unreadable, 422 means it breaks a rule.
+3. A nil slice is `null` and an empty one is `[]`; `omitempty` does not hide a struct; numbers into `any` are `float64`; an embedded `time.Time` takes over the struct's JSON.
+4. `http.Error` writes and returns, so you must `return`.
+5. A middleware is `func(http.Handler) http.Handler` and the first one is outermost; `r.Context()` ends when the client leaves or the handler returns, and `context.WithoutCancel` detaches.
+6. Build the `http.Server` and the `http.Client` yourself and set their timeouts: `ListenAndServe` and `DefaultClient` have none.
+7. `defer resp.Body.Close()` after the error check and read the body to the end; `Server.Shutdown(ctx)` waits for running requests, and `ErrServerClosed` is not a failure.
+8. Use `slog` pairs, write the unit on every duration, compare times with `Equal`, close `Rows` and check `rows.Err()`, and test through `routes()` with `httptest`.
 
 ## Asked in interviews
 
@@ -583,11 +654,11 @@ func TestCreateTodo(t *testing.T) {
 
 <Figure src={heroSorter} alt="Một máy phân loại thư tốc độ cao của Bưu điện Anh, trưng bày tại The Postal Museum" caption="Lá thư nào cũng qua cùng một cỗ máy, theo cùng một thứ tự, và cỗ máy không cần biết nội dung thư. Chuỗi middleware làm điều tương tự: mọi HTTP request được xử lý giống nhau trước khi tới handler của bạn. Đây là máy phân loại thư tốc độ cao của Bưu điện Anh (bản 153 ngăn)." sourceTitle="Wikimedia Commons: BLW High Speed Sorting Machine (Mike Peel, CC BY-SA 2.0 UK), from The Postal Museum collection" sourceUrl="https://commons.wikimedia.org/wiki/File:BLW_High_Speed_Sorting_Machine..jpg" />
 
-HTTP service là chỗ những mặc định nhỏ của Go biến thành sự cố, nên người phỏng vấn rất thích hỏi. Mỗi mục dưới đây là một câu hỏi: trả lời ngắn, một chương trình nhỏ, rồi cái bẫy. Ví dụ xuyên suốt là một API todo có handler `getTodo`, `createTodo` và một store được mutex bảo vệ (kiểu đã có ở [bài mutex](/blog/go-context-timeouts-mutexes/)). Mọi chương trình và mọi kết quả ở đây đều đã chạy trên Go 1.27.1.
+Chương này bắt đầu từ một ý duy nhất: **handler là một hàm nhận request và ghi ra response**. Mọi thứ còn lại của một HTTP service được dựng quanh hàm đó. Cần có thứ chọn handler cho từng request, handler đọc và ghi JSON, và phải dừng lại khi gặp lỗi. Các lớp bọc quanh handler, timeout và tắt êm giữ cho server khỏe, và service còn gọi service khác, ghi log, xử lý thời gian, dùng database và được test. Mỗi mục dựa trên mục trước và kết thúc bằng câu bạn có thể nói khi phỏng vấn. Ví dụ xuyên suốt là một API todo có handler `getTodo`, `createTodo` và một store được mutex bảo vệ (kiểu đã có ở [bài mutex](/blog/go-context-timeouts-mutexes/)). Mọi chương trình và mọi kết quả ở đây đều đã chạy trên Go 1.27.1.
 
-## Định tuyến request với ServeMux thế nào?
+## 1. Handler và định tuyến với ServeMux
 
-**Trả lời ngắn.** `ServeMux` là bảng từ pattern tới handler. Từ Go 1.22 pattern có thể bắt đầu bằng method và chứa wildcard có tên, handler đọc wildcard bằng `r.PathValue`. Hãy tự tạo mux bằng `http.NewServeMux()`.
+Handler là một hàm có chữ ký `func(w http.ResponseWriter, r *http.Request)`: nó đọc request `r` và ghi response vào `w`. Một server có nhiều handler, nên phải có thứ chọn một cái cho mỗi request. Đó là `ServeMux`, bảng từ pattern tới handler. Từ Go 1.22 pattern có thể bắt đầu bằng method và chứa wildcard có tên, handler đọc wildcard bằng `r.PathValue`. Hãy tự tạo mux bằng `http.NewServeMux()`.
 
 ```go
 mux := http.NewServeMux()
@@ -607,7 +678,7 @@ func (s *server) getTodo(w http.ResponseWriter, r *http.Request) {
 
 <GoP10Mux />
 
-Các luật hay bị hỏi: khớp path trước, rồi mới tới method. Path khớp nhưng sai method thì chính mux trả `405 Method Not Allowed` kèm header `Allow`, handler của bạn không chạy. `GET` cũng khớp `HEAD`. Khi hai pattern cùng khớp, pattern cụ thể hơn thắng, nên `GET /todos/latest` và `GET /todos/{id}` sống cạnh nhau được. Pattern kết thúc bằng `/` khớp cả cây con, còn `{$}` chỉ khớp đúng path đó (`GET /{$}` là trang chủ).
+Các luật hay bị hỏi: khớp path trước, rồi mới tới method. Path khớp nhưng sai method thì chính mux trả `405 Method Not Allowed` kèm header `Allow`, handler của bạn không chạy. `GET` cũng khớp `HEAD`. Khi hai pattern cùng khớp, pattern cụ thể hơn thắng, nên `GET /todos/latest` và `GET /todos/{id}` sống cạnh nhau được. Pattern kết thúc bằng `/` khớp cả cây con, còn `{$}` chỉ khớp đúng path đó (`GET /{$}` là trang chủ). Wildcard viết `{name...}` nuốt phần còn lại của path, nên `GET /files/{name...}` cho `a/b/c.txt` với `/files/a/b/c.txt`. Hai pattern cùng khớp một path nào đó mà không cái nào cụ thể hơn thì việc đăng ký panic: `GET /a/{x}/b` và `GET /a/c/{y}` cùng khớp `/a/c/b`.
 
 <TerminalOutput command="curl -i -X DELETE localhost:8091/todos" label="Go 1.27.1 · darwin/arm64" caption="Những dòng đầu của phản hồi. Body của 405 là chữ thường, không phải dạng lỗi JSON của bạn.">
 ```text
@@ -616,11 +687,13 @@ Allow: GET, HEAD, POST
 ```
 </TerminalOutput>
 
-**Cái bẫy.** `http.DefaultServeMux` là biến toàn cục, package nào được import cũng đăng ký route lên đó được (`net/http/pprof` làm vậy). Mux bạn tự tạo chỉ có các route bạn viết.
+**Cái bẫy.** `http.DefaultServeMux` là biến toàn cục, package nào được import cũng đăng ký route lên đó được (package chuẩn thêm các endpoint gỡ lỗi làm vậy). Mux bạn tự tạo chỉ có các route bạn viết.
 
-## Đọc và ghi JSON trong handler thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** A `ServeMux` maps patterns like `GET /todos/{id}` to handlers: the path is matched first, then the method, the most specific pattern wins, and a wrong method gets a 405.
 
-**Trả lời ngắn.** Giải mã body, kiểm tra, làm việc, ghi một câu trả lời JSON. Chặn kích thước body bằng `http.MaxBytesReader`, giải mã bằng `json.Decoder`, và gọi `DisallowUnknownFields` nếu key viết sai nên là lỗi.
+## 2. Đọc và ghi JSON
+
+Định tuyến chọn được handler, giờ handler phải làm việc của nó. Hầu hết API nói chuyện bằng JSON, và các bước luôn giống nhau: giải mã body, kiểm tra, làm việc, ghi một câu trả lời JSON. Chặn kích thước body bằng `http.MaxBytesReader`, giải mã bằng `json.Decoder`, và gọi `DisallowUnknownFields` nếu key viết sai nên là lỗi.
 
 ```go
 func (s *server) createTodo(w http.ResponseWriter, r *http.Request) {
@@ -654,9 +727,11 @@ Quy tắc mã trạng thái thường dùng: body không đọc được (JSON s
 
 **Cái bẫy.** Trong `writeJSON` thứ tự là header, rồi `WriteHeader`, rồi body. Sau `WriteHeader` dòng trạng thái đã đi mất, nên lỗi khi encode chỉ ghi log được, không đổi được thành `500`. Đặt header sau khi đã ghi body thì không có tác dụng.
 
-## Những bẫy phổ biến của encoding/json là gì?
+> **Điểm cần nhớ khi phỏng vấn:** Cap the body with `MaxBytesReader`, decode with a `Decoder`, validate, then answer once: 400 when the body cannot be read, 422 when it breaks a rule.
 
-**Trả lời ngắn.** Tag chọn tên key; `omitempty` bỏ giá trị zero; slice nil được encode thành `null` còn slice rỗng thành `[]`; key lạ bị bỏ qua trừ khi bạn yêu cầu khác; số giải mã vào `any` là `float64`. Một chương trình cho thấy hết:
+## 3. Các bẫy của encoding/json
+
+Decoder và encoder trong handler đó theo những luật rất dễ quên. Tag chọn tên key; `omitempty` bỏ giá trị zero; slice nil được encode thành `null` còn slice rỗng thành `[]`; key lạ bị bỏ qua trừ khi bạn yêu cầu khác; số giải mã vào `any` là `float64`. Một chương trình cho thấy hết:
 
 ```go
 type Item struct {
@@ -691,7 +766,7 @@ fmt.Printf("%v (%T)\n", m["id"], m["id"])
 ```
 </TerminalOutput>
 
-Khi giải mã, việc khớp key không phân biệt hoa thường, và key lạ `color` bị bỏ mà không báo gì. `float64` chỉ giữ chính xác số nguyên tới 2^53, nên ID lớn của database giải mã vào `any` bị làm tròn. Hãy giải mã vào field kiểu `int64`, hoặc gọi `UseNumber()` trên decoder.
+Khi giải mã, việc khớp key không phân biệt hoa thường, và key lạ `color` bị bỏ mà không báo gì. `float64` chỉ giữ chính xác số nguyên tới 2^53, nên ID lớn của database giải mã vào `any` bị làm tròn. Hãy giải mã vào field kiểu `int64`, hoặc gọi `UseNumber()` trên decoder. Chiều ngược lại cũng cắn: `{"qty": 3.0}` vào field `int` lỗi `cannot unmarshal number 3.0 into Go struct field .qty of type int`, nên handler trả 400.
 
 **Cái bẫy gây bất ngờ.** Nhúng `time.Time` vào struct thì method `MarshalJSON` của nó được đẩy lên struct của bạn, nên cả struct được encode thành một timestamp trơ trọi và các field khác biến mất. Hãy đặt tên cho field thời gian:
 
@@ -710,9 +785,11 @@ type Fixed struct {
 
 Với `Event` kết quả là `"2026-11-23T09:30:00Z"`; với `Fixed` là `{"id":7,"title":"write post","at":"2026-11-23T09:30:00Z"}`.
 
-## http.Error có dừng handler không?
+> **Điểm cần nhớ khi phỏng vấn:** A nil slice encodes as `null`, `omitempty` does not hide a struct, numbers decoded into `any` are `float64`, and an embedded `time.Time` takes over the whole struct's JSON.
 
-**Trả lời ngắn.** Không. `http.Error` ghi một trạng thái và một body chữ rồi trả về; hàm của bạn vẫn chạy tiếp, và mọi thứ nó ghi sau đó bị nối vào cùng phản hồi. Hãy đặt `return` sau mỗi `http.Error` và mỗi `writeError`.
+## 4. http.Error không dừng handler
+
+Hãy nhìn lại handler ở mục 2: mọi nhánh lỗi đều kết thúc bằng `return`, và đó không phải để trang trí. `http.Error` ghi một trạng thái và một body chữ rồi trả về như mọi hàm khác, nên handler của bạn vẫn chạy tiếp, và mọi thứ nó ghi sau đó bị nối vào cùng phản hồi. Hãy đặt `return` sau mỗi `http.Error` và mỗi `writeError`.
 
 ```go
 id, err := strconv.Atoi(r.PathValue("id"))
@@ -738,9 +815,11 @@ body "id must be a number\ntodo not found\n"
 
 **Cái bẫy.** Client thấy một `400` gọn gàng, nên lỗi ẩn trong test chỉ kiểm tra status. Trong handler lớn hơn, đoạn code sau chỗ thiếu `return` có thể ghi vào database.
 
-## Middleware là gì, và thứ tự có quan trọng không?
+> **Điểm cần nhớ khi phỏng vấn:** `http.Error` writes the error but does not stop the handler, so put `return` after every `http.Error` and every `writeError`.
 
-**Trả lời ngắn.** Middleware là hàm nhận một `http.Handler` và trả về một `http.Handler`: nó làm gì đó, gọi handler kế tiếp, và có thể làm thêm gì đó sau. `http.HandlerFunc` biến một hàm thường thành `Handler`, nên mỗi lớp là một closure nhớ `next`.
+## 5. Middleware và thứ tự
+
+Có những việc giống nhau ở mọi route: gắn ID cho request, ghi log, biến panic thành `500`. Chép chúng vào từng handler chỉ thêm rối, nên ta bọc handler bằng middleware. Middleware là hàm nhận một `http.Handler` và trả về một `http.Handler`: nó làm gì đó, gọi handler kế tiếp, và có thể làm thêm gì đó sau. `http.HandlerFunc` biến một hàm thường thành `Handler`, nên mỗi lớp là một closure nhớ `next`.
 
 ```go
 type middleware func(http.Handler) http.Handler
@@ -790,9 +869,11 @@ func (s *server) logging(next http.Handler) http.Handler {
 
 **Các cái bẫy.** `recoverPanic` chỉ bao goroutine của chính handler; panic trong goroutine mà handler tự khởi động sẽ kết thúc cả chương trình. Lớp bọc như `statusRecorder` che mất các interface tùy chọn của writer thật (như `http.Flusher`), nên streaming có thể hỏng trong im lặng. Request không bị sửa tại chỗ: `r.WithContext(ctx)` trả về một bản sao.
 
-## r.Context() cho bạn cái gì?
+> **Điểm cần nhớ khi phỏng vấn:** A middleware is `func(http.Handler) http.Handler` and the first one in the chain is the outermost, so put the request ID first and panic recovery innermost.
 
-**Trả lời ngắn.** Context của request. Nó bị hủy khi client ngắt kết nối hoặc khi handler return, nên hãy truyền nó cho mọi truy vấn database và mọi cuộc gọi đi, để việc chậm dừng lại khi không còn ai chờ. Middleware gắn giá trị vào nó (một request ID) bằng `context.WithValue`, dùng kiểu key riêng để package khác không đụng nhau.
+## 6. Context của request, r.Context()
+
+Middleware có thể chuyển dữ liệu xuống handler qua chính request, và request còn mang thêm một thứ: context của nó. `r.Context()` bị hủy khi client ngắt kết nối hoặc khi handler return, nên hãy truyền nó cho mọi truy vấn database và mọi cuộc gọi đi, để việc chậm dừng lại khi không còn ai chờ. Middleware gắn giá trị vào nó (một request ID) bằng `context.WithValue`, dùng kiểu key riêng để package khác không đụng nhau.
 
 **Cái bẫy: goroutine sống lâu hơn request.** Goroutine khởi động trong handler và gắn với `r.Context()` sẽ thấy nó bị hủy ngay khi handler return. Nếu việc phải chạy tiếp (gửi email sau khi đã trả `202`), hãy tách ra bằng `context.WithoutCancel`, giữ giá trị nhưng bỏ việc hủy, và cho goroutine đó timeout riêng cùng cách để dừng.
 
@@ -814,9 +895,11 @@ request ctx: context canceled | detached: <nil>
 
 Đừng đụng vào `w` từ một goroutine sau khi handler return: nó không còn hợp lệ.
 
-## Nên đặt những timeout nào cho http.Server?
+> **Điểm cần nhớ khi phỏng vấn:** `r.Context()` is cancelled when the client leaves or the handler returns, so pass it to every slow call, and detach with `context.WithoutCancel` for work that must outlive the request.
 
-**Trả lời ngắn.** Tất cả. `http.ListenAndServe(addr, h)` dựng server với mọi timeout bằng 0 và không cho đổi, nên client gửi header từng byte một, hoặc không bao giờ gửi xong, giữ một goroutine và một socket bao lâu tùy thích. Bài hướng dẫn timeout của Cloudflare cảnh báo những client như vậy "might leak file descriptors" (có thể làm rò rỉ file descriptor). Hãy tự dựng `http.Server`:
+## 7. Timeout của server
+
+Context của request chỉ giúp được khi request đã tới. Một client không bao giờ gửi xong request vẫn giữ một goroutine và một socket, nên server cần giới hạn riêng. `http.ListenAndServe(addr, h)` dựng server với mọi timeout bằng 0 và không cho đổi, nên client gửi header từng byte một, hoặc không bao giờ gửi xong, giữ chúng bao lâu tùy thích. Bài hướng dẫn timeout của Cloudflare cảnh báo những client như vậy "might leak file descriptors" (có thể làm rò rỉ file descriptor). Hãy tự dựng `http.Server` và đặt đủ bốn timeout:
 
 ```go
 srv := &http.Server{
@@ -849,9 +932,11 @@ ReadHeaderTimeout 1s: after 1s: EOF
 
 **Cái bẫy.** Các con số này hợp với một JSON API nhỏ. Handler stream file lớn cần `WriteTimeout` lớn hơn, và `WriteTimeout` làm việc ghi thất bại khi quá giới hạn dù handler vẫn đang chạy, nên hãy giữ handler ngắn hoặc truyền `r.Context()` cho việc chậm.
 
-## Vì sao http.DefaultClient nguy hiểm, và dùng gì thay?
+> **Điểm cần nhớ khi phỏng vấn:** `http.ListenAndServe` has every timeout at zero, so build your own `http.Server` and set at least `ReadHeaderTimeout`.
 
-**Trả lời ngắn.** `http.DefaultClient` là `&Client{}`: `Timeout` của nó bằng 0, nghĩa là không có timeout, và `http.Get`, `Head`, `Post` đều dùng nó. Một upstream nhận request rồi không bao giờ trả lời sẽ ghim goroutine của bạn mãi mãi.
+## 8. Phía client: http.DefaultClient
+
+Service của bạn cũng là client của service khác, và client chuẩn có vấn đề timeout theo chiều ngược lại. `http.DefaultClient` là `&Client{}`: `Timeout` của nó bằng 0, nghĩa là không có timeout, và `http.Get`, `Head`, `Post` đều dùng nó. Một upstream nhận request rồi không bao giờ trả lời sẽ ghim goroutine của bạn mãi mãi.
 
 <TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Với server ngủ 3 giây. http.Get sau 1 giây vẫn chờ; client có Timeout 500ms bỏ cuộc đúng hạn. Cổng trong thông báo lỗi đổi theo mỗi lần chạy.">
 ```text
@@ -879,9 +964,11 @@ client := &http.Client{
 
 **Cái bẫy.** Timeout theo từng cuộc gọi, đặt bằng `context` (`http.NewRequestWithContext`), vẫn cần cho những cuộc gọi phải bỏ cuộc sớm hơn mặc định của client. `Transport.MaxIdleConnsPerHost` mặc định là 2: gọi dồn dập tới một host thì phần lớn connection bị đóng rồi mở lại, nên hãy nâng nó lên bằng số cuộc gọi song song.
 
-## Vì sao phải đóng và đọc cạn resp.Body?
+> **Điểm cần nhớ khi phỏng vấn:** `http.DefaultClient` has no timeout, so build one shared `http.Client` with a `Timeout` and a `Transport`.
 
-**Trả lời ngắn.** Mọi `Get` thành công trả về một `resp` có `Body` bạn phải đóng, nếu không connection không bao giờ được giải phóng. Đóng vẫn chưa đủ: client chỉ đưa connection về pool rảnh để dùng lại (keep-alive) khi body đã được đọc hết. Đóng sớm thì connection bị vứt đi, và request kế tiếp phải trả giá cho một kết nối TCP mới cộng bắt tay TLS.
+## 9. Đóng và đọc cạn resp.Body
+
+Client có timeout vẫn còn một việc: phản hồi. Mọi `Get` thành công trả về một `resp` có `Body` bạn phải đóng, nếu không connection không bao giờ được giải phóng. Đóng vẫn chưa đủ: client chỉ đưa connection về pool rảnh để dùng lại (keep-alive) khi body đã được đọc hết. Đóng sớm thì connection bị vứt đi, và request kế tiếp phải trả giá cho một kết nối TCP mới cộng bắt tay TLS.
 
 ```go
 resp, err := client.Get(url)
@@ -907,9 +994,11 @@ drain=true : 5 requests used 1 connection(s)
 
 **Các cái bẫy.** Đặt `defer` sau chỗ kiểm tra lỗi: khi `err` khác `nil` thì `resp` là `nil`, và `resp.Body.Close()` sẽ panic. Status không phải 2xx không phải là lỗi, nên body phải được đóng cả với `404`. Mẫu này đúng với mọi thứ giữ tài nguyên của hệ điều hành: `defer rows.Close()` cho `sql.Rows`, `defer f.Close()` cho file (với file bạn ghi, hãy kiểm tra lỗi của `Close`).
 
-## Tắt server êm (graceful shutdown) thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** Put `defer resp.Body.Close()` after the error check and read the body to the end, or the connection is not reused.
 
-**Trả lời ngắn.** Khi nhận SIGTERM (thứ Docker và Kubernetes gửi), ngừng nhận connection mới, để các request đang chạy xong, rồi thoát. `Server.Shutdown(ctx)` làm việc đó, và context đặt hạn chót: nếu request chạy lâu hơn, `Shutdown` trả về lỗi thay vì chờ mãi.
+## 10. Tắt server êm (graceful shutdown)
+
+Server và client giờ an toàn khi đang chạy; khoảnh khắc cuối là lúc dừng. Mỗi lần triển khai gửi SIGTERM (thứ Docker và Kubernetes gửi), và giết tiến trình ngay lúc đó sẽ cắt đôi các request. Mục tiêu là ngừng nhận connection mới, để các request đang chạy xong, rồi thoát. `Server.Shutdown(ctx)` làm việc đó, và context đặt hạn chót: nếu request chạy lâu hơn, `Shutdown` trả về lỗi thay vì chờ mãi.
 
 ```go
 ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -944,9 +1033,11 @@ new request after Shutdown fails: true
 
 **Các cái bẫy.** `ListenAndServe` trả `http.ErrServerClosed` ngay sau khi `Shutdown` được gọi, nên hãy coi lỗi đó là thành công, nếu không bạn ghi log thất bại ở mỗi lần dừng êm. `Shutdown` không chờ các connection đã bị hijack như WebSocket. Gọi `os.Exit` trong `main` bỏ qua các lệnh defer, nên hãy để việc thật trong hàm `run() error` và để `main` chỉ in lỗi rồi thoát.
 
-## Ghi log với log/slog thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** Catch SIGTERM, call `Server.Shutdown(ctx)` with a deadline, and treat `http.ErrServerClosed` as success, not failure.
 
-**Trả lời ngắn.** `log/slog` (thư viện chuẩn từ Go 1.21) ghi log có cấu trúc: một thông điệp cộng các cặp key-value. Handler JSON làm mỗi dòng thành một object mà hệ thống log lọc được theo field. `With` gắn các cặp vào mọi dòng của một logger, còn `slog.Group` lồng chúng lại.
+## 11. Ghi log với log/slog
+
+Server chạy hàng tuần cần có bản ghi về những gì nó đã làm. `log/slog` (thư viện chuẩn từ Go 1.21) ghi log có cấu trúc: một thông điệp cộng các cặp key-value. Handler JSON làm mỗi dòng thành một object mà hệ thống log lọc được theo field. `With` gắn các cặp vào mọi dòng của một logger, còn `slog.Group` lồng chúng lại.
 
 ```go
 base := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -968,24 +1059,28 @@ log.Info("request", slog.Group("http", "method", "GET", "status", 200))
 
 **Cái bẫy.** Các cặp được gõ lỏng, nên key thiếu value là lỗi mà compiler không thấy; `go vet` báo nó ("missing a final value"). Hãy tiêm logger vào (một field của `server`) thay vì gọi logger toàn cục trong mọi handler.
 
-## Những bẫy về time nào hay gặp ở service?
+> **Điểm cần nhớ khi phỏng vấn:** `log/slog` writes a message plus key-value pairs; use a JSON handler, attach shared pairs with `With`, and inject the logger.
 
-**Trả lời ngắn.** Ba cái. Con số trần là nano giây: `time.Sleep(1000)` ngủ 1 µs, nên luôn viết đơn vị (`5 * time.Second`). `==` trên `time.Time` so cả giá trị đồng hồ monotonic, nên hãy dùng `Equal`, `Before` và `After`; thời gian đã đi qua JSON mất giá trị monotonic, nên `t1 == t2` là false còn `t1.Equal(t2)` là true. Và `time.After` trong vòng lặp từng rò rỉ một timer mỗi vòng.
+## 12. Các bẫy về time
+
+Log, timeout và JSON đều mang thời lượng và thời điểm, và `time` có ba cái bẫy. Con số trần là nano giây: `time.Sleep(1000)` ngủ 1 µs, nên luôn viết đơn vị (`5 * time.Second`). `==` trên `time.Time` so cả giá trị đồng hồ monotonic, nên hãy dùng `Equal`, `Before` và `After`; thời gian đã đi qua JSON mất giá trị monotonic, nên `t1 == t2` là false còn `t1.Equal(t2)` là true. Và `time.After` trong vòng lặp từng rò rỉ một timer mỗi vòng.
 
 <TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Sleep(1000) return trong chưa tới 100 micro giây. Dòng cuối là 1.000.000 vòng lặp, mỗi vòng một time.After một phút; trên Go 1.22.12 cùng vòng lặp này giữ khoảng 199 MB.">
 ```text
 1µs 1s
 slept less than 100µs: true
 t1 == t2: false  t1.Equal(t2): true
-live heap: 0.2 MB before, 0.2 MB after 1,000,000 loops
+memory in use: 0.2 MB before, 0.2 MB after 1,000,000 loops
 ```
 </TerminalOutput>
 
-**Cái bẫy.** Lời khuyên về `time.After` đã cũ: từ Go 1.23 các timer không còn ai tham chiếu được garbage-collect dù chưa kịp nổ, và dòng `go` của module quyết định bạn nhận hành vi nào. Với code cũ, hãy tạo một `time.NewTimer` ngoài vòng lặp rồi `Reset` nó.
+**Cái bẫy.** Lời khuyên về `time.After` đã cũ: từ Go 1.23 các timer không còn ai tham chiếu được giải phóng dù chưa kịp nổ, và dòng `go` của module quyết định bạn nhận hành vi nào. Với code cũ, hãy tạo một `time.NewTimer` ngoài vòng lặp rồi `Reset` nó.
 
-## Cần biết gì về database/sql?
+> **Điểm cần nhớ khi phỏng vấn:** Write the unit on every duration, compare times with `Equal` and not `==`, and know that `time.After` in a loop leaked timers before Go 1.23.
 
-**Trả lời ngắn.** `*sql.DB` là một pool connection, không phải một connection. `sql.Open` chỉ kiểm tra đối số và không kết nối tới đâu, nên nó thành công cả khi database sập; hãy gọi `db.PingContext(ctx)` lúc khởi động để biết sớm. Khi `SetMaxOpenConns` connection đều đã bị lấy, người gọi kế tiếp xếp hàng chờ, và chỉ `context` của nó mới đưa nó ra được.
+## 13. Nói chuyện với database bằng database/sql
+
+Phần lớn handler cuối cùng đều chạm database, và `database/sql` mang theo một pool cùng những cách riêng để làm treo service. `*sql.DB` là một pool connection, không phải một connection. `sql.Open` chỉ kiểm tra đối số và không kết nối tới đâu, nên nó thành công cả khi database sập; hãy gọi `db.PingContext(ctx)` lúc khởi động để biết sớm. Khi `SetMaxOpenConns` connection đều đã bị lấy, người gọi kế tiếp xếp hàng chờ, và chỉ `context` của nó mới đưa nó ra được.
 
 <TerminalOutput command="go run -race main.go" label="Go 1.27.1 · darwin/arm64" caption="Chạy với driver giả chỉ đếm số connection đã mở. Hai người gọi giữ cả hai connection, người thứ ba chờ rồi bỏ cuộc sau 200 ms, và khi một cái được trả lại thì người gọi kế tiếp dùng lại nó.">
 ```text
@@ -1013,9 +1108,11 @@ return out, rows.Err() // Next also returns false when an error stopped the read
 
 **Các cái bẫy.** `sql.Rows` không đóng giữ connection y như body phản hồi chưa đọc, và pool nhỏ đi một mỗi lần nhánh đó chạy. `rows.Next()` là false cả khi hết dữ liệu lẫn sau một lỗi, nên hãy kiểm tra `rows.Err()`. `SetMaxOpenConns` mặc định 0 (không giới hạn), nên một đợt tải có thể mở nhiều connection hơn database cho phép; `SetMaxIdleConns` mặc định 2, và `SetConnMaxLifetime` thay những connection mà firewall có thể đã âm thầm cắt.
 
-## Test một handler thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** `*sql.DB` is a pool: `sql.Open` does not connect, so ping at start-up, close every `Rows`, and check `rows.Err()`.
 
-**Trả lời ngắn.** `Handler` là một giá trị có `ServeHTTP`, nên test không cần mạng. Tạo request bằng `httptest.NewRequest`, một `httptest.NewRecorder` để ghi vào, gọi `ServeHTTP`, rồi kiểm `rec.Code` và `rec.Body`. Hãy chạy test qua `routes()` để pattern và middleware cũng được kiểm. Chỉ dùng `httptest.NewServer` khi cần một listener thật, ví dụ để test một client.
+## 14. Test một handler và một client
+
+Handler chỉ là một hàm, nên test nó không cần mạng. `Handler` là một giá trị có `ServeHTTP`, nên test tạo request bằng `httptest.NewRequest`, truyền một `httptest.NewRecorder` làm writer, gọi handler, rồi đọc `rec.Code` và `rec.Body`. Không cổng, không server. Chạy các case của table test qua `routes()` để pattern và middleware cũng được kiểm.
 
 ```go
 func TestCreateTodo(t *testing.T) {
@@ -1054,33 +1151,78 @@ func TestCreateTodo(t *testing.T) {
 ```
 </TerminalOutput>
 
-**Cái bẫy.** Recorder bỏ qua server thật, nên nó không bao giờ cho thấy timeout của server, việc tái dùng connection hay một connection bị đóng. `-race` bật race detector, điều này quan trọng vì mỗi request chạy trong goroutine riêng.
+Client là nửa còn lại. Để test code gọi một HTTP server, `httptest.NewServer` mở một server thật ở cổng cục bộ còn trống, và `srv.URL` là địa chỉ để trỏ client vào. Recorder hợp với handler, còn test server hợp với client:
+
+```go
+func ping(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Write([]byte("pong"))
+}
+
+func TestPingRecorder(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ping(rec, httptest.NewRequest(http.MethodPost, "/ping", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("status = %d, want 405", rec.Code)
+	}
+}
+
+func TestPingServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(ping))
+	defer srv.Close()
+
+	resp, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "pong" {
+		t.Errorf("body = %q", body)
+	}
+}
+```
+
+**Cái bẫy.** Gọi thẳng handler thì bỏ qua routing và middleware. Chính mux điền `r.PathValue`, nên cùng một request chạy được qua `routes()` lại thất bại khi gửi thẳng vào `getTodo`:
+
+```go
+req := httptest.NewRequest("GET", "/todos/1", nil)
+
+direct := httptest.NewRecorder()
+s.getTodo(direct, req) // no mux: r.PathValue("id") is ""
+t.Logf("direct: %d", direct.Code)
+
+routed := httptest.NewRecorder()
+s.routes().ServeHTTP(routed, req) // the mux matches {id} and runs the chain
+t.Logf("routed: %d", routed.Code)
+```
+
+<TerminalOutput command="go test -v -race -run TestDirect" label="Go 1.27.1 · darwin/arm64" caption="Cùng một GET /todos/1: không qua mux thì id rỗng và Atoi báo lỗi.">
+```text
+=== RUN   TestDirect
+    direct_test.go:14: direct: 400
+    direct_test.go:18: routed: 200
+--- PASS: TestDirect (0.00s)
+```
+</TerminalOutput>
+
+Nếu route hay middleware là thứ cần kiểm, hãy gửi request qua cả `http.Handler` hoặc dùng test server. Recorder cũng bỏ qua server thật, nên nó không bao giờ cho thấy timeout của server, việc tái dùng connection hay một connection bị đóng. Đóng test server và mọi response body, nếu không test bị leak. `-race` bật race detector, điều này quan trọng vì mỗi request chạy trong goroutine riêng.
+
+> **Điểm cần nhớ khi phỏng vấn:** Test a handler with `httptest.NewRecorder` through `routes()`, test a client with `httptest.NewServer`, and remember a direct handler call skips routing and middleware.
 
 ## Cần nhớ
 
-| Ý | Một dòng |
-|---|---|
-| `ServeMux` (1.22) | `"GET /todos/{id}"`; path trước rồi tới method; sai method cho 405 kèm `Allow`; pattern cụ thể nhất thắng. |
-| Body JSON | `MaxBytesReader`, `Decoder`, `DisallowUnknownFields`, rồi kiểm tra; 400 không đọc được, 422 vi phạm luật. |
-| `encoding/json` | Slice nil là `null`, rỗng là `[]`; `omitempty` không ẩn được struct; số vào `any` là `float64`. |
-| `time.Time` nhúng | `MarshalJSON` của nó được đẩy lên và thay JSON của struct; hãy đặt tên field. |
-| `http.Error` | Ghi lỗi rồi trả về; bạn phải tự `return`. |
-| Middleware | `func(http.Handler) http.Handler`; cái đầu chuỗi là ngoài cùng. |
-| `r.Context()` | Bị hủy khi client đi hoặc handler return; tách ra bằng `context.WithoutCancel`. |
-| Timeout của server | `ListenAndServe` không có; ít nhất hãy đặt `ReadHeaderTimeout`. |
-| `http.DefaultClient` | `Timeout` bằng 0; tự dựng một client dùng chung có timeout. |
-| `resp.Body` | Đóng nó và đọc hết, nếu không connection không được dùng lại. |
-| `Server.Shutdown` | Đóng listener, chờ request đang chạy, giới hạn bởi một context; `ErrServerClosed` không phải thất bại. |
-| `database/sql` | Là một pool; `Open` không kết nối; đóng `Rows` và kiểm `rows.Err()`. |
-
-**Quy tắc ngón tay cái**
-
-- Tự dựng `http.Server` và `http.Client` rồi đặt timeout cho chúng.
-- `return` sau mỗi `http.Error`; `defer resp.Body.Close()` sau chỗ kiểm tra lỗi.
-- Truyền `r.Context()` xuống mọi cuộc gọi chậm.
-- Goroutine khởi động trong handler cần context riêng và lối thoát riêng.
-- Viết đơn vị cho mọi duration; so sánh thời gian bằng `Equal`.
-- Test qua `routes()` với `httptest`, không test từng handler rời.
+1. Handler là `func(w, r)`, và `ServeMux` định tuyến `"GET /todos/{id}"` theo path trước rồi tới method; sai method cho 405 kèm `Allow`.
+2. Với body JSON dùng `MaxBytesReader`, `Decoder`, `DisallowUnknownFields`, rồi kiểm tra; 400 là không đọc được, 422 là vi phạm luật.
+3. Slice nil là `null` còn slice rỗng là `[]`; `omitempty` không ẩn được struct; số vào `any` là `float64`; `time.Time` nhúng chiếm cả JSON của struct.
+4. `http.Error` ghi rồi trả về, nên bạn phải tự `return`.
+5. Middleware là `func(http.Handler) http.Handler` và cái đầu chuỗi là ngoài cùng; `r.Context()` kết thúc khi client đi hoặc handler return, và `context.WithoutCancel` tách ra.
+6. Tự dựng `http.Server` và `http.Client` rồi đặt timeout: `ListenAndServe` và `DefaultClient` không có.
+7. `defer resp.Body.Close()` sau chỗ kiểm tra lỗi và đọc body tới hết; `Server.Shutdown(ctx)` chờ request đang chạy, và `ErrServerClosed` không phải thất bại.
+8. Dùng cặp key-value của `slog`, viết đơn vị cho mọi duration, so sánh thời gian bằng `Equal`, đóng `Rows` và kiểm `rows.Err()`, và test qua `routes()` với `httptest`.
 
 ## Câu hỏi phỏng vấn
 
