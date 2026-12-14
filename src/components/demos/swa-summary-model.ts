@@ -121,7 +121,7 @@ export const KATA_PLANS: Record<KataId, Cell[]> = {
       { en: 'Calls wait; "order placed" goes out once', vi: 'Gọi rồi chờ; "đã đặt hàng" phát đi một lần' },
       { en: 'Kitchen, payment and texting all react to a new order, so that one fact suits a broker; the rest are plain calls.', vi: 'Bếp, thanh toán và tin nhắn đều phản ứng với đơn mới, nên riêng sự kiện đó hợp với broker; còn lại là lời gọi thường.' },
       []),
-    c('sandwiches', 'checks', 9,
+    c('sandwiches', 'checks', 7,
       { en: 'Build rule on module calls; noon latency alert', vi: 'Luật build cho lời gọi giữa module; cảnh báo độ trễ giờ trưa' },
       { en: 'Our pick, with post 7\'s tools: a pull request fails when a module calls where it should not.', vi: 'Lựa chọn của mình, dùng công cụ bài 7: pull request bị chặn khi một module gọi sai chỗ.' },
       [], { watch: ['team-size'] }),
