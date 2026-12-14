@@ -1734,8 +1734,8 @@ const softwareArchitecture: Series = {
       vi: 'Hỏi về kiến trúc, câu trả lời trung thực nhất thường là "còn tùy". Series này giúp bạn hiểu tùy vào điều gì, để giải thích được lựa chọn của mình.',
     },
     {
-      en: 'Three made-up companies carry the whole series: a sandwich chain going online, an electronics recycler, and a live auction site. Each post takes one idea, applies it to one of them, checks it against a real system, and lets you push the trade-off yourself in an interactive demo.',
-      vi: 'Xuyên suốt series là ba công ty giả định: một chuỗi sandwich bán hàng online, một công ty thu mua đồ điện tử cũ và một sàn đấu giá trực tiếp. Mỗi bài áp một ý vào một công ty, đối chiếu với hệ thống thật, kèm demo để bạn tự thử trade-off.',
+      en: 'Three made-up companies carry the whole series: a sandwich chain going online, an electronics recycler, and a live auction site. Each post takes one idea, applies it to one of them, checks it against a real system, and lets you push the trade-off yourself in an interactive demo. Each post stands on the one before it, so read them in order.',
+      vi: 'Xuyên suốt series là ba công ty giả định: một chuỗi sandwich bán hàng online, một công ty thu mua đồ điện tử cũ và một sàn đấu giá trực tiếp. Mỗi bài áp một ý vào một công ty, đối chiếu với hệ thống thật, kèm demo để bạn tự thử trade-off. Bài sau dựa trên bài trước, nên đọc theo thứ tự.',
     },
   ],
   credit: {
@@ -1900,7 +1900,7 @@ const softwareArchitecture: Series = {
         vi: 'Pipeline xử lý dữ liệu qua từng bước nối tiếp, microkernel mở rộng một lõi gọn bằng plug-in.',
       },
       act: 'styles',
-      builds: [A.distributed],
+      builds: [A.components, A.layered],
     },
     {
       slug: A.serviceBased,
@@ -1910,7 +1910,7 @@ const softwareArchitecture: Series = {
         vi: 'Vài service lớn dùng chung database: bước đầu thực tế khi tách khỏi monolith.',
       },
       act: 'styles',
-      builds: [A.distributed],
+      builds: [A.distributed, A.layered],
     },
     {
       slug: A.eventDriven,
@@ -1920,7 +1920,7 @@ const softwareArchitecture: Series = {
         vi: 'Choreography hay mediator, event khác message thế nào, và xử lý ra sao khi một bước lỗi.',
       },
       act: 'styles',
-      builds: [A.distributed],
+      builds: [A.distributed, A.layered],
     },
     {
       slug: A.spaceBased,
@@ -1930,7 +1930,7 @@ const softwareArchitecture: Series = {
         vi: 'Đưa database ra khỏi luồng xử lý chính để chịu được lượng truy cập tăng đột biến.',
       },
       act: 'styles',
-      builds: [A.distributed],
+      builds: [A.characteristics, A.distributed, A.eventDriven],
     },
     {
       slug: A.microservices,
@@ -1940,7 +1940,7 @@ const softwareArchitecture: Series = {
         vi: 'Vì sao SOA điều phối tập trung thất bại, và microservices khắc phục bằng bounded context, triển khai độc lập.',
       },
       act: 'styles',
-      builds: [A.distributed],
+      builds: [A.distributed, A.serviceBased, A.eventDriven],
     },
     {
       slug: A.choosing,
@@ -1950,7 +1950,7 @@ const softwareArchitecture: Series = {
         vi: 'Đặt chín style cạnh nhau, các câu hỏi để chốt lựa chọn, và pattern như hexagonal.',
       },
       act: 'styles',
-      builds: [A.layered, A.pipeline, A.serviceBased, A.eventDriven, A.spaceBased, A.microservices],
+      builds: [A.characteristics, A.layered, A.pipeline, A.serviceBased, A.eventDriven, A.spaceBased, A.microservices],
     },
     {
       slug: A.decisions,
@@ -1960,7 +1960,7 @@ const softwareArchitecture: Series = {
         vi: 'Quyết định nào là quyết định kiến trúc, các anti-pattern thường gặp, và cách viết ADR dễ đọc.',
       },
       act: 'practice',
-      builds: [A.choosing],
+      builds: [A.choosing, A.governance],
     },
     {
       slug: A.risk,
@@ -1970,7 +1970,7 @@ const softwareArchitecture: Series = {
         vi: 'Đánh giá rủi ro bằng risk matrix, và cách cả team phát hiện vấn đề trước khi lên production.',
       },
       act: 'practice',
-      builds: [A.decisions],
+      builds: [A.decisions, A.characteristics],
     },
     {
       slug: A.diagramming,
@@ -1980,7 +1980,7 @@ const softwareArchitecture: Series = {
         vi: 'Vẽ sơ đồ nhất quán từ tổng thể đến từng component với mô hình C4.',
       },
       act: 'practice',
-      builds: [A.risk],
+      builds: [A.components, A.decisions, A.risk],
     },
     {
       slug: A.teams,
@@ -1990,7 +1990,7 @@ const softwareArchitecture: Series = {
         vi: 'Architect nên can thiệp vào team đến đâu, và cách thuyết phục mà không mất lòng.',
       },
       act: 'practice',
-      builds: [A.diagramming],
+      builds: [A.decisions, A.risk],
     },
     {
       slug: A.laws,
@@ -2000,7 +2000,7 @@ const softwareArchitecture: Series = {
         vi: 'Kiến trúc giao thoa với dữ liệu, hạ tầng, team và AI, rồi nhìn lại ba định luật.',
       },
       act: 'practice',
-      builds: [A.teams],
+      builds: [A.teams, A.choosing],
     },
     {
       slug: A.summary,
