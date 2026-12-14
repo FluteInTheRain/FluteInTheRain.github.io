@@ -22,9 +22,15 @@ test('keeps inline code', () => {
   assert.equal(hits[0].owner, 'go-errors-defer-panic');
 });
 
-test('counts EN and VI together', () => {
-  const hits = ladderHits('go-slices-maps-strings', wrap('A goroutine.', 'Một goroutine.'));
-  assert.deepEqual(hits, [{ term: 'goroutine', owner: 'go-goroutines-channels-select', count: 2 }]);
+test('counts each half on its own and reports the larger count', () => {
+  const one = ladderHits('go-slices-maps-strings', wrap('A goroutine.', 'Một goroutine.'));
+  assert.deepEqual(one, [{ term: 'goroutine', owner: 'go-goroutines-channels-select', count: 1 }]);
+  const two = ladderHits('go-slices-maps-strings', wrap('A goroutine. Two goroutines.', 'Một goroutine.'));
+  assert.equal(two[0].count, 2);
+});
+
+test('matches whole words only', () => {
+  assert.deepEqual(ladderHits('go-first-program-modules-packages', wrap('Mapping names to slices_x and remapped.')), []);
 });
 
 test('ignores terms the post owns or earlier posts own', () => {

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 export interface LadderPost { slug: string; terms: RegExp[] }
 export interface LadderHit { term: string; owner: string; count: number }
 
-const t = (...words: string[]): RegExp[] => words.map((w) => new RegExp(`(?<![\\p{L}\\p{N}_])${w}`, 'giu'));
+const t = (...words: string[]): RegExp[] => words.map((w) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${w})(?![\\p{L}\\p{N}_])`, 'giu'));
 
 export const LADDER: LadderPost[] = [
   { slug: 'go-first-program-modules-packages', terms: t('pointers?', 'con trỏ', 'panics?') },
@@ -17,7 +17,7 @@ export const LADDER: LadderPost[] = [
   { slug: 'go-structs-methods-interfaces', terms: t('interfaces?', 'methods?', 'receivers?', 'embedding', 'generics?') },
   { slug: 'go-errors-defer-panic', terms: t('defer', 'recover', 'errors\\.Is', 'errors\\.As') },
   { slug: 'go-goroutines-channels-select', terms: t('goroutines?', 'channels?', '`select`', 'select statements?', 'deadlocks?') },
-  { slug: 'go-context-timeouts-mutexes', terms: t('context\\.', '`context`', 'mutex(es)?', 'data races?', 'WaitGroup', 'atomic') },
+  { slug: 'go-context-timeouts-mutexes', terms: t('context\\.\\w+', '`context`', 'mutex(es)?', 'data races?', 'WaitGroup', 'atomic') },
   { slug: 'go-concurrency-patterns-worker-pools-pipelines', terms: t('worker pools?', 'pipelines?', 'errgroup', 'backpressure') },
   { slug: 'go-testing-table-tests', terms: t('table tests?', 'subtests?', 't\\.Parallel') },
   { slug: 'go-http-service-net-http-json-middleware', terms: t('middleware', 'handlers?', 'http\\.Server') },
@@ -39,12 +39,14 @@ const prose = (s: string): string =>
 export function ladderHits(slug: string, mdx: string): LadderHit[] {
   const at = LADDER.findIndex((p) => p.slug === slug);
   if (at < 0) throw new Error(`unknown Go post: ${slug}`);
-  const text = prose(half(mdx, 'En')) + '\n' + prose(half(mdx, 'Vi'));
+  // Each half is counted on its own: a one-clause gloss is written once in EN and once in VI.
+  const halves = [prose(half(mdx, 'En')), prose(half(mdx, 'Vi'))];
   const hits: LadderHit[] = [];
   for (const later of LADDER.slice(at + 1)) {
     for (const re of later.terms) {
-      const found = text.match(re) ?? [];
-      if (found.length) hits.push({ term: found[0].toLowerCase(), owner: later.slug, count: found.length });
+      const found = halves.map((h) => h.match(re) ?? []);
+      const count = Math.max(...found.map((f) => f.length));
+      if (count) hits.push({ term: found.flat()[0].toLowerCase(), owner: later.slug, count });
     }
   }
   return hits;
