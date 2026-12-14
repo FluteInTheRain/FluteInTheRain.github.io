@@ -97,8 +97,8 @@ every post before writing (see Order of work) and keeps it in the plan.
 Every content section, EN and VI alike:
 
 1. **Heading**: numbered, names the topic, not an interview question. EN `## 3. Go commands`, VI `## 3. Các lệnh Go`.
-   (Today's headings are questions; anchors change. Nothing links to Go section anchors from quizzes; internal links
-   to anchors are fixed in the same branch.)
+   (Today's headings are questions; anchors change. Every quiz question links to a section through
+   `explanation.reread.anchor`, checked by `src/utils/quiz.test.ts`, so each post remaps its 25 anchors in the same branch.)
 2. **Link sentence**: the first sentence ties the section to the previous one ("Once there is source code, a command
    has to compile and run it.").
 3. **Plain explanation** first, then the code, figure or table that shows it.
