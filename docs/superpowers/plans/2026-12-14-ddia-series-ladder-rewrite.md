@@ -9,7 +9,7 @@ so no post leans on a concept a later post teaches.
 **Architecture:** A small checker (`scripts/ddia/ladder.ts`, cloned from `scripts/arch/ladder.ts`) holds the concept
 ledger and lists early uses and EN/VI mismatches, so every owner judges the ladder the same way. An audit in Task 1
 decides whether any post moves (default: none). A pilot (post 1) is approved by Khang. Then the posts go in **waves of
-two**: one Sonnet owner per post, one fresh Sonnet reviewer per post, on the integration branch `feat/ddia-ladder`. The
+three**: one Sonnet owner per post, one fresh Sonnet reviewer per post, on the integration branch `feat/ddia-ladder`. The
 whole series reaches `main` as one PR.
 
 **Tech Stack:** Astro 7 MDX posts (`<En>` / `<Vi>` halves), quiz JSON in `src/data/quiz/<slug>/set-0N.json`,
@@ -22,7 +22,7 @@ done, `src/content/blog/trade-offs-in-data-systems-architecture.mdx` (DDIA pilot
 ## Global Constraints
 
 - Slugs and URLs do not change. No shared MDX component is edited. Colours from CSS tokens.
-- At most **2 posts in parallel** (Khang, 2026-12-14). Subagents use model `sonnet`.
+- At most **3 posts in parallel** (Khang, 2026-12-14: was 2, raised to 3 after the pilot). Subagents use model `sonnet`.
 - Section headings are numbered topics, not questions. First sentence of a section ties it to the previous one.
 - Interview line markup, English sentence in both halves: EN `> **Say it in an interview:** ...`, VI `> **Điểm cần nhớ khi phỏng vấn:** ...`.
 - End block: `## Remember this` / `## Cần nhớ` as a numbered list of 5–8 one-line points (no table, rules of thumb folded in), then
@@ -94,10 +94,10 @@ One owner and one reviewer, no parallel post. Same owner and reviewer procedure 
 - [ ] **Step 2: Reviewer checks** the four things; owner fixes one round; merge into `feat/ddia-ladder`.
 - [ ] **Step 3: Khang reviews the pilot** (local URL `/blog/trade-offs-in-data-systems-architecture/`). **Stop here until Khang says OK.** Fix what he asks, record the frozen shape in the spec.
 
-### Tasks 4–10: The posts, two at a time
+### Tasks 4–8: The posts, three at a time
 
-Each task is one wave of **two posts run in parallel** (two owners, two reviewers), then merged. Waves: 4 → posts 2, 3 ·
-5 → posts 4, 5 · 6 → posts 6, 7 · 7 → posts 8, 9 · 8 → posts 10, 11 · 9 → posts 12, 13 · 10 → post 14 alone.
+Each task is one wave of **three posts run in parallel** (three owners, three reviewers), then merged. Waves: 4 → posts 2, 3, 4 ·
+5 → posts 5, 6, 7 · 6 → posts 8, 9, 10 · 7 → posts 11, 12, 13 · 8 → post 14 alone.
 Slugs are in the spec's ladder table. Do not start a wave before the previous one is merged and the gate is clean on
 `feat/ddia-ladder`. Give every owner the START commit (current integration HEAD) and the baseline word count.
 
@@ -125,7 +125,7 @@ only expected exception; the reviewer checks `git diff --stat`).
 - [ ] **Step 9: Owner fixes** confirmed findings (one round), re-runs Steps 4–6.
 - [ ] **Step 10: Merge** the finished post branches into `feat/ddia-ladder` (`git merge --no-ff feat/ddia-ladder-<NN>`), remove the worktrees and branches, then run the gate. Expected: clean. Append the wave to the ledger file.
 
-### Task 11: Series polish, docs, spot check, PR
+### Task 9: Series polish, docs, spot check, PR
 
 **Files:**
 - Modify: `src/data/series.ts` (`ddia` pitch, per-part `hook` if stale), `CHANGELOG.md`, `AGENTS.md` (the DDIA line), the spec (status)

@@ -141,7 +141,7 @@ follow" win over the number.
 
 1. Spec, plan; checker `scripts/ddia/ladder.ts` with the audited ledger; `series.ts` `builds` brought in line.
 2. Pilot: post 1. Khang approves the shape before the rest.
-3. Posts 2–14 in **waves of two** (2+3, 4+5, 6+7, 8+9, 10+11, 12+13, then 14), each post one Sonnet owner plus one fresh
+3. Posts 2–14 in **waves of three** (2–4, 5–7, 8–10, 11–13, then 14; Khang raised it from two after the pilot), each post one Sonnet owner plus one fresh
    Sonnet reviewer, on the integration branch `feat/ddia-ladder`, one worktree per owner, merged in before the next wave.
 4. Last: `series.ts` pitch, `CHANGELOG.md`, `AGENTS.md` line, browser spot check, one PR into `main`.
 5. Gate every post: `npm run build` and `node --test` clean, EN/VI parity, SVG overflow scan if a figure changed.
