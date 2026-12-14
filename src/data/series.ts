@@ -1843,16 +1843,6 @@ const softwareArchitecture: Series = {
       builds: [A.modularity],
     },
     {
-      slug: A.governance,
-      topic: { en: 'Fitness functions', vi: 'Fitness function' },
-      hook: {
-        en: 'Measure characteristics and guard them with automated checks, not wiki pages.',
-        vi: 'Đo characteristic và giữ chúng bằng kiểm tra tự động, không chỉ ghi trên wiki.',
-      },
-      act: 'foundations',
-      builds: [A.characteristics],
-    },
-    {
       slug: A.quantum,
       topic: { en: 'Architecture quantum', vi: 'Architecture quantum' },
       hook: {
@@ -1860,7 +1850,7 @@ const softwareArchitecture: Series = {
         vi: 'Khi một bộ characteristic không hợp cho cả hệ thống, và nên đặt ranh giới ở đâu.',
       },
       act: 'foundations',
-      builds: [A.governance],
+      builds: [A.characteristics],
     },
     {
       slug: A.components,
@@ -1871,6 +1861,16 @@ const softwareArchitecture: Series = {
       },
       act: 'foundations',
       builds: [A.quantum],
+    },
+    {
+      slug: A.governance,
+      topic: { en: 'Fitness functions', vi: 'Fitness function' },
+      hook: {
+        en: 'Measure characteristics and guard them with automated checks, not wiki pages.',
+        vi: 'Đo characteristic và giữ chúng bằng kiểm tra tự động, không chỉ ghi trên wiki.',
+      },
+      act: 'foundations',
+      builds: [A.characteristics, A.components],
     },
     {
       slug: A.distributed,
