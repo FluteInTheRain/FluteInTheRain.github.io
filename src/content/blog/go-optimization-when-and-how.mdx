@@ -141,7 +141,7 @@ All of these ran on 1,000 elements (`go test -bench . -benchmem -cpu 1`):
 | `fmt.Sprintf("%d", i)`, then `strconv.Itoa(i)` | ~330 ns | ~100 ns |
 | `[]any` holding ints (each int above 255 is boxed), then `[]int` | 1,001 allocs, 24,384 B, ~88 µs | 0 allocs, ~9 µs |
 
-**The traps.** `s += x` copies the whole string every turn, so it is quadratic in a loop. A `Builder` must not be copied after first use. Preallocating a huge capacity "just in case" wastes memory, so use it when you know a good estimate. And do not trade clarity for this in code that runs twice a day; a [benchmark](/blog/go-benchmarking-and-profiling/) tells you where it counts.
+**The traps.** `append` grows the capacity in steps, each step a new allocation. `s += x` copies the whole string every turn, so it is quadratic in a loop. A `Builder` must not be copied after first use. A reused buffer must not be handed to callers that keep it: the next call overwrites their bytes. Copy it, or let the caller own the buffer. Preallocating a huge capacity "just in case" wastes memory, so use it when you know a good estimate. And do not trade clarity for this in code that runs twice a day; a [benchmark](/blog/go-benchmarking-and-profiling/) tells you where it counts.
 
 > **Say it in an interview:** I give slices and maps a capacity, build strings with `strings.Builder`, avoid boxing into `any`, and prove each change with `-benchmem` and `allocs/op`.
 
@@ -161,7 +161,7 @@ func render(name string) int {
 }
 ```
 
-For this function the pool took 3 allocs and 128 B (~790 ns) down to 1 alloc and 16 B (~450 ns). It also has four ways to hurt you, and the program below shows two of them with `GOMAXPROCS(1)` so the results are repeatable.
+For this function the pool took 3 allocs and 128 B (~790 ns) down to 1 alloc and 16 B (~450 ns). It also has five ways to hurt you, and the program below shows two of them with `GOMAXPROCS(1)` so the results are repeatable.
 
 ```go
 b := pool.Get().(*bytes.Buffer)
@@ -196,7 +196,8 @@ after 2 more GCs: ""
 1. **Not a cache.** `Get` may return a new object at any time, so never keep state you need in it.
 2. **Always `Reset`.** An object comes back as the last user left it.
 3. **Big objects stay big.** One huge request grows a buffer, the buffer goes back, and small requests keep it alive. This is [golang/go issue 23199](https://github.com/golang/go/issues/23199), and `fmt` handles it: in Go 1.27.1 `(*pp).free` (`src/fmt/print.go`, line 163) drops a buffer over 64 KiB instead of putting it back.
-4. **It may not pay off.** Put pointers in, not values, and benchmark before merging. A pool that cuts bytes allocated by 98% but changes the time by 2% is not worth its risk.
+4. **It may not pay off.** Put pointers in, not values (a slice stored in `any` is boxed, which allocates on every `Put`), and benchmark before merging. A pool that cuts bytes allocated by 98% but changes the time by 2% is not worth its risk.
+5. **Do not use it after `Put`.** Once returned, the object belongs to the pool, so another request can take and overwrite it while you still read it.
 
 > **Say it in an interview:** `sync.Pool` is a temporary cache the GC may empty, so I always `Reset` what I take, keep no state in it, and benchmark before I merge it.
 
@@ -276,7 +277,7 @@ I ran a small CPU-bound job over 1,000,000 numbers on 8 cores:
 | one goroutine per number, results added under a mutex | about 1,110 ms | 48 MB, 1,000,000 allocs |
 | one goroutine per core, each with its own range | about 205 ms | 592 B |
 
-**The trap.** The goroutine per item was slower than the plain loop: each task was too small to pay for starting a goroutine and taking a lock. Even the good version gave about 3.8 times on 8 cores, not 8. Split the work into a few big pieces, one per core, with no shared state, and worker pools and pipelines come after that ([Concurrency patterns](/blog/go-concurrency-patterns-worker-pools-pipelines/)). Run the race detector, and note that `GOMAXPROCS` in a container is its own topic in [Runtime: scheduler, memory, GC](/blog/go-runtime-scheduler-memory-gc/).
+**The trap.** If the goroutines all add into one shared variable, updates are lost (a data race); give each goroutine its own partial sum, or use a mutex or an atomic, and let `-race` confirm. The goroutine per item was slower than the plain loop: each task was too small to pay for starting a goroutine and taking a lock. Even the good version gave about 3.8 times on 8 cores, not 8. Split the work into a few big pieces, one per core, with no shared state, and worker pools and pipelines build on that ([Concurrency patterns](/blog/go-concurrency-patterns-worker-pools-pipelines/)). Run the race detector, and note that `GOMAXPROCS` in a container is its own topic in [Runtime: scheduler, memory, GC](/blog/go-runtime-scheduler-memory-gc/).
 
 > **Say it in an interview:** I ask whether the work is CPU-bound or waits on I/O and whether it splits with no shared state, then I use a few big pieces, one per core, and expect less than a linear gain.
 
@@ -293,12 +294,11 @@ Every step above has a price, so the last question is when to stop. A faster ver
 1. Measure first: set a goal, measure, change one thing, measure again, and stop when the goal is met.
 2. More pods raise capacity, not the speed of one request, and fan-out makes the slow tail worse.
 3. Change the algorithm and the data before the code, and the code before the hardware.
-4. Cut allocations with `make(..., n)`, `strings.Builder` and no `any` in hot loops, and read the time too.
-5. `sync.Pool` is a temporary cache the GC may empty: `Reset` every object and do not keep huge buffers.
-6. Stream big inputs so memory stays flat, and check `Scanner.Err()` and the 64 KiB line limit.
-7. Batch many items into one fixed cost and remember `Flush`; pass big structs by pointer only when it measures.
-8. Use goroutines on a few big pieces, one per core; the gain is always below the core count.
-9. A faster version that already meets the goal, or runs rarely, is not worth its cost to read.
+4. Cut allocations with `make(..., n)`, `strings.Builder` and no `any` in hot loops, and read the time too; `sync.Pool` is a temporary cache the GC may empty, so `Reset` every object and do not keep huge buffers.
+5. Stream big inputs so memory stays flat, and check `Scanner.Err()` and the 64 KiB line limit.
+6. Batch many items into one fixed cost and remember `Flush`; pass big structs by pointer only when it measures.
+7. Use goroutines on a few big pieces, one per core; the gain is always below the core count.
+8. A faster version that already meets the goal, or runs rarely, is not worth its cost to read.
 
 ## Asked in interviews
 
@@ -443,7 +443,7 @@ Tất cả chạy trên 1.000 phần tử (`go test -bench . -benchmem -cpu 1`):
 | `fmt.Sprintf("%d", i)`, rồi `strconv.Itoa(i)` | ~330 ns | ~100 ns |
 | `[]any` chứa số int (mỗi số trên 255 bị boxing), rồi `[]int` | 1.001 allocs, 24.384 B, ~88 µs | 0 allocs, ~9 µs |
 
-**Những cái bẫy.** `s += x` sao chép cả chuỗi mỗi vòng, nên trong vòng lặp nó là bậc hai. Không được sao chép `Builder` sau lần dùng đầu. Cấp sẵn một capacity khổng lồ "cho chắc" thì phí bộ nhớ, nên chỉ dùng khi bạn ước lượng được. Và đừng đánh đổi độ dễ đọc ở đoạn code mỗi ngày chạy hai lần; [benchmark](/blog/go-benchmarking-and-profiling/) cho biết chỗ nào đáng.
+**Những cái bẫy.** `append` tăng capacity theo từng bước, mỗi bước là một lần cấp phát mới. `s += x` sao chép cả chuỗi mỗi vòng, nên trong vòng lặp nó là bậc hai. Không được sao chép `Builder` sau lần dùng đầu. Buffer tái dùng không được đưa cho nơi gọi giữ lại: lần gọi sau sẽ ghi đè byte của họ. Hãy sao chép nó, hoặc để nơi gọi sở hữu buffer. Cấp sẵn một capacity khổng lồ "cho chắc" thì phí bộ nhớ, nên chỉ dùng khi bạn ước lượng được. Và đừng đánh đổi độ dễ đọc ở đoạn code mỗi ngày chạy hai lần; [benchmark](/blog/go-benchmarking-and-profiling/) cho biết chỗ nào đáng.
 
 > **Điểm cần nhớ khi phỏng vấn:** I give slices and maps a capacity, build strings with `strings.Builder`, avoid boxing into `any`, and prove each change with `-benchmem` and `allocs/op`.
 
@@ -463,7 +463,7 @@ func render(name string) int {
 }
 ```
 
-Với hàm này, pool đưa 3 allocs và 128 B (~790 ns) xuống 1 alloc và 16 B (~450 ns). Nó cũng có bốn cách làm bạn đau, và chương trình dưới đây cho thấy hai cách, dùng `GOMAXPROCS(1)` để kết quả lặp lại được.
+Với hàm này, pool đưa 3 allocs và 128 B (~790 ns) xuống 1 alloc và 16 B (~450 ns). Nó cũng có năm cách làm bạn đau, và chương trình dưới đây cho thấy hai cách, dùng `GOMAXPROCS(1)` để kết quả lặp lại được.
 
 ```go
 b := pool.Get().(*bytes.Buffer)
@@ -498,7 +498,8 @@ after 2 more GCs: ""
 1. **Không phải cache.** `Get` có thể trả về đối tượng mới bất cứ lúc nào, nên đừng giữ trong đó trạng thái bạn cần.
 2. **Luôn `Reset`.** Đối tượng quay về đúng như người dùng trước để lại.
 3. **Đối tượng to cứ to mãi.** Một request khổng lồ làm buffer phình ra, buffer được trả về, rồi các request nhỏ giữ nó sống. Đó là [golang/go issue 23199](https://github.com/golang/go/issues/23199), và `fmt` đã xử lý: trong Go 1.27.1 `(*pp).free` (`src/fmt/print.go`, dòng 163) bỏ buffer trên 64 KiB thay vì trả về pool.
-4. **Có thể không đáng.** Bỏ con trỏ vào pool, đừng bỏ giá trị, và benchmark trước khi merge. Pool giảm 98% byte cấp phát nhưng đổi thời gian 2% thì không đáng rủi ro của nó.
+4. **Có thể không đáng.** Bỏ con trỏ vào pool, đừng bỏ giá trị (một slice bỏ vào `any` bị boxing, nên mỗi lần `Put` lại cấp phát), và benchmark trước khi merge. Pool giảm 98% byte cấp phát nhưng đổi thời gian 2% thì không đáng rủi ro của nó.
+5. **Đừng dùng sau `Put`.** Trả về rồi thì đối tượng thuộc về pool, nên request khác có thể lấy và ghi đè trong khi bạn vẫn đang đọc.
 
 > **Điểm cần nhớ khi phỏng vấn:** `sync.Pool` is a temporary cache the GC may empty, so I always `Reset` what I take, keep no state in it, and benchmark before I merge it.
 
@@ -578,7 +579,7 @@ Tôi chạy một việc nhẹ CPU nhỏ trên 1.000.000 số, 8 nhân:
 | một goroutine mỗi số, cộng kết quả dưới mutex | khoảng 1.110 ms | 48 MB, 1.000.000 allocs |
 | một goroutine mỗi nhân, mỗi cái một khoảng riêng | khoảng 205 ms | 592 B |
 
-**Cái bẫy.** Một goroutine mỗi phần tử chậm hơn vòng lặp thường: mỗi việc quá nhỏ để bù cho chi phí tạo goroutine và lấy lock. Ngay bản tốt cũng chỉ được khoảng 3,8 lần trên 8 nhân, không phải 8. Hãy chia việc thành vài mảnh lớn, mỗi nhân một mảnh, không dùng chung trạng thái; worker pool và pipeline đến sau đó ([Mẫu concurrency](/blog/go-concurrency-patterns-worker-pools-pipelines/)). Chạy race detector, và `GOMAXPROCS` trong container là chuyện riêng ở [Runtime: scheduler, bộ nhớ, GC](/blog/go-runtime-scheduler-memory-gc/).
+**Cái bẫy.** Nếu các goroutine cùng cộng vào một biến dùng chung thì cập nhật bị mất (data race); hãy cho mỗi goroutine một tổng riêng, hoặc dùng mutex hay atomic, và để `-race` xác nhận. Một goroutine mỗi phần tử chậm hơn vòng lặp thường: mỗi việc quá nhỏ để bù cho chi phí tạo goroutine và lấy lock. Ngay bản tốt cũng chỉ được khoảng 3,8 lần trên 8 nhân, không phải 8. Hãy chia việc thành vài mảnh lớn, mỗi nhân một mảnh, không dùng chung trạng thái; worker pool và pipeline xây trên nền đó ([Mẫu concurrency](/blog/go-concurrency-patterns-worker-pools-pipelines/)). Chạy race detector, và `GOMAXPROCS` trong container là chuyện riêng ở [Runtime: scheduler, bộ nhớ, GC](/blog/go-runtime-scheduler-memory-gc/).
 
 > **Điểm cần nhớ khi phỏng vấn:** I ask whether the work is CPU-bound or waits on I/O and whether it splits with no shared state, then I use a few big pieces, one per core, and expect less than a linear gain.
 
@@ -595,12 +596,11 @@ Mỗi bước ở trên đều có giá, nên câu hỏi cuối là khi nào d�
 1. Đo trước: đặt mục tiêu, đo, đổi một thứ, đo lại, và đạt mục tiêu thì dừng.
 2. Thêm pod tăng capacity chứ không tăng tốc một request, và fan-out làm cái đuôi chậm tệ hơn.
 3. Đổi thuật toán và dữ liệu trước code, đổi code trước phần cứng.
-4. Giảm cấp phát bằng `make(..., n)`, `strings.Builder` và không dùng `any` trong vòng lặp nóng, và đọc cả thời gian.
-5. `sync.Pool` là cache tạm mà GC có thể làm rỗng: `Reset` mọi đối tượng và đừng giữ buffer khổng lồ.
-6. Streaming đầu vào lớn để bộ nhớ phẳng, và kiểm tra `Scanner.Err()` cùng giới hạn dòng 64 KiB.
-7. Gom nhiều phần tử vào một chi phí cố định và nhớ `Flush`; chỉ truyền struct lớn bằng con trỏ khi đo thấy có lợi.
-8. Dùng goroutine cho vài mảnh lớn, mỗi nhân một mảnh; mức lợi luôn thấp hơn số nhân.
-9. Bản nhanh hơn đã đạt mục tiêu, hoặc ít chạy, thì không đáng với công đọc nó.
+4. Giảm cấp phát bằng `make(..., n)`, `strings.Builder` và không dùng `any` trong vòng lặp nóng, và đọc cả thời gian; `sync.Pool` là cache tạm mà GC có thể làm rỗng, nên `Reset` mọi đối tượng và đừng giữ buffer khổng lồ.
+5. Streaming đầu vào lớn để bộ nhớ phẳng, và kiểm tra `Scanner.Err()` cùng giới hạn dòng 64 KiB.
+6. Gom nhiều phần tử vào một chi phí cố định và nhớ `Flush`; chỉ truyền struct lớn bằng con trỏ khi đo thấy có lợi.
+7. Dùng goroutine cho vài mảnh lớn, mỗi nhân một mảnh; mức lợi luôn thấp hơn số nhân.
+8. Bản nhanh hơn đã đạt mục tiêu, hoặc ít chạy, thì không đáng với công đọc nó.
 
 ## Câu hỏi phỏng vấn
 
