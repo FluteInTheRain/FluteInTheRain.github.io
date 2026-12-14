@@ -347,8 +347,8 @@ const ddia: Series = {
       vi: 'Phần lớn lỗi dữ liệu không nằm ở code. Replica chạy chậm, đồng hồ nhảy giờ, một lần retry trừ tiền hai lần: code không sai mà hệ thống vẫn sai.',
     },
     {
-      en: 'Each post takes one layer, from how a database lays bytes on disk to how a fleet of nodes agrees on one log, and walks through the real outage, the diagram of the system involved, and the idea that would have prevented it.',
-      vi: 'Mỗi bài lấy một tầng, từ cách database xếp byte xuống đĩa tới cách nhiều node thống nhất một log chung, rồi đi qua sự cố có thật, sơ đồ hệ thống liên quan và ý tưởng lẽ ra đã ngăn được nó.',
+      en: 'Each post takes one layer, from how a database lays bytes on disk to how a fleet of nodes agrees on one log. Every post stands on the one before it, so nothing is used before it is explained, and each section ends with a sentence you can say in an interview.',
+      vi: 'Mỗi bài lấy một tầng, từ cách database xếp byte xuống đĩa tới cách nhiều node thống nhất một log chung. Bài sau đứng trên bài trước, nên không có khái niệm nào được dùng trước khi được giải thích, và mỗi mục kết bằng một câu bạn có thể nói khi phỏng vấn.',
     },
   ],
   credit: {
@@ -453,7 +453,7 @@ const ddia: Series = {
         vi: 'Đổi định dạng dữ liệu khi code cũ và code mới chạy song song mà không làm vỡ bên đọc.',
       },
       act: 'foundations',
-      builds: [D.models],
+      builds: [D.storage],
     },
     {
       slug: D.replication,
@@ -463,7 +463,7 @@ const ddia: Series = {
         vi: 'Leader, follower và quorum, và người dùng thấy gì khi các bản sao lệch nhau.',
       },
       act: 'distributed',
-      builds: [D.nfr, D.encoding],
+      builds: [D.storage, D.encoding],
     },
     {
       slug: D.sharding,
@@ -473,7 +473,7 @@ const ddia: Series = {
         vi: 'Chia dữ liệu qua nhiều node theo dải khoá hoặc hash, cân bằng lại, và giữ hot spot cùng index trong tầm kiểm soát.',
       },
       act: 'distributed',
-      builds: [D.storage, D.replication],
+      builds: [D.replication],
     },
     {
       slug: D.transactions,
@@ -483,7 +483,7 @@ const ddia: Series = {
         vi: 'ACID thật sự hứa gì: lỗi isolation, snapshot, write skew và two-phase commit.',
       },
       act: 'distributed',
-      builds: [D.storage, D.replication],
+      builds: [D.replication, D.sharding],
     },
     {
       slug: D.trouble,
@@ -493,7 +493,7 @@ const ddia: Series = {
         vi: 'Mất gói tin, đồng hồ nhảy giờ, tiến trình khựng, và vì sao khoá cần fencing token.',
       },
       act: 'distributed',
-      builds: [D.replication],
+      builds: [D.replication, D.transactions],
     },
     {
       slug: D.consensus,
@@ -503,7 +503,7 @@ const ddia: Series = {
         vi: 'Linearizability, đồng hồ logic và Raft: các node hay lỗi thống nhất một log chung ra sao.',
       },
       act: 'distributed',
-      builds: [D.transactions, D.trouble],
+      builds: [D.replication, D.transactions, D.trouble],
     },
     {
       slug: D.batch,
@@ -513,7 +513,7 @@ const ddia: Series = {
         vi: 'Từ Unix pipe tới shuffle phân tán và lakehouse, và chỗ hot key làm chúng gãy.',
       },
       act: 'derived',
-      builds: [D.sharding],
+      builds: [D.storage, D.sharding],
     },
     {
       slug: D.stream,
@@ -533,7 +533,7 @@ const ddia: Series = {
         vi: 'Dựng một hệ thống từ log và view dẫn xuất, và giữ nó đúng từ đầu tới cuối.',
       },
       act: 'derived',
-      builds: [D.consensus, D.stream],
+      builds: [D.transactions, D.consensus, D.stream],
     },
     {
       slug: D.ethics,
