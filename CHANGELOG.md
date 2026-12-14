@@ -21,6 +21,12 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang chốt đổi thứ tự bài 5–7, khuôn `Quy tắc bỏ túi` + `Tự kiểm tra`, quiz 5 bộ / 25 câu, rút gọn bài cho dễ đọc dễ nhớ, và duyệt bài mẫu số 1 trên local (sau khi sửa 4 lỗi SVG từ vòng kiểm tra trình duyệt).
 - **Chưa chốt:** chưa mở trình duyệt kiểm tra mắt cho các bài 2–10 và 90 hình SVG `Sbq02*`..`Sbq10*`; chờ Khang xem và merge PR vào `main`.
 
+## 2026-12-14 — Series Mạng máy tính (Senior SWE): spec và plan, chưa viết bài
+
+- **Đã làm (nhánh `feat/network-series`, spec `docs/superpowers/specs/2026-12-14-network-series-design.md`, plan `docs/superpowers/plans/2026-12-14-network-series.md`):** khảo sát tài liệu tiếng Việt (Viblo, ITViec, KungFuTech, GitBook `come-to-senior-backend`) rồi viết spec và plan cho series 14 bài `net-*` theo khuôn bậc thang: socket, IP/NAT, DNS, UDP/TCP, độ tin cậy TCP, TCP trong production, HTTP/1.1, TLS, HTTP/2-3/QUIC, proxy và load balancer, WebSocket/SSE/gRPC, I/O server và epoll, hệ thống tin cậy trên mạng không tin cậy, debug và phỏng vấn tổng hợp. Có sổ khái niệm (mỗi khái niệm dạy đúng một bài), checker `scripts/net/ladder.ts` dự kiến, quiz 25 câu / 5 bộ theo chuẩn 2026-12-04.
+- **Ai quyết:** Khang chọn cách A (một series 14 bài, giao thức và vận hành chung), yêu cầu mỗi bài ngắn gọn dễ học dễ nhớ và mỗi mục có hình/sơ đồ minh họa (spec: 1.800–2.800 từ, mỗi mục đánh số có ít nhất một hình). AI chọn slug `net-`, Python cho mẫu socket, domain quiz `code`, phạm vi loại trừ (không routing/BGP, wireless, firewall, tấn công).
+- **Chưa chốt:** chưa viết bài nào; các case thật (ví dụ AWS us-east-1 DNS 10/2025) chưa kiểm chứng nguồn; chưa khảo sát câu hỏi thực tế của từng công ty Việt Nam. Phiên sau làm theo plan, bắt đầu từ Task 1.
+
 ## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, plan `docs/superpowers/plans/2026-12-14-backend-go-ladder.md`):** module `demo-go/` (Go 1.27.1, Gin v1.12.0, service bài 1), `scripts/backend/ladder.ts` (sổ thuật ngữ 12 bài) và `codecheck.ts` (code trong bài khớp từng byte với `demo-go/`), bài mẫu `backend-go-http-request-lifecycle` (EN + VI, 5 hình, cover chụp terminal, quiz 25 câu / 5 bộ, đăng ký trong `domains.ts`). Bài để `draft: true`; `series.ts` chưa đụng tới, Python series vẫn là bản live.
