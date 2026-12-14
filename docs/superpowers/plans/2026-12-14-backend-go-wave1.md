@@ -6,6 +6,7 @@
 `backend-go-layered-architecture`) in the shape the approved pilot (post 1) froze, each with demo code, figures, cover and quiz.
 
 **Spec:** `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md` (ladder, ledger, choices).
+**Integration branch:** `feat/backend-go-wave1`, cut from `main` after PR #149 (pilot) merged; the old `feat/backend-go` is frozen.
 **Parent plan (global constraints still apply, read it first):** `docs/superpowers/plans/2026-12-14-backend-go-ladder.md`.
 **Pilot to copy the shape from:** `src/content/blog/backend-go-http-request-lifecycle.mdx`, `demo-go/p01_lifecycle/main.go`,
 `src/components/mdx/BeG01*.astro`, `src/data/quiz/backend-go-http-request-lifecycle/`, `src/components/quiz/figures/BeGQ01Set*.astro`.
@@ -41,7 +42,7 @@ Pilot approved by Khang on 2026-12-14.
 Ledger: post N may use terms owned by posts ≤ N freely and one plain clause of a later post's term (post 4 must not use
 `fake`, `mock`, `httptest.NewRecorder`: testing is post 5).
 
-## Tasks (one owning Sonnet agent per post, own worktree cut from `feat/backend-go`, branch `feat/backend-go-pNN`)
+## Tasks (one owning Sonnet agent per post, own worktree cut from `feat/backend-go-wave1`, branch `feat/backend-go-pNN`)
 
 Each agent owns its whole post (text, figures, cover, quiz, registry entries) and fixes what the checks show; do not hand
 fixes back. Agents cannot view PNG screenshots in this environment (a hook blocks it): for figures, check overflow by
@@ -53,7 +54,7 @@ measuring text with the dev server (`getBBox` through Chrome) or ask the lead; d
 `src/components/mdx/BeG0N*.astro`, `src/assets/blog/<slug>/`, `src/data/quiz/<slug>/set-01..05.json`,
 `src/components/quiz/figures/BeGQ0NSet1..5.astro`, `src/data/quiz/domains.ts` (three entries only).
 
-- [ ] **Step 1:** `git worktree add .claude/worktrees/backend-go-pNN -b feat/backend-go-pNN feat/backend-go`; copy
+- [ ] **Step 1:** `git worktree add .claude/worktrees/backend-go-pNN -b feat/backend-go-pNN feat/backend-go-wave1`; copy
   `node_modules` with `cp -cR` (not a symlink); read the spec, the pilot files above and the Python predecessor.
 - [ ] **Step 2: Demo service.** Write `demo-go/p0N_<topic>/main.go` growing the pilot's `/cases` service (same `:4324`
   port is fine; one post's service runs at a time). `go vet ./...`, run it, capture every curl the post will show.
@@ -76,10 +77,10 @@ measuring text with the dev server (`getBBox` through Chrome) or ask the lead; d
 
 ### Task 5: Integrate and hand off
 
-- [ ] **Step 1:** Merge `feat/backend-go-p02`, `-p03`, `-p04` into `feat/backend-go` with `--no-ff`, in slug order; the only
+- [ ] **Step 1:** Merge `feat/backend-go-p02`, `-p03`, `-p04` into `feat/backend-go-wave1` with `--no-ff`, in slug order; the only
   expected conflicts are `domains.ts` and `demo-go/README.md` (keep both sides).
 - [ ] **Step 2:** `npm run build`, `node --test`, `node scripts/backend/ladder.ts backend-go-http-request-lifecycle backend-go-rest-api-design backend-go-validation-schemas backend-go-layered-architecture`.
-- [ ] **Step 3:** Push `feat/backend-go`; start the dev server from the integration worktree; send Khang the three URLs.
+- [ ] **Step 3:** Push `feat/backend-go-wave1`; start the dev server from the integration worktree; send Khang the three URLs.
   Do not open a PR; do not write wave 2 until he approves wave 1.
 
 ## Review Focus
