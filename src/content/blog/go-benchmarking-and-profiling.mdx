@@ -18,6 +18,7 @@ sources:
   - { title: "Profiling Go Programs (The Go Blog)", author: "Russ Cox", url: "https://go.dev/blog/pprof" }
   - { title: "Diagnostics (Go documentation)", author: "The Go Authors", url: "https://go.dev/doc/diagnostics" }
   - { title: "Package net/http/pprof", author: "The Go Authors", url: "https://pkg.go.dev/net/http/pprof" }
+  - { title: "Go 1.27 Release Notes: goroutine leak profile", author: "The Go Authors", url: "https://go.dev/doc/go1.27" }
   - { title: "Package runtime/trace", author: "The Go Authors", url: "https://pkg.go.dev/runtime/trace" }
   - { title: "fgprof: the Full Go Profiler", author: "Felix Geisendörfer", url: "https://github.com/felixge/fgprof" }
   - { title: "Parca: continuous profiling", author: "Parca authors", url: "https://www.parca.dev/" }
@@ -36,11 +37,11 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-Interviewers rarely ask you to recite flags. They ask what you would do when a service is slow: how you would measure it, what you would look at first, and how you would know the fix worked. Each section below is one of those questions: a short answer, a small program, then the trap. Every program and output was run on Go 1.27.1 on an Apple M2 with 8 cores. The machine was busy with other work during the runs, so absolute timings are noisy, and that is part of the story.
+This chapter starts from one idea: **a benchmark is a test that runs code N times and times it**. Everything else is a way to make that number trustworthy, or to find out why it is big. The chapter climbs in that order: how a benchmark works (the `go test` you know from the testing post, with `testing.B` in place of `testing.T`), how it lies, the memory columns, comparing two runs with `benchstat`, metrics from a running service, and then `pprof`: CPU profiles and flame graphs, heap profiles, the profiles for time spent waiting, and goroutines that never exit. Interviewers rarely ask you to recite flags. They ask what you would do when a service is slow: how you would measure it, what you would look at first, and how you would know the fix worked. Every program and output was run on Go 1.27.1 on an Apple M2 with 8 cores. The machine was busy with other work during the runs, so absolute timings are noisy, and that is part of the story.
 
-## How does a Go benchmark work, and what is `b.N`?
+## 1. A benchmark is a test that runs N times
 
-**Short answer.** A benchmark is a function `BenchmarkXxx(b *testing.B)` in a `_test.go` file. The framework calls it again and again with a growing iteration count until the run lasts about `-benchtime` (one second by default), then reports the time per iteration. In the classic style your loop runs `b.N` times. Since Go 1.24, `for b.Loop()` does the counting for you, starts the timer after your setup, and stops the compiler from deleting the work.
+In the testing post a test is a function `TestXxx(t *testing.T)` that `go test` runs once and that fails when it calls `t.Error`. A benchmark asks a different question: not "is it right?" but "how long does it take?". It is a function `BenchmarkXxx(b *testing.B)` in the same `_test.go` files. One run of a fast function is far too short to time, so the framework calls it again and again with a growing iteration count until the run lasts about `-benchtime` (one second by default), then reports the time per iteration. In the classic style your loop runs `b.N` times. Since Go 1.24, `for b.Loop()` does the counting for you, starts the timer after your setup, and stops the compiler from deleting the work.
 
 The function under test glues 200 short strings together with `+=`. `makeParts` is a small helper that builds the input.
 
@@ -75,11 +76,13 @@ BenchmarkJoinLoop-8   	    3882	    180391 ns/op	  293329 B/op	     398 allocs/o
 
 `-run '^$'` skips the unit tests, `-benchmem` adds the two memory columns, and the `-8` suffix is `GOMAXPROCS`.
 
-**The trap.** You never set `b.N` yourself, and anything before the loop is setup that must not be timed. That leads to the next question.
+**The trap.** You never set `b.N` yourself, and anything before the loop is setup that must not be timed. Get that wrong and the number starts to lie.
 
-## Why can a microbenchmark lie?
+> **Say it in an interview:** A benchmark is a `Benchmark` function in a `_test.go` file that `go test -bench` calls with a growing `b.N`, or through `for b.Loop()`, until it can report the time per operation.
 
-**Short answer.** Because it can time something other than the code you care about. Three usual causes: the compiler removes the work, setup is counted, and the machine is noisy.
+## 2. Benchmarks that lie
+
+A benchmark prints a number, and it is easy to trust that number. But a microbenchmark can time something other than the code you care about. Three usual causes: the compiler removes the work, setup is counted, and the machine is noisy.
 
 **The compiler removes the work.** If the result is unused and the call can be inlined, the compiler may delete it, and you time an empty loop:
 
@@ -143,17 +146,21 @@ Look at `allocs/op`: 598 against 398. The extra 200 allocations are `makeParts`.
 
 **The machine is noisy.** Other processes, CPU frequency changes, cold caches and page faults on the first iterations all move a single number by tens of percent. Use an idle machine, never compare numbers from different machines, and repeat the run with `-count=10`.
 
-**The trap.** Trusting one run. `allocs/op` is the steadiest number because it does not depend on machine load, so read it before `ns/op`.
+**The trap.** Trusting one run. `allocs/op` is the steadiest number because it does not depend on machine load, so read it before `ns/op`. The next section says what it counts.
 
-## What do `-benchmem` and `allocs/op` tell you?
+> **Say it in an interview:** A benchmark that reports about one nanosecond usually timed an empty loop because the compiler removed an unused result; use `b.Loop`, keep setup outside the timer, and repeat the run.
 
-**Short answer.** `-benchmem` (or `b.ReportAllocs()` inside one benchmark) adds `B/op`, the bytes allocated per iteration, and `allocs/op`, the number of separate allocations. Every allocation costs time in the allocator now and work for the garbage collector later, so a code path with fewer allocations usually scales better under load. The [runtime post](/blog/go-runtime-scheduler-memory-gc/) explains why, and the [optimization post](/blog/go-optimization-when-and-how/) shows how to cut them.
+## 3. Memory columns: `-benchmem` and `allocs/op`
+
+Time moves with the machine, so the memory columns are the steadier half of the output. `-benchmem` (or `b.ReportAllocs()` inside one benchmark) adds `B/op`, the bytes allocated per iteration, and `allocs/op`, the number of separate allocations, meaning the number of separate times the code asked for a new block of memory. Every allocation costs time in the allocator now and work for the garbage collector later, so a code path with fewer allocations usually scales better under load. The [runtime post](/blog/go-runtime-scheduler-memory-gc/) explains why, and the [optimization post](/blog/go-optimization-when-and-how/) shows how to cut them.
 
 **The trap.** Fewer allocations does not always mean fewer bytes or less time. A pre-sized buffer can make one big allocation instead of many small ones and still cost more bytes. Read all three columns together.
 
-## How do you compare two benchmark runs?
+> **Say it in an interview:** `-benchmem` adds `B/op` and `allocs/op`; fewer allocations usually scale better under load, but read bytes, allocations and time together.
 
-**Short answer.** Run each version with `-count=10`, save the output, and give both files to `benchstat`. It prints the median and the spread of each, runs a statistical test, and prints `~` when it cannot tell the runs apart from noise. Here the second version of `Join` uses a `strings.Builder` instead of `+=`:
+## 4. Comparing two runs with `benchstat`
+
+One run is one sample, so comparing two versions of the code needs many runs of each. Run each version with `-count=10`, save the output, and give both files to `benchstat`. It prints the median and the spread of each, runs a statistical test, and prints `~` when it cannot tell the runs apart from noise. Here the second version of `Join` uses a `strings.Builder` instead of `+=`:
 
 ```go
 // Join glues the parts with commas, using one growing buffer.
@@ -210,9 +217,11 @@ geomean            14.26µ         14.04µ        -1.54%
 
 **The trap.** A small `p` says the difference is unlikely to be noise, not that it is worth having. Check the size of the change and the spread. Install the tool with `go install golang.org/x/perf/cmd/benchstat@latest`.
 
-## What do you measure in a running service?
+> **Say it in an interview:** Run old and new with `-count=10` on the same idle machine and compare them with `benchstat`; `~` means no difference was detected, and even a small `p` does not prove the change is worth having.
 
-**Short answer.** A benchmark tells you about one function. Metrics tell you what users feel in production. There are three types: a **counter** only goes up (requests served, errors; you chart its rate), a **gauge** goes up and down (requests in flight, queue length), and a **histogram** counts observations into buckets (request latency). For request-driven services the standard checklist is rate, errors and duration.
+## 5. Metrics from a running service
+
+A benchmark times one function on your machine. Metrics tell you what users feel in production. There are three types: a **counter** only goes up (requests served, errors; you chart its rate), a **gauge** goes up and down (requests in flight, queue length), and a **histogram** counts observations into buckets (request latency). For request-driven services the standard checklist is rate, errors and duration.
 
 ```go
 // prometheus = github.com/prometheus/client_golang/prometheus
@@ -255,9 +264,11 @@ http_requests_total{code="200",route="/orders"} 100
 
 **The trap is the average.** With the assumed traffic in the code, 98 requests took 4 ms and 2 took 900 ms. The mean is 21.9 ms, which looks healthy, and the p99 is 900 ms. Alert on percentiles, not means. A histogram lets you add the buckets of many instances and then compute the percentile, for example `histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))`. Averaging the p99 of each instance gives a meaningless number. Keep label values bounded, the route pattern and not the raw URL or user id, because every distinct value creates a new time series.
 
-## Which pprof profile answers which question?
+> **Say it in an interview:** Use a counter for totals, a gauge for current levels and a histogram for latency; alert on percentiles rather than the mean, and keep label values bounded.
 
-**Short answer.** `pprof` is Go's built-in profiler. A profile is a set of sampled call stacks with a weight:
+## 6. `pprof`: which profile answers which question
+
+A metric tells you that the service is slow, not where. `pprof` is Go's built-in profiler, and it answers the where. A profile is a set of sampled call stacks with a weight:
 
 | Profile | Question it answers | Turn on |
 |---|---|---|
@@ -294,9 +305,11 @@ func main() {
 
 **The trap.** The import registers the handlers on `http.DefaultServeMux`. If your public server also uses the default mux, anyone can ask it for a 30-second CPU profile and read your function names. Give the public server its own mux and bind the profiler to `127.0.0.1`.
 
-## How do you read a CPU profile and a flame graph?
+> **Say it in an interview:** pprof offers CPU, heap, goroutine, block and mutex profiles; serve `net/http/pprof` on a loopback listener and never on the public mux.
 
-**Short answer.** Capture the profile while the service handles realistic load (`pprof.StartCPUProfile`, the HTTP endpoint, or `-cpuprofile`). Go samples the call stack about 100 times per second of CPU time, so the functions with the most samples are where the time went. Two columns matter: **flat** is time spent in the function's own code, and **cum** is the function plus everything it called.
+## 7. Reading a CPU profile and a flame graph
+
+The CPU profile is the first one to take for a slow service. Capture it while the service handles realistic load (`pprof.StartCPUProfile`, the HTTP endpoint, or `-cpuprofile`). Go samples the call stack about 100 times per second of CPU time, so the functions with the most samples are where the time went. Two columns matter: **flat** is time spent in the function's own code, and **cum** is the function plus everything it called.
 
 ```go
 // checksum is pure arithmetic: all of its time is its own.
@@ -356,9 +369,11 @@ A **flame graph** (`go tool pprof -http=:8081 cpu.pprof`, then View, Flame Graph
 
 **The trap.** Profiling an idle service, or a run shorter than a second, gives too few samples to trust. Many `runtime.` frames, such as `mallocgc` or `madvise`, usually mean the program allocates a lot. Switch to the heap profile.
 
-## What is the difference between `inuse` and `alloc` in a heap profile?
+> **Say it in an interview:** In a CPU profile, flat is time in the function itself and cum includes its callees; fix the large flat entries, and in a flame graph look for wide boxes with nothing wide on top.
 
-**Short answer.** The heap profile has two kinds of view. `alloc_space` and `alloc_objects` count everything allocated since the program started, which is the churn that costs CPU and garbage collection. `inuse_space` and `inuse_objects` count what is still alive after the last collection, which is what costs RAM. The default view is `inuse_space`.
+## 8. Heap profile: `inuse` against `alloc`
+
+When the CPU profile is full of allocation frames, the next question is who allocates, and the heap profile answers it. It has two kinds of view. `alloc_space` and `alloc_objects` count everything allocated since the program started, which is the churn that costs CPU and garbage collection. `inuse_space` and `inuse_objects` count what is still alive after the last collection, which is what costs RAM. The default view is `inuse_space`.
 
 ```go
 // buildReport allocates a new, longer string on every +.
@@ -399,9 +414,11 @@ The function that allocated about 680 MB left behind almost nothing, and the 0.1
 
 **The trap.** The heap profile is a sample (one allocation in about 512 KB by default; this tiny program lowered `runtime.MemProfileRate` to 4096 so it would show anything) and it reflects the last finished collection. To find a leak, take two profiles some minutes apart and compare them, because one `inuse` snapshot cannot tell growth from a big but stable cache.
 
-## The CPU profile looks idle but requests are slow. What now?
+> **Say it in an interview:** `alloc` counts everything allocated since the start and finds churn, `inuse` counts what is still alive and finds leaks; compare two `inuse` profiles taken minutes apart.
 
-**Short answer.** A CPU profile counts only time on a CPU. A goroutine that waits for a lock, a channel, a sleep or the network uses none, so it is invisible there. Look at the profiles that count waiting: `block`, `mutex` and `goroutine`. The first two are off by default:
+## 9. A CPU profile that looks idle: `block` and `mutex`
+
+The CPU and heap profiles both count work. Slow requests with a quiet CPU are about waiting. A CPU profile counts only time on a CPU, and a goroutine that waits for a lock, a channel, a sleep or the network uses none, so it is invisible there. Look at the profiles that count waiting: `block`, `mutex` and `goroutine`. The first two are off by default:
 
 ```go
 runtime.SetMutexProfileFraction(1) // record every contended unlock
@@ -448,13 +465,68 @@ The CPU profile has no sample inside `bump` at all, while eight goroutines spent
 
 <GoP18OnOffCpu />
 
-For a hung service, `/debug/pprof/goroutine?debug=2` dumps every goroutine and what it waits on. The third-party `fgprof` samples wall-clock time, waiting included. `runtime/trace` records a timeline of scheduling, garbage collection and blocking for a few seconds (`trace.Start(f)`, then `go tool trace trace.out`); it costs more, so use it for scheduling questions after pprof has narrowed the search.
+The third-party `fgprof` samples wall-clock time, waiting included. `runtime/trace` records a timeline of scheduling, garbage collection and blocking for a few seconds (`trace.Start(f)`, then `go tool trace trace.out`); it costs more, so use it for scheduling questions after pprof has narrowed the search.
 
 **The trap.** Enabling the block profile with rate 1 and the mutex fraction 1 records every event, which is fine for a demo and too heavy for a hot service. Use a sampled rate in production.
 
-## How do you work on performance in production?
+> **Say it in an interview:** A CPU profile cannot see goroutines that wait, so for slow requests with an idle CPU read the `block` and `mutex` profiles: block blames `Lock`, the place that waited; mutex blames `Unlock`, the place that held the lock.
 
-**Short answer.** Measure, change one thing, measure again under the same conditions. Russ Cox took a Go loop-finding benchmark from 25.20 s and 1,302 MB to 2.29 s and 351 MB, [11 times faster](https://go.dev/blog/pprof), by repeating one cycle: profile, fix the biggest line, profile again.
+## 10. Finding leaked goroutines
+
+The last kind of waiting is the one that never ends. A goroutine that blocks forever, usually on a channel nobody will use again, is a **goroutine leak**: it keeps its stack and everything it references, no error appears, and it uses no CPU, so the CPU profile cannot see it. The goroutine profile can, because it counts goroutines instead of CPU time. The [goroutines post](/blog/go-goroutines-channels-select/) shows how such leaks are made. Here is the smallest one, `lookup` called three times, with the pprof handlers on the loopback listener from section 6:
+
+```go
+// lookup starts a helper and returns without ever reading its answer.
+func lookup() int {
+	ch := make(chan int)
+	go func() { ch <- 42 }() // nobody receives, so this send blocks forever
+	return 0
+}
+
+func main() {
+	for i := 0; i < 3; i++ {
+		lookup()
+	}
+	log.Fatal(http.ListenAndServe("127.0.0.1:6060", nil)) // net/http/pprof imported
+}
+```
+
+There are two ways to read the goroutine list. `?debug=2` prints every goroutine on its own: its state in brackets (`chan send` means it waits to send on a channel), its stack, and where it was created. `?debug=1` groups goroutines that wait at the same place and puts a count in front, so a leak shows up as one entry with a count that keeps climbing when you fetch it again later.
+
+<TerminalOutput command={"curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' | grep -A4 'chan send'"} label="Apple M2 · Go 1.27.1" caption="Three of these appear, one per call of lookup. The program was built with -trimpath, so the file path is short. Cut to the first entry.">
+```text
+goroutine 20 [chan send]:
+main.lookup.func1()
+	leak/main.go:12 +0x28
+created by main.lookup in goroutine 1
+	leak/main.go:12 +0x74
+```
+</TerminalOutput>
+
+<TerminalOutput command={"curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=1' | sed -n 2,3p"} label="Apple M2 · Go 1.27.1" caption="The same three goroutines, grouped: a count of 3 at one line of code.">
+```text
+3 @ 0x1047e86c8 0x1047798a4 0x1047794b8 0x104993da8 0x1047ef704
+#	0x104993da7	main.lookup.func1+0x27	leak/main.go:12
+```
+</TerminalOutput>
+
+Go 1.27 adds a profile that does this check for you. `goroutineleak` (`pprof.Lookup("goroutineleak")` in `runtime/pprof`, or `/debug/pprof/goroutineleak` over HTTP) lists only goroutines that are blocked forever. It decides that by asking whether anything that could still run can reach the channel the goroutine waits on:
+
+<TerminalOutput command="curl -s 'http://127.0.0.1:6060/debug/pprof/goroutineleak?debug=1'" label="Apple M2 · Go 1.27.1" caption="Only the leaked goroutines are listed, with their count. It worked on Go 1.27.1 without any extra flag.">
+```text
+goroutineleak profile: total 3
+3 @ 0x1047e86c8 0x1047798a4 0x1047794b8 0x104993da8 0x1047ef704
+#	0x104993da7	main.lookup.func1+0x27	leak/main.go:12
+```
+</TerminalOutput>
+
+**The trap.** An empty leak profile does not prove there is no leak. A goroutine blocked on a channel that is still reachable, for example one kept in a package-level variable, is not reported, because something could still receive from it. In a small test program, a goroutine blocked on such a channel was missing from the `goroutineleak` profile while the one with an unreachable channel was listed. So when memory grows, also compare two `goroutine?debug=1` dumps taken minutes apart and look for a count that rises.
+
+> **Say it in an interview:** A leaked goroutine uses no CPU, so find it in the goroutine profile: `debug=2` lists each goroutine and what it waits on, `debug=1` groups them with a count, and Go 1.27's `goroutineleak` profile lists only the ones blocked forever.
+
+## 11. Performance work in production
+
+Now you have the tools, and the way to use them is a loop: measure, change one thing, measure again under the same conditions. Russ Cox took a Go loop-finding benchmark from 25.20 s and 1,302 MB to 2.29 s and 351 MB, [11 times faster](https://go.dev/blog/pprof), by repeating one cycle: profile, fix the biggest line, profile again.
 
 In production, keep the profiler on loopback and capture on demand, or run a continuous profiler such as Parca or Pyroscope that samples all the time and stores profiles with timestamps. The second option lets you look at what the service was doing during an incident last night, and compare before and after a deploy:
 
@@ -469,29 +541,18 @@ go tool pprof -top -cum -diff_base=before.pb.gz after.pb.gz
 
 **The trap.** A benchmark win is not a production win. A faster version also serves more requests in the same window, so raw sample totals are not comparable. After a change, check the p99 and the error rate on the dashboard, and compare profiles taken under the same load.
 
+> **Say it in an interview:** Measure, change one thing, measure again under the same load; capture profiles on demand or continuously, and confirm the win with the production p99, not only with the benchmark.
+
 ## Remember this
 
-| Term | In one line |
-|---|---|
-| `b.N` / `b.Loop()` | The framework picks the iteration count; `b.Loop` also times only the loop and keeps the work alive. |
-| Lying benchmark | Result unused, setup inside the timer, or a noisy machine. |
-| `allocs/op` | Allocations per iteration; steady even when time is noisy. |
-| `benchstat` | Compares `-count=10` runs; `~` means no difference was detected. |
-| Counter, gauge, histogram | Only up, up and down, and bucketed counts; latency is a histogram. |
-| Percentile | p99 is the latency 99% of requests stay under; the mean hides the tail. |
-| flat / cum | Time in the function itself, and time in it plus its callees. |
-| `alloc` / `inuse` | Allocated since start (churn), and alive after the last collection (RAM). |
-| `block` / `mutex` | Where goroutines wait; the mutex profile blames `Unlock`, the block profile `Lock`. |
-| Continuous profiling | Always-on sampling with stored profiles, so you can look back and compare. |
-
-**Rules of thumb**
-
-- Measure first, and never trust one benchmark run.
-- Read `allocs/op` before `ns/op`, and use `benchstat` with `-count=10`.
-- Alert on percentiles, never on the mean.
-- High CPU: CPU profile. Memory growth: `inuse`. Slow with idle CPU: `block`, `mutex`, `goroutine`.
-- Profiler on `127.0.0.1`, never on the public mux.
-- After a change, measure again under the same load.
+1. A benchmark is a test that runs the code N times and times it; `b.N` or `b.Loop()` lets the framework pick the count.
+2. It lies when the result is unused, setup sits inside the timer, or the machine is noisy; `allocs/op` stays steady when time does not.
+3. `-benchmem` adds `B/op` and `allocs/op`; read all three columns together.
+4. `benchstat` compares `-count=10` runs; `~` means no difference was detected.
+5. Metrics tell what users feel: counter, gauge, histogram; alert on percentiles, never on the mean.
+6. pprof samples call stacks: in a CPU profile flat is the function's own time and cum includes callees; in a heap profile `alloc` is churn and `inuse` is RAM.
+7. `block` and `mutex` explain slow requests with an idle CPU; the goroutine and `goroutineleak` profiles find goroutines stuck forever.
+8. Keep the profiler on `127.0.0.1`, change one thing, and measure again under the same load.
 
 ## Asked in interviews
 
@@ -516,7 +577,7 @@ go tool pprof -top -cum -diff_base=before.pb.gz after.pb.gz
 <InterviewQ q="A service's memory keeps growing. How do you find the cause with pprof?">
 - Take a `heap` profile with `inuse_space` and another a few minutes later, then compare them with `-diff_base`.
 - Explain `alloc` against `inuse`: `alloc` shows churn, `inuse` shows what stays alive.
-- Also check the `goroutine` profile, because stuck goroutines keep memory alive.
+- Also check the `goroutine` profile (or the Go 1.27 `goroutineleak` profile), because stuck goroutines keep memory alive.
 </InterviewQ>
 
 <InterviewQ q="CPU is low but requests are slow, in production. What do you do?">
@@ -529,11 +590,11 @@ go tool pprof -top -cum -diff_base=before.pb.gz after.pb.gz
 
 <Vi>
 
-Người phỏng vấn hiếm khi bắt bạn đọc thuộc các cờ lệnh. Họ hỏi bạn sẽ làm gì khi một service chậm: đo bằng cách nào, nhìn vào đâu trước, và làm sao biết bản sửa có hiệu quả. Mỗi mục dưới đây là một câu như vậy: trả lời ngắn, một chương trình nhỏ, rồi cái bẫy. Mọi chương trình và kết quả đều đã chạy trên Go 1.27.1, máy Apple M2 8 nhân. Máy đang bận việc khác trong lúc chạy, nên số đo tuyệt đối khá nhiễu, và đó cũng là một phần của bài học.
+Chương này bắt đầu từ một ý duy nhất: **benchmark là một bài test chạy đoạn code N lần và bấm giờ**. Mọi thứ còn lại là cách để con số đó đáng tin, hoặc để tìm ra vì sao nó lớn. Chương leo theo thứ tự ấy: benchmark chạy thế nào (vẫn là `go test` bạn đã biết từ bài testing, chỉ thay `testing.T` bằng `testing.B`), nó nói dối ra sao, các cột bộ nhớ, so sánh hai lần chạy bằng `benchstat`, metric của một service đang chạy, rồi tới `pprof`: CPU profile và flame graph, heap profile, các profile cho thời gian chờ, và những goroutine không bao giờ thoát. Người phỏng vấn hiếm khi bắt bạn đọc thuộc các cờ lệnh. Họ hỏi bạn sẽ làm gì khi một service chậm: đo bằng cách nào, nhìn vào đâu trước, và làm sao biết bản sửa có hiệu quả. Mọi chương trình và kết quả đều đã chạy trên Go 1.27.1, máy Apple M2 8 nhân. Máy đang bận việc khác trong lúc chạy, nên số đo tuyệt đối khá nhiễu, và đó cũng là một phần của bài học.
 
-## Benchmark trong Go chạy thế nào, `b.N` là gì?
+## 1. Benchmark là một bài test chạy N lần
 
-**Trả lời ngắn.** Benchmark là hàm `BenchmarkXxx(b *testing.B)` trong file `_test.go`. Framework gọi nó nhiều lần với số vòng lặp tăng dần cho tới khi lần chạy kéo dài cỡ `-benchtime` (mặc định một giây), rồi báo thời gian cho mỗi vòng. Kiểu cổ điển thì vòng lặp của bạn chạy `b.N` lần. Từ Go 1.24, `for b.Loop()` đếm hộ bạn, chỉ bắt đầu tính giờ sau phần setup, và không cho compiler xóa mất phần việc.
+Trong bài testing, một test là hàm `TestXxx(t *testing.T)` mà `go test` chạy một lần và báo lỗi khi nó gọi `t.Error`. Benchmark hỏi câu khác: không phải "đúng chưa?" mà là "mất bao lâu?". Nó là hàm `BenchmarkXxx(b *testing.B)` nằm trong cùng các file `_test.go`. Chạy một lần thì hàm nhanh quá ngắn để bấm giờ, nên framework gọi nó nhiều lần với số vòng lặp tăng dần cho tới khi lần chạy kéo dài cỡ `-benchtime` (mặc định một giây), rồi báo thời gian cho mỗi vòng. Kiểu cổ điển thì vòng lặp của bạn chạy `b.N` lần. Từ Go 1.24, `for b.Loop()` đếm hộ bạn, chỉ bắt đầu tính giờ sau phần setup, và không cho compiler xóa mất phần việc.
 
 Hàm được đo nối 200 chuỗi ngắn bằng `+=`. `makeParts` là hàm phụ dựng dữ liệu vào.
 
@@ -568,11 +629,13 @@ BenchmarkJoinLoop-8   	    3882	    180391 ns/op	  293329 B/op	     398 allocs/o
 
 `-run '^$'` bỏ qua các unit test, `-benchmem` thêm hai cột bộ nhớ, và hậu tố `-8` là `GOMAXPROCS`.
 
-**Cái bẫy.** Bạn không bao giờ tự đặt `b.N`, và mọi thứ trước vòng lặp là setup, không được tính giờ. Điều này dẫn tới câu tiếp theo.
+**Cái bẫy.** Bạn không bao giờ tự đặt `b.N`, và mọi thứ trước vòng lặp là setup, không được tính giờ. Làm sai chỗ này thì con số bắt đầu nói dối.
 
-## Vì sao microbenchmark có thể nói dối?
+> **Điểm cần nhớ khi phỏng vấn:** A benchmark is a `Benchmark` function in a `_test.go` file that `go test -bench` calls with a growing `b.N`, or through `for b.Loop()`, until it can report the time per operation.
 
-**Trả lời ngắn.** Vì nó có thể đo thứ khác với đoạn code bạn quan tâm. Ba nguyên nhân thường gặp: compiler xóa mất phần việc, setup bị tính vào giờ, và máy bị nhiễu.
+## 2. Benchmark nói dối
+
+Benchmark in ra một con số, và rất dễ tin con số đó. Nhưng microbenchmark có thể đo thứ khác với đoạn code bạn quan tâm. Ba nguyên nhân thường gặp: compiler xóa mất phần việc, setup bị tính vào giờ, và máy bị nhiễu.
 
 **Compiler xóa mất phần việc.** Nếu kết quả không được dùng và lời gọi inline được, compiler có thể xóa nó, và bạn đang đo một vòng lặp rỗng:
 
@@ -636,17 +699,21 @@ Nhìn `allocs/op`: 598 so với 398. Hai trăm lần cấp phát thừa là củ
 
 **Máy bị nhiễu.** Tiến trình khác, CPU đổi xung nhịp, cache còn lạnh và page fault ở những vòng đầu đều làm một con số lệch hàng chục phần trăm. Hãy dùng máy rảnh, đừng so số đo của hai máy khác nhau, và lặp lại bằng `-count=10`.
 
-**Cái bẫy.** Tin vào một lần chạy. `allocs/op` là con số ổn định nhất vì nó không phụ thuộc tải của máy, nên hãy đọc nó trước `ns/op`.
+**Cái bẫy.** Tin vào một lần chạy. `allocs/op` là con số ổn định nhất vì nó không phụ thuộc tải của máy, nên hãy đọc nó trước `ns/op`. Mục sau nói nó đếm gì.
 
-## `-benchmem` và `allocs/op` cho biết điều gì?
+> **Điểm cần nhớ khi phỏng vấn:** A benchmark that reports about one nanosecond usually timed an empty loop because the compiler removed an unused result; use `b.Loop`, keep setup outside the timer, and repeat the run.
 
-**Trả lời ngắn.** `-benchmem` (hoặc `b.ReportAllocs()` trong một benchmark) thêm `B/op`, số byte cấp phát mỗi vòng, và `allocs/op`, số lần cấp phát riêng lẻ. Mỗi lần cấp phát tốn thời gian ở allocator ngay lúc đó và tốn việc cho garbage collector về sau, nên đường code ít cấp phát thường chịu tải tốt hơn. [Bài runtime](/blog/go-runtime-scheduler-memory-gc/) giải thích vì sao, và [bài tối ưu](/blog/go-optimization-when-and-how/) chỉ cách cắt bớt.
+## 3. Các cột bộ nhớ: `-benchmem` và `allocs/op`
+
+Thời gian dao động theo máy, nên các cột bộ nhớ là nửa ổn định hơn của kết quả. `-benchmem` (hoặc `b.ReportAllocs()` trong một benchmark) thêm `B/op`, số byte cấp phát mỗi vòng, và `allocs/op`, số lần cấp phát riêng lẻ, tức là số lần code xin một khối bộ nhớ mới. Mỗi lần cấp phát tốn thời gian ở allocator ngay lúc đó và tốn việc cho garbage collector về sau, nên đường code ít cấp phát thường chịu tải tốt hơn. [Bài runtime](/blog/go-runtime-scheduler-memory-gc/) giải thích vì sao, và [bài tối ưu](/blog/go-optimization-when-and-how/) chỉ cách cắt bớt.
 
 **Cái bẫy.** Ít lần cấp phát không phải lúc nào cũng nghĩa là ít byte hơn hay nhanh hơn. Một buffer cấp sẵn có thể cấp một khối lớn thay cho nhiều khối nhỏ mà vẫn tốn nhiều byte hơn. Hãy đọc cả ba cột cùng nhau.
 
-## Làm sao so sánh hai lần chạy benchmark?
+> **Điểm cần nhớ khi phỏng vấn:** `-benchmem` adds `B/op` and `allocs/op`; fewer allocations usually scale better under load, but read bytes, allocations and time together.
 
-**Trả lời ngắn.** Chạy mỗi phiên bản với `-count=10`, lưu kết quả, rồi đưa cả hai file cho `benchstat`. Nó in trung vị và độ dao động của từng bên, chạy một phép kiểm định thống kê, và in `~` khi không phân biệt nổi hai lần chạy với nhiễu. Ở đây bản `Join` thứ hai dùng `strings.Builder` thay cho `+=`:
+## 4. So sánh hai lần chạy bằng `benchstat`
+
+Một lần chạy chỉ là một mẫu, nên muốn so hai phiên bản của code thì mỗi bên cần nhiều lần chạy. Chạy mỗi phiên bản với `-count=10`, lưu kết quả, rồi đưa cả hai file cho `benchstat`. Nó in trung vị và độ dao động của từng bên, chạy một phép kiểm định thống kê, và in `~` khi không phân biệt nổi hai lần chạy với nhiễu. Ở đây bản `Join` thứ hai dùng `strings.Builder` thay cho `+=`:
 
 ```go
 // Join glues the parts with commas, using one growing buffer.
@@ -703,9 +770,11 @@ geomean            14.26µ         14.04µ        -1.54%
 
 **Cái bẫy.** `p` nhỏ chỉ cho biết sự khác biệt khó là nhiễu, không cho biết nó có đáng giá hay không. Hãy xem độ lớn của thay đổi và độ dao động. Cài công cụ bằng `go install golang.org/x/perf/cmd/benchstat@latest`.
 
-## Trong một service đang chạy, bạn đo cái gì?
+> **Điểm cần nhớ khi phỏng vấn:** Run old and new with `-count=10` on the same idle machine and compare them with `benchstat`; `~` means no difference was detected, and even a small `p` does not prove the change is worth having.
 
-**Trả lời ngắn.** Benchmark cho biết về một hàm. Metric cho biết người dùng cảm nhận gì trên production. Có ba loại: **counter** chỉ tăng (số request, số lỗi; bạn vẽ tốc độ tăng của nó), **gauge** lên xuống được (request đang xử lý, độ dài hàng đợi), và **histogram** đếm các quan sát vào các bucket (độ trễ request). Với service nhận request, danh sách chuẩn là tốc độ, lỗi và thời lượng (rate, errors, duration).
+## 5. Metric của một service đang chạy
+
+Benchmark đo một hàm trên máy của bạn. Metric cho biết người dùng cảm nhận gì trên production. Có ba loại: **counter** chỉ tăng (số request, số lỗi; bạn vẽ tốc độ tăng của nó), **gauge** lên xuống được (request đang xử lý, độ dài hàng đợi), và **histogram** đếm các quan sát vào các bucket (độ trễ request). Với service nhận request, danh sách chuẩn là tốc độ, lỗi và thời lượng (rate, errors, duration).
 
 ```go
 // prometheus = github.com/prometheus/client_golang/prometheus
@@ -748,9 +817,11 @@ http_requests_total{code="200",route="/orders"} 100
 
 **Cái bẫy là số trung bình.** Với lưu lượng giả định trong code, 98 request mất 4 ms và 2 request mất 900 ms. Trung bình là 21,9 ms, nhìn rất khỏe, còn p99 là 900 ms. Hãy đặt cảnh báo theo percentile, không theo trung bình. Histogram cho phép cộng các bucket của nhiều instance rồi mới tính percentile, ví dụ `histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))`. Lấy trung bình p99 của từng instance cho ra một con số vô nghĩa. Giữ giá trị label có giới hạn, dùng mẫu route chứ không dùng URL thô hay user id, vì mỗi giá trị khác nhau tạo ra một time series mới.
 
-## Profile pprof nào trả lời câu hỏi nào?
+> **Điểm cần nhớ khi phỏng vấn:** Use a counter for totals, a gauge for current levels and a histogram for latency; alert on percentiles rather than the mean, and keep label values bounded.
 
-**Trả lời ngắn.** `pprof` là profiler có sẵn của Go. Một profile là tập các call stack được lấy mẫu, mỗi stack có một trọng số:
+## 6. `pprof`: profile nào trả lời câu hỏi nào
+
+Metric cho biết service chậm, chứ không cho biết chậm ở đâu. `pprof` là profiler có sẵn của Go, và nó trả lời câu "ở đâu". Một profile là tập các call stack được lấy mẫu, mỗi stack có một trọng số:
 
 | Profile | Câu hỏi nó trả lời | Cách bật |
 |---|---|---|
@@ -787,9 +858,11 @@ func main() {
 
 **Cái bẫy.** Dòng import đăng ký các handler vào `http.DefaultServeMux`. Nếu server công khai của bạn cũng dùng mux mặc định, ai cũng xin được profile CPU 30 giây và đọc được tên hàm của bạn. Hãy cho server công khai một mux riêng và gắn profiler vào `127.0.0.1`.
 
-## Đọc CPU profile và flame graph thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** pprof offers CPU, heap, goroutine, block and mutex profiles; serve `net/http/pprof` on a loopback listener and never on the public mux.
 
-**Trả lời ngắn.** Lấy profile khi service đang xử lý tải thực tế (`pprof.StartCPUProfile`, endpoint HTTP, hoặc `-cpuprofile`). Go lấy mẫu call stack khoảng 100 lần mỗi giây CPU, nên hàm nào có nhiều mẫu nhất là nơi thời gian đã trôi đi. Hai cột quan trọng: **flat** là thời gian nằm trong code riêng của hàm, còn **cum** là hàm đó cộng mọi hàm nó gọi.
+## 7. Đọc CPU profile và flame graph
+
+CPU profile là cái đầu tiên cần lấy khi một service chậm. Lấy nó khi service đang xử lý tải thực tế (`pprof.StartCPUProfile`, endpoint HTTP, hoặc `-cpuprofile`). Go lấy mẫu call stack khoảng 100 lần mỗi giây CPU, nên hàm nào có nhiều mẫu nhất là nơi thời gian đã trôi đi. Hai cột quan trọng: **flat** là thời gian nằm trong code riêng của hàm, còn **cum** là hàm đó cộng mọi hàm nó gọi.
 
 ```go
 // checksum is pure arithmetic: all of its time is its own.
@@ -849,9 +922,11 @@ Duration: 4.33s, Total samples = 1330ms (30.73%)
 
 **Cái bẫy.** Profile một service đang rảnh, hoặc một lần chạy ngắn hơn một giây, cho quá ít mẫu để tin. Nhiều frame `runtime.` như `mallocgc` hay `madvise` thường nghĩa là chương trình cấp phát rất nhiều. Hãy chuyển sang heap profile.
 
-## `inuse` và `alloc` trong heap profile khác nhau thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** In a CPU profile, flat is time in the function itself and cum includes its callees; fix the large flat entries, and in a flame graph look for wide boxes with nothing wide on top.
 
-**Trả lời ngắn.** Heap profile có hai kiểu nhìn. `alloc_space` và `alloc_objects` đếm mọi thứ đã cấp phát từ lúc chương trình bắt đầu, tức là lượng rác tốn CPU và công garbage collection. `inuse_space` và `inuse_objects` đếm thứ còn sống sau lần thu gom cuối, tức là thứ tốn RAM. Kiểu nhìn mặc định là `inuse_space`.
+## 8. Heap profile: `inuse` và `alloc`
+
+Khi CPU profile đầy các frame cấp phát, câu hỏi tiếp theo là ai cấp phát, và heap profile trả lời nó. Heap profile có hai kiểu nhìn. `alloc_space` và `alloc_objects` đếm mọi thứ đã cấp phát từ lúc chương trình bắt đầu, tức là lượng rác tốn CPU và công garbage collection. `inuse_space` và `inuse_objects` đếm thứ còn sống sau lần thu gom cuối, tức là thứ tốn RAM. Kiểu nhìn mặc định là `inuse_space`.
 
 ```go
 // buildReport allocates a new, longer string on every +.
@@ -892,9 +967,11 @@ Hàm đã cấp phát khoảng 680 MB hầu như không để lại gì, và 0,1
 
 **Cái bẫy.** Heap profile là mẫu (mặc định một lần cấp phát trong khoảng 512 KB; chương trình nhỏ này hạ `runtime.MemProfileRate` xuống 4096 để có gì đó hiện ra) và nó phản ánh lần thu gom đã xong gần nhất. Để tìm leak, lấy hai profile cách nhau vài phút rồi so sánh, vì một ảnh chụp `inuse` không phân biệt được bộ nhớ đang tăng với một cache lớn nhưng ổn định.
 
-## CPU profile trông rảnh mà request vẫn chậm. Làm gì tiếp?
+> **Điểm cần nhớ khi phỏng vấn:** `alloc` counts everything allocated since the start and finds churn, `inuse` counts what is still alive and finds leaks; compare two `inuse` profiles taken minutes apart.
 
-**Trả lời ngắn.** CPU profile chỉ tính thời gian trên CPU. Goroutine đang chờ lock, channel, lệnh sleep hay mạng không dùng CPU, nên nó vô hình ở đó. Hãy xem các profile có tính thời gian chờ: `block`, `mutex` và `goroutine`. Hai cái đầu mặc định đang tắt:
+## 9. CPU profile trông rảnh: `block` và `mutex`
+
+CPU profile và heap profile đều đếm công việc. Request chậm mà CPU rảnh là chuyện chờ đợi. CPU profile chỉ tính thời gian trên CPU, còn goroutine đang chờ lock, channel, lệnh sleep hay mạng thì không dùng CPU, nên nó vô hình ở đó. Hãy xem các profile có tính thời gian chờ: `block`, `mutex` và `goroutine`. Hai cái đầu mặc định đang tắt:
 
 ```go
 runtime.SetMutexProfileFraction(1) // record every contended unlock
@@ -941,13 +1018,68 @@ CPU profile không có mẫu nào bên trong `bump`, trong khi tám goroutine đ
 
 <GoP18OnOffCpu />
 
-Với service bị treo, `/debug/pprof/goroutine?debug=2` in ra mọi goroutine và thứ nó đang chờ. Thư viện bên thứ ba `fgprof` lấy mẫu theo thời gian đồng hồ, tính cả lúc chờ. `runtime/trace` ghi một dòng thời gian về lập lịch, garbage collection và việc bị chặn trong vài giây (`trace.Start(f)`, rồi `go tool trace trace.out`); nó tốn hơn, nên dùng cho câu hỏi về lập lịch sau khi pprof đã thu hẹp phạm vi.
+Thư viện bên thứ ba `fgprof` lấy mẫu theo thời gian đồng hồ, tính cả lúc chờ. `runtime/trace` ghi một dòng thời gian về lập lịch, garbage collection và việc bị chặn trong vài giây (`trace.Start(f)`, rồi `go tool trace trace.out`); nó tốn hơn, nên dùng cho câu hỏi về lập lịch sau khi pprof đã thu hẹp phạm vi.
 
 **Cái bẫy.** Bật block profile với rate 1 và mutex fraction 1 là ghi lại mọi sự kiện, ổn cho bản demo nhưng quá nặng cho một service đang chịu tải. Trên production hãy dùng tỉ lệ lấy mẫu.
 
-## Làm việc về hiệu năng trên production thế nào?
+> **Điểm cần nhớ khi phỏng vấn:** A CPU profile cannot see goroutines that wait, so for slow requests with an idle CPU read the `block` and `mutex` profiles: block blames `Lock`, the place that waited; mutex blames `Unlock`, the place that held the lock.
 
-**Trả lời ngắn.** Đo, đổi một thứ, đo lại trong cùng điều kiện. Russ Cox đã đưa một benchmark tìm vòng lặp bằng Go từ 25,20 s và 1.302 MB xuống 2,29 s và 351 MB, [nhanh hơn 11 lần](https://go.dev/blog/pprof), bằng cách lặp một chu trình: profile, sửa dòng lớn nhất, profile lại.
+## 10. Tìm goroutine bị leak
+
+Kiểu chờ cuối cùng là kiểu không bao giờ kết thúc. Goroutine bị chặn vĩnh viễn, thường trên một channel không ai dùng nữa, là một **goroutine leak**: nó giữ stack và mọi thứ nó tham chiếu, không có lỗi nào báo, và nó không dùng CPU, nên CPU profile không thấy. Goroutine profile thấy được, vì nó đếm goroutine chứ không đếm thời gian CPU. [Bài goroutine](/blog/go-goroutines-channels-select/) cho thấy các leak kiểu này sinh ra thế nào. Đây là cái nhỏ nhất, `lookup` được gọi ba lần, với các handler pprof trên listener loopback ở mục 6:
+
+```go
+// lookup starts a helper and returns without ever reading its answer.
+func lookup() int {
+	ch := make(chan int)
+	go func() { ch <- 42 }() // nobody receives, so this send blocks forever
+	return 0
+}
+
+func main() {
+	for i := 0; i < 3; i++ {
+		lookup()
+	}
+	log.Fatal(http.ListenAndServe("127.0.0.1:6060", nil)) // net/http/pprof imported
+}
+```
+
+Có hai cách đọc danh sách goroutine. `?debug=2` in từng goroutine riêng: trạng thái trong ngoặc vuông (`chan send` nghĩa là đang chờ gửi vào một channel), stack, và nơi nó được tạo ra. `?debug=1` gom các goroutine đang chờ cùng một chỗ và ghi số lượng ở đầu dòng, nên leak hiện ra như một mục với số đếm cứ tăng khi bạn lấy lại sau vài phút.
+
+<TerminalOutput command={"curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=2' | grep -A4 'chan send'"} label="Apple M2 · Go 1.27.1" caption="Có ba mục như thế này, mỗi lần gọi lookup một mục. Chương trình được build với -trimpath nên đường dẫn file ngắn. Ở đây cắt còn mục đầu.">
+```text
+goroutine 20 [chan send]:
+main.lookup.func1()
+	leak/main.go:12 +0x28
+created by main.lookup in goroutine 1
+	leak/main.go:12 +0x74
+```
+</TerminalOutput>
+
+<TerminalOutput command={"curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=1' | sed -n 2,3p"} label="Apple M2 · Go 1.27.1" caption="Cũng ba goroutine đó nhưng đã được gom: số đếm 3 tại một dòng code.">
+```text
+3 @ 0x1047e86c8 0x1047798a4 0x1047794b8 0x104993da8 0x1047ef704
+#	0x104993da7	main.lookup.func1+0x27	leak/main.go:12
+```
+</TerminalOutput>
+
+Go 1.27 có thêm một profile làm phép kiểm tra này thay bạn. `goroutineleak` (`pprof.Lookup("goroutineleak")` trong `runtime/pprof`, hoặc `/debug/pprof/goroutineleak` qua HTTP) chỉ liệt kê các goroutine bị chặn vĩnh viễn. Nó kết luận bằng cách hỏi liệu còn thứ gì chạy được mà với tới channel mà goroutine đang chờ hay không:
+
+<TerminalOutput command="curl -s 'http://127.0.0.1:6060/debug/pprof/goroutineleak?debug=1'" label="Apple M2 · Go 1.27.1" caption="Chỉ các goroutine bị leak được liệt kê, kèm số đếm. Trên Go 1.27.1 nó chạy được mà không cần cờ nào thêm.">
+```text
+goroutineleak profile: total 3
+3 @ 0x1047e86c8 0x1047798a4 0x1047794b8 0x104993da8 0x1047ef704
+#	0x104993da7	main.lookup.func1+0x27	leak/main.go:12
+```
+</TerminalOutput>
+
+**Cái bẫy.** Leak profile rỗng không chứng minh là không có leak. Goroutine bị chặn trên một channel vẫn còn với tới được, ví dụ channel giữ trong một biến cấp package, thì không được báo, vì vẫn có thể có thứ nhận từ nó. Trong một chương trình thử nhỏ, goroutine chặn trên channel như vậy không có trong profile `goroutineleak`, còn goroutine có channel không ai với tới thì có. Vì thế khi bộ nhớ tăng, hãy so thêm hai bản `goroutine?debug=1` cách nhau vài phút và tìm số đếm đang tăng.
+
+> **Điểm cần nhớ khi phỏng vấn:** A leaked goroutine uses no CPU, so find it in the goroutine profile: `debug=2` lists each goroutine and what it waits on, `debug=1` groups them with a count, and Go 1.27's `goroutineleak` profile lists only the ones blocked forever.
+
+## 11. Làm việc về hiệu năng trên production
+
+Giờ bạn đã có công cụ, và cách dùng chúng là một vòng lặp: đo, đổi một thứ, đo lại trong cùng điều kiện. Russ Cox đã đưa một benchmark tìm vòng lặp bằng Go từ 25,20 s và 1.302 MB xuống 2,29 s và 351 MB, [nhanh hơn 11 lần](https://go.dev/blog/pprof), bằng cách lặp một chu trình: profile, sửa dòng lớn nhất, profile lại.
 
 Trên production, giữ profiler ở loopback và lấy khi cần, hoặc chạy một continuous profiler như Parca hay Pyroscope lấy mẫu liên tục và lưu profile kèm mốc thời gian. Cách thứ hai cho phép bạn xem đêm qua lúc sự cố service đang làm gì, và so sánh trước và sau một lần deploy:
 
@@ -962,29 +1094,18 @@ go tool pprof -top -cum -diff_base=before.pb.gz after.pb.gz
 
 **Cái bẫy.** Thắng ở benchmark chưa phải thắng ở production. Bản nhanh hơn cũng phục vụ nhiều request hơn trong cùng một khoảng thời gian, nên tổng số mẫu thô không so sánh được. Sau khi đổi, hãy xem p99 và tỉ lệ lỗi trên dashboard, và so sánh các profile lấy trong cùng một mức tải.
 
+> **Điểm cần nhớ khi phỏng vấn:** Measure, change one thing, measure again under the same load; capture profiles on demand or continuously, and confirm the win with the production p99, not only with the benchmark.
+
 ## Cần nhớ
 
-| Thuật ngữ | Một dòng |
-|---|---|
-| `b.N` / `b.Loop()` | Framework chọn số vòng lặp; `b.Loop` còn chỉ tính giờ phần vòng lặp và giữ cho việc không bị xóa. |
-| Benchmark nói dối | Kết quả không dùng, setup nằm trong giờ đo, hoặc máy nhiễu. |
-| `allocs/op` | Số lần cấp phát mỗi vòng; ổn định kể cả khi thời gian nhiễu. |
-| `benchstat` | So sánh các lần chạy `-count=10`; `~` nghĩa là không phát hiện khác biệt. |
-| Counter, gauge, histogram | Chỉ tăng, lên xuống, và đếm theo bucket; độ trễ là histogram. |
-| Percentile | p99 là mức độ trễ mà 99% request nằm dưới; trung bình che mất cái đuôi. |
-| flat / cum | Thời gian trong chính hàm, và thời gian trong nó cộng các hàm nó gọi. |
-| `alloc` / `inuse` | Đã cấp phát từ đầu (rác), và còn sống sau lần thu gom cuối (RAM). |
-| `block` / `mutex` | Goroutine chờ ở đâu; mutex profile đổ lỗi cho `Unlock`, block profile cho `Lock`. |
-| Continuous profiling | Lấy mẫu liên tục và lưu profile, để nhìn lại và so sánh. |
-
-**Quy tắc ngón tay cái**
-
-- Đo trước, và đừng bao giờ tin một lần chạy benchmark.
-- Đọc `allocs/op` trước `ns/op`, và dùng `benchstat` với `-count=10`.
-- Cảnh báo theo percentile, không theo trung bình.
-- CPU cao: CPU profile. Bộ nhớ tăng: `inuse`. Chậm mà CPU rảnh: `block`, `mutex`, `goroutine`.
-- Profiler ở `127.0.0.1`, không bao giờ trên mux công khai.
-- Sau khi đổi, đo lại trong cùng mức tải.
+1. Benchmark là một bài test chạy đoạn code N lần và bấm giờ; `b.N` hoặc `b.Loop()` để framework tự chọn số lần.
+2. Nó nói dối khi kết quả không dùng, setup nằm trong giờ đo, hoặc máy nhiễu; `allocs/op` vẫn ổn định khi thời gian thì không.
+3. `-benchmem` thêm `B/op` và `allocs/op`; đọc cả ba cột cùng nhau.
+4. `benchstat` so sánh các lần chạy `-count=10`; `~` nghĩa là không phát hiện khác biệt.
+5. Metric cho biết người dùng cảm nhận gì: counter, gauge, histogram; cảnh báo theo percentile, không bao giờ theo trung bình.
+6. pprof lấy mẫu call stack: ở CPU profile, flat là thời gian riêng của hàm còn cum gồm cả hàm nó gọi; ở heap profile, `alloc` là lượng rác còn `inuse` là RAM.
+7. `block` và `mutex` giải thích request chậm khi CPU rảnh; profile `goroutine` và `goroutineleak` tìm goroutine kẹt vĩnh viễn.
+8. Giữ profiler ở `127.0.0.1`, đổi một thứ mỗi lần, và đo lại trong cùng mức tải.
 
 ## Câu hỏi phỏng vấn
 
@@ -1009,7 +1130,7 @@ go tool pprof -top -cum -diff_base=before.pb.gz after.pb.gz
 <InterviewQ q="Bộ nhớ của một service cứ tăng. Bạn tìm nguyên nhân bằng pprof thế nào?" label="Gợi ý trả lời">
 - Lấy một `heap` profile với `inuse_space` và một cái nữa vài phút sau, rồi so bằng `-diff_base`.
 - Giải thích `alloc` và `inuse`: `alloc` là lượng rác, `inuse` là thứ còn sống.
-- Xem thêm profile `goroutine`, vì goroutine bị kẹt giữ bộ nhớ sống.
+- Xem thêm profile `goroutine` (hoặc profile `goroutineleak` của Go 1.27), vì goroutine bị kẹt giữ bộ nhớ sống.
 </InterviewQ>
 
 <InterviewQ q="CPU thấp mà request chậm, trên production. Bạn làm gì?" label="Gợi ý trả lời">
