@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rewrite the 14 DDIA posts into the chapter shape of the Go and Architecture ladders (root idea, numbered
+**Goal:** Rewrite the 14 DDIA posts into the chapter shape of the Go and Architecture ladders (numbered
 sections that build on each other, interview lines, numbered "Cần nhớ", no "Tự ôn"), keeping the length about flat,
 so no post leans on a concept a later post teaches.
 

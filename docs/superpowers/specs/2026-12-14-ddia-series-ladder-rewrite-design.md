@@ -16,7 +16,7 @@ still much longer than its neighbours.
 
 ## Goals
 
-- Every post reads as one chapter: root idea first, each section's first sentence ties it to the previous one.
+- Every post reads as one chapter: each section's first sentence ties it to the previous one, and each section answers why it exists, what it gives you and how to use it.
 - Across the series **no concept is used before it is taught**. A concept is taught in exactly one post. Earlier posts
   either do not mention it or give it one plain clause.
 - Each section ends with an interview line (English sentence, both halves).
@@ -95,8 +95,7 @@ Owners may find more; the checker (`scripts/ddia/ladder.ts`) lists candidates an
 
 Every post, EN and VI alike:
 
-1. **Opening.** The post's hook (case or story) stays. After it, one short paragraph names the root idea and what the
-   post rests on, ending "Each section builds on the one before and ends with a sentence you can say in an interview."
+1. **Opening.** The post's hook (case or story) stays. No separate "root idea / what this post rests on" paragraph (Khang, 2026-12-14: redundant). The ladder shows in the link sentences, not in an announcement.
 2. **Numbered sections.** `## 1. Topic` (topic, not a question). The DDIA posts already number their H2 headings; keep
    the slugs where the heading text does not change. The first sentence of each section ties it to the previous one.
 3. **Interview line** at the end of every section, as a blockquote, English sentence in both halves:
@@ -162,3 +161,7 @@ follow" win over the number.
 - Exact section order inside a post (it must follow the ladder), wording of link sentences and interview lines.
 - Which sentences to trim to keep the length flat.
 - Remember-list wording (5 to 8 points).
+
+## Reader test (Khang, 2026-12-14)
+
+The post must let a newcomer organise the knowledge: for every idea say **why it exists, what it gives you, how to use it**, in plain words first, term second.
