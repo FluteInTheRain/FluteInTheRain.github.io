@@ -1,6 +1,6 @@
 # Go series as a ladder: each section builds on the one before
 
-Date: 2026-12-14. Status: **draft, waiting for Khang's approval**. Builds on
+Date: 2026-12-14. Status: **approved by Khang 2026-12-14**. Builds on
 `2026-12-09-go-series-interview-condensed-design.md` (13 posts, interview quiz, word counter). Everything there still
 holds unless this document changes it.
 
@@ -16,7 +16,8 @@ Khang gave a model (pasted 2026-12-14, a Vietnamese chapter "Go program là gì?
 1. Start from the root idea ("Go is a compiled language: source → compiler → binary → CPU").
 2. Each section opens from the previous one ("Once we have source code, we need a command to compile and run it").
 3. Each section ends with **"Điểm cần nhớ khi phỏng vấn"**: one sentence in English, ready to say in an interview.
-4. The chapter ends with **"Chỉ cần nhớ N ý"**: a short numbered list.
+4. The chapter ends with a short numbered list of the points to remember ("Chỉ cần nhớ N ý" in the model; the site keeps
+   the heading "Cần nhớ").
 
 Khang rejected (2026-12-14) adding "what you need first" boxes at the top and "the next post uses this to..." lines at
 the bottom. The order itself must carry the ladder.
@@ -75,7 +76,7 @@ the `parts` order and acts in `src/data/series.ts` change (and the "series" prev
 
 Why the move: testing (old 9) only needs posts 1–7, and post 11 needs it (`testing.B`). Runtime (old 8) explains heap,
 escape and GC, which post 11 measures and post 12 cuts; it also covers containers, which belong after the HTTP service
-exists. AI's call; Khang can keep the old order and the ledger still works with small changes.
+exists. Proposed by AI, **approved by Khang 2026-12-14**.
 
 ### Concept ledger (moves that today break the ladder)
 
@@ -103,7 +104,7 @@ Every content section, EN and VI alike:
 3. **Plain explanation** first, then the code, figure or table that shows it.
 4. **The trap**, if the section has one, after the explanation (today's content, kept).
 5. **Interview line**: a short block, the sentence you would say in an interview, **in English in both halves** as in
-   Khang's model. EN label "Say it in an interview", VI label "Điểm cần nhớ khi phỏng vấn". Rendered as a blockquote
+   Khang's model (**Khang 2026-12-14: keep it in English**). EN label "Say it in an interview", VI label "Điểm cần nhớ khi phỏng vấn". Rendered as a blockquote
    (`> **Say it in an interview:** ...`), so no new component. AI's call on the markup.
 
 The "**Short answer.**" label is removed everywhere (supersedes open PR #129, which is closed once this lands).
@@ -112,9 +113,8 @@ The post opens with a short paragraph naming the root idea, not "each section be
 
 ## End of post
 
-- `## Remember this / Cần nhớ` becomes the numbered list from Khang's model: "Only N things to remember" / "Chỉ cần nhớ
-  N ý", N between 5 and 8, one line each, in the order the sections taught them. The term table goes away. AI's call to
-  keep the heading name so the review-block standard of 2026-12-04 still matches.
+- `## Remember this / Cần nhớ` keeps its title (Khang 2026-12-14) but its body becomes a numbered list of 5 to 8
+  points, one line each, in the order the sections taught them, as in Khang's model. The term table goes away.
 - `## Asked in interviews / Câu hỏi phỏng vấn`: the 5 `<InterviewQ>` stay. Fix any whose topic moved to another post.
 - No "Check yourself" block is added (the Go series never had one).
 
@@ -191,8 +191,8 @@ The post opens with a short paragraph naming the root idea, not "each section be
 - Wording of link sentences and interview lines.
 - Act names and blurbs after the reorder.
 
-## Open (Khang to confirm)
+## Settled with Khang (2026-12-14)
 
-- Post order change (testing to 8, runtime to 10): AI's proposal.
-- Interview line kept in English in the VI half, as in Khang's model.
-- Term table in "Remember this" replaced by the numbered list.
+- Post order change (testing to 8, runtime to 10): approved.
+- Interview line stays in English in the VI half: approved.
+- End block keeps the title "Remember this / Cần nhớ", body written as numbered points.
