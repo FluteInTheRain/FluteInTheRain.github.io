@@ -1,0 +1,380 @@
+---
+title: "From a URL to a Gin handler"
+title_vi: "Từ một URL tới handler của Gin"
+description: "What really happens between typing a URL and your Go function running: DNS, TCP, TLS, the HTTP message, net/http, the Gin Engine, routes, gin.Context and middleware, traced with real curl output."
+description_vi: "Điều gì thật sự xảy ra từ lúc gõ một URL tới lúc hàm Go của bạn chạy: DNS, TCP, TLS, thông điệp HTTP, net/http, Gin Engine, route, gin.Context và middleware, truy vết bằng output curl thật."
+date: 2026-12-14
+category: "backend"
+tags: ["golang", "gin", "http", "backend", "networking"]
+draft: true
+sources:
+  - { title: "An overview of HTTP", author: "MDN Web Docs", url: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview" }
+  - { title: "HTTP Semantics (RFC 9110)", author: "IETF", url: "https://www.rfc-editor.org/rfc/rfc9110" }
+  - { title: "net/http package documentation (Handler, Server)", author: "The Go Authors", url: "https://pkg.go.dev/net/http" }
+  - { title: "Gin Web Framework documentation", author: "Gin contributors", url: "https://gin-gonic.com/docs/" }
+  - { title: "gin package documentation (Engine, Context)", author: "Gin contributors", url: "https://pkg.go.dev/github.com/gin-gonic/gin" }
+  - { title: "What is DNS?", author: "Cloudflare Learning Center", url: "https://www.cloudflare.com/learning/dns/what-is-dns/" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A web request looks like magic until you see what it is made of: **bytes on a connection**. A server reads those bytes, turns them into a Go value, and calls one of your functions. This post climbs from the wire up to a single Gin handler, and every step stands on the one before it.
+
+## 1. From a URL to a connection
+
+Before any HTTP is sent, the client needs a connection. It takes three steps. DNS turns the name `example.com` into an IP address. TCP opens a reliable connection to that address and a port. For `https`, TLS then agrees on keys so everything after is encrypted. Only then do request bytes flow.
+
+`curl -v` prints each step. This is a real trace from today:
+
+<TerminalOutput command="curl -v https://example.com/ -o /dev/null" label="curl 8.7.1 · 2026-12-14" caption="The name resolved to addresses first, then the TLS handshake ran, and only then did the request go out.">
+```text
+* Host example.com:443 was resolved.
+* IPv4: 104.20.23.154, 172.66.147.243
+* (304) (OUT), TLS handshake, Client hello (1):
+* (304) (IN), TLS handshake, Server hello (2):
+* (304) (IN), TLS handshake, Certificate (11):
+* (304) (IN), TLS handshake, Finished (20):
+* SSL certificate verify ok.
+> GET / HTTP/2
+> Host: example.com
+< HTTP/2 200
+```
+</TerminalOutput>
+
+A slow page can be slow here, before your code is involved at all: a slow name lookup or a failed handshake looks exactly like a slow server from the outside. So remember the order: name, connection, encryption, request.
+
+> **Say it in an interview:** A request first needs DNS to find the address, a TCP connection to reach it and, for HTTPS, a TLS handshake; only after that are HTTP bytes sent.
+
+## 2. The HTTP message
+
+Once the connection exists, a request is plain text in a fixed shape: a start line with the method and path, header lines, an empty line, then an optional body. The response mirrors it: a status line, headers, an empty line, a body. This is a real exchange with the demo service of this series:
+
+<TerminalOutput command="curl -sv localhost:4324/cases/7" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Lines starting with > are what the client sent, lines starting with < are what the server answered.">
+```text
+> GET /cases/7 HTTP/1.1
+> Host: localhost:4324
+> User-Agent: curl/8.7.1
+> Accept: */*
+>
+< HTTP/1.1 200 OK
+< Content-Type: application/json; charset=utf-8
+< Date: Mon, 14 Dec 2026 09:27:46 GMT
+< Content-Length: 26
+<
+{"id":"7","status":"open"}
+```
+</TerminalOutput>
+
+The method says what to do (`GET` reads, `POST` creates). The status code says how it went: 2xx success, 3xx redirect, 4xx the client made a mistake, 5xx the server failed. The first digit is what clients and monitors branch on: a retry loop retries a 503 but never a 400, because repeating a mistake does not fix it.
+
+> **Say it in an interview:** An HTTP message is a start line, headers, an empty line and an optional body; the status code's first digit tells success (2), redirect (3), client error (4) or server error (5).
+
+## 3. The server turns bytes into a call
+
+Your program has to listen on a port, accept connections, read those bytes and parse them. Go's `net/http` does all of that. For each request it builds an `*http.Request` and a `http.ResponseWriter`, and then calls one method of one interface:
+
+`ServeHTTP(w http.ResponseWriter, r *http.Request)`
+
+Anything with that method is an `http.Handler`. Everything in this series, Gin included, is a way to build such a handler. The standard library part is covered in [the Go HTTP service post](/blog/go-http-service-net-http-json-middleware/); here we only need the idea that the server calls your function once per request, each on its own goroutine.
+
+> **Say it in an interview:** `net/http` listens, parses each request into an `*http.Request` and calls `Handler.ServeHTTP`, so any type with that method can serve traffic.
+
+## 4. The Gin Engine is a Handler
+
+Gin does not replace `net/http`. Its `*gin.Engine` simply implements `ServeHTTP`. So you hand the Engine to a normal `http.Server`:
+
+```go
+	r := gin.New()
+	r.Use(gin.Recovery(), timing())
+	r.GET("/cases/:id", getCase)
+
+	// r is an *gin.Engine, and an Engine is an http.Handler.
+	srv := &http.Server{Addr: ":4324", Handler: r}
+	log.Fatal(srv.ListenAndServe())
+```
+
+Read it bottom to top: `ListenAndServe` accepts connections, and for every request it calls `r.ServeHTTP`. Gin is what runs inside that call. `gin.New()` gives an empty Engine, and `r.Use(...)` adds the pieces every request passes through (section 7).
+
+> **Say it in an interview:** `*gin.Engine` implements `http.Handler`, so you can put it in an `http.Server` as the `Handler`; Gin is the code that runs inside `ServeHTTP`.
+
+## 5. The route tree: method plus path
+
+The Engine keeps a tree of routes. A route is a method and a path pattern, and `:id` is a path parameter: it matches one segment and keeps its value. When a request arrives, Gin walks the tree with the method and path and picks the handler. If nothing matches, Gin answers 404 for you:
+
+<TerminalOutput command="curl -s localhost:4324/nope" label="Go 1.27.1 · Gin v1.12.0" caption="No route matches /nope, so the Engine itself writes the answer. Our code never ran.">
+```text
+404 page not found
+```
+</TerminalOutput>
+
+A path match does not need a regular expression or a loop over all routes, so adding hundreds of routes keeps lookups fast.
+
+> **Say it in an interview:** Gin stores routes in a tree keyed by method and path, `:name` captures a path parameter, and an unmatched request gets a 404 without running any handler.
+
+## 6. gin.Context: one request, one object
+
+A Gin handler has one parameter, `*gin.Context`. It wraps the request and the response for this one call: read the path parameter, query string, headers and body, and write the status and body back.
+
+```go
+func getCase(c *gin.Context) {
+	id := c.Param("id")
+	c.JSON(http.StatusOK, gin.H{"id": id, "status": "open"})
+}
+```
+
+`c.Param("id")` reads the value captured by `:id`. `c.JSON` sets the status, sets `Content-Type` and writes the JSON body in one call. That is the `{"id":"7","status":"open"}` you saw in section 2. The Context is reused by Gin after the handler returns, so never keep it in a goroutine that outlives the request; copy it with `c.Copy()` first.
+
+> **Say it in an interview:** `*gin.Context` carries the request and the response for one call, with helpers such as `Param` and `JSON`; Gin reuses it afterwards, so a goroutine that outlives the request must use `c.Copy()`.
+
+## 7. Middleware: a chain around the handler
+
+Some work belongs to every request: timing, logging, recovering from a panic. A middleware is a function with the same `*gin.Context` signature, and the Engine runs middleware and the handler as one chain. Calling `c.Next()` runs the rest of the chain; code before it runs on the way in, code after it on the way out.
+
+```go
+func timing() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		fmt.Printf("%s %s -> %d in %s\n", c.Request.Method, c.Request.URL.Path, c.Writer.Status(), time.Since(start).Round(time.Microsecond))
+	}
+}
+```
+
+`r.Use(gin.Recovery(), timing())` puts them in order, and order matters: `gin.Recovery()` is outermost, so it catches a panic from anything inside it. A middleware can also stop the chain with `c.Abort()`, so the handler never runs. After two requests the server printed:
+
+<TerminalOutput command="go run ./p01_lifecycle" label="Go 1.27.1 · Gin v1.12.0" caption="The line is printed after the handler finished. The 404 request never reached getCase, but the middleware still ran.">
+```text
+GET /cases/7 -> 200 in 123µs
+GET /nope -> 404 in 0s
+```
+</TerminalOutput>
+
+> **Say it in an interview:** Middleware wraps the handler in a chain; code before `c.Next()` runs on the way in, code after it on the way out, and `c.Abort()` stops the chain, so the registration order decides who sees what.
+
+## Remember this
+
+1. A request needs DNS, a TCP connection and, for HTTPS, a TLS handshake before any HTTP is sent.
+2. An HTTP message is a start line, headers, an empty line and a body; the first digit of the status code tells the outcome.
+3. `net/http` parses each request and calls `ServeHTTP` on an `http.Handler`.
+4. `*gin.Engine` is an `http.Handler`, so it goes into an `http.Server` as `Handler`.
+5. Routes are a tree of method plus path; `:id` captures a path parameter; no match means 404.
+6. `*gin.Context` is one request's object; copy it with `c.Copy()` before using it past the handler.
+7. Middleware runs around the handler: before `c.Next()` in, after it out; `c.Abort()` stops the chain; order is the order of `Use`.
+
+## Asked in interviews
+
+<InterviewQ q="What happens between typing a URL and your handler running?">
+- DNS resolves the name, TCP connects, TLS encrypts for HTTPS; then the HTTP request is sent.
+- The server parses the bytes into an `http.Request` and calls the handler's `ServeHTTP`.
+- Add where time can go: each step can be slow before your code starts, so measure with `curl -v`.
+</InterviewQ>
+
+<InterviewQ q="How can Gin run on top of net/http?">
+- `*gin.Engine` implements `ServeHTTP`, so it is an `http.Handler`.
+- Put it in an `http.Server{Handler: r}`, or call `r.Run`, which does the same.
+- Say what Gin adds: routing, `gin.Context` and the middleware chain.
+</InterviewQ>
+
+<InterviewQ q="What is middleware in Gin, and what does c.Next do?">
+- A function with the handler signature that runs around the real handler.
+- `c.Next()` runs the rest of the chain; code before it is the way in, code after it is the way out.
+- Mention order: `Recovery` first, so it catches panics from the rest; `c.Abort()` stops the chain.
+</InterviewQ>
+
+<InterviewQ q="How does Gin choose a handler, and what happens if none matches?">
+- It looks up the method and path in a route tree; `:id` captures one path segment.
+- With no match the Engine writes a 404 itself and no handler runs, but global middleware still does.
+- Mention that one path can have different handlers per method.
+</InterviewQ>
+
+<InterviewQ q="Can you start a goroutine inside a handler and use the *gin.Context there?">
+- Not safely: Gin reuses the Context after the handler returns, so the goroutine may see another request's data.
+- Use `c.Copy()` for a read-only copy, or pass in the values you need.
+- Say the cleaner rule: do not let work that needs the request outlive it without its own copy.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một request web trông như phép màu cho tới khi bạn biết nó làm bằng gì: **các byte trên một kết nối**. Server đọc các byte đó, biến chúng thành một giá trị Go, rồi gọi một hàm của bạn. Bài này đi từ dây mạng lên tới một handler Gin, mỗi bước đứng trên bước trước.
+
+## 1. Từ một URL tới một kết nối
+
+Trước khi gửi bất kỳ dòng HTTP nào, client cần có kết nối. Có ba bước. DNS đổi tên `example.com` thành địa chỉ IP. TCP mở một kết nối tin cậy tới địa chỉ và cổng đó. Với `https`, TLS thỏa thuận khóa để mọi thứ sau đó được mã hóa. Chỉ khi đó các byte của request mới đi.
+
+`curl -v` in ra từng bước. Đây là một trace thật chạy hôm nay:
+
+<TerminalOutput command="curl -v https://example.com/ -o /dev/null" label="curl 8.7.1 · 2026-12-14" caption="Tên được phân giải ra địa chỉ trước, rồi bắt tay TLS, và chỉ sau đó request mới được gửi.">
+```text
+* Host example.com:443 was resolved.
+* IPv4: 104.20.23.154, 172.66.147.243
+* (304) (OUT), TLS handshake, Client hello (1):
+* (304) (IN), TLS handshake, Server hello (2):
+* (304) (IN), TLS handshake, Certificate (11):
+* (304) (IN), TLS handshake, Finished (20):
+* SSL certificate verify ok.
+> GET / HTTP/2
+> Host: example.com
+< HTTP/2 200
+```
+</TerminalOutput>
+
+Một trang chậm có thể chậm ngay ở đây, khi code của bạn còn chưa dính vào: tra tên chậm hay bắt tay thất bại nhìn từ bên ngoài giống hệt một server chậm. Nên hãy nhớ thứ tự: tên, kết nối, mã hóa, request.
+
+> **Điểm cần nhớ khi phỏng vấn:** A request first needs DNS to find the address, a TCP connection to reach it and, for HTTPS, a TLS handshake; only after that are HTTP bytes sent.
+
+## 2. Thông điệp HTTP
+
+Khi đã có kết nối, một request là văn bản thuần có hình dạng cố định: dòng đầu có method và đường dẫn, các dòng header, một dòng trống, rồi phần body (có thể không có). Response phản chiếu lại: dòng trạng thái, header, dòng trống, body. Đây là một lần trao đổi thật với service demo của series:
+
+<TerminalOutput command="curl -sv localhost:4324/cases/7" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Dòng bắt đầu bằng > là phần client gửi, dòng bắt đầu bằng < là phần server trả lời.">
+```text
+> GET /cases/7 HTTP/1.1
+> Host: localhost:4324
+> User-Agent: curl/8.7.1
+> Accept: */*
+>
+< HTTP/1.1 200 OK
+< Content-Type: application/json; charset=utf-8
+< Date: Mon, 14 Dec 2026 09:27:46 GMT
+< Content-Length: 26
+<
+{"id":"7","status":"open"}
+```
+</TerminalOutput>
+
+Method nói cần làm gì (`GET` để đọc, `POST` để tạo). Mã trạng thái nói kết quả ra sao: 2xx thành công, 3xx chuyển hướng, 4xx client sai, 5xx server lỗi. Chữ số đầu là thứ client và hệ thống giám sát dựa vào: vòng thử lại sẽ thử lại một lỗi 503 nhưng không bao giờ thử lại lỗi 400, vì lặp lại một sai lầm không làm nó hết sai.
+
+> **Điểm cần nhớ khi phỏng vấn:** An HTTP message is a start line, headers, an empty line and an optional body; the status code's first digit tells success (2), redirect (3), client error (4) or server error (5).
+
+## 3. Server biến byte thành một lời gọi hàm
+
+Chương trình của bạn phải lắng nghe một cổng, nhận kết nối, đọc các byte và phân tích chúng. `net/http` của Go làm hết việc đó. Với mỗi request, nó tạo một `*http.Request` và một `http.ResponseWriter`, rồi gọi một phương thức của một interface:
+
+`ServeHTTP(w http.ResponseWriter, r *http.Request)`
+
+Bất cứ thứ gì có phương thức này đều là một `http.Handler`. Mọi thứ trong series này, kể cả Gin, chỉ là cách dựng ra một handler như vậy. Phần thư viện chuẩn đã có trong [bài về HTTP service của Go](/blog/go-http-service-net-http-json-middleware/); ở đây chỉ cần ý rằng server gọi hàm của bạn một lần cho mỗi request, mỗi lần trên một goroutine riêng.
+
+> **Điểm cần nhớ khi phỏng vấn:** `net/http` listens, parses each request into an `*http.Request` and calls `Handler.ServeHTTP`, so any type with that method can serve traffic.
+
+## 4. Gin Engine là một Handler
+
+Gin không thay thế `net/http`. `*gin.Engine` của nó chỉ cài đặt `ServeHTTP`. Nên bạn đưa Engine cho một `http.Server` bình thường:
+
+```go
+	r := gin.New()
+	r.Use(gin.Recovery(), timing())
+	r.GET("/cases/:id", getCase)
+
+	// r is an *gin.Engine, and an Engine is an http.Handler.
+	srv := &http.Server{Addr: ":4324", Handler: r}
+	log.Fatal(srv.ListenAndServe())
+```
+
+Đọc từ dưới lên: `ListenAndServe` nhận kết nối, và với mỗi request nó gọi `r.ServeHTTP`. Gin là phần chạy bên trong lời gọi đó. `gin.New()` cho một Engine trống, còn `r.Use(...)` thêm những mắt xích mà mọi request đều đi qua (mục 7).
+
+> **Điểm cần nhớ khi phỏng vấn:** `*gin.Engine` implements `http.Handler`, so you can put it in an `http.Server` as the `Handler`; Gin is the code that runs inside `ServeHTTP`.
+
+## 5. Cây route: method cộng đường dẫn
+
+Engine giữ một cây các route. Một route là một method và một mẫu đường dẫn, còn `:id` là tham số đường dẫn: nó khớp một đoạn và giữ lại giá trị. Khi request tới, Gin đi dọc cây theo method và đường dẫn rồi chọn handler. Nếu không route nào khớp, Gin tự trả 404:
+
+<TerminalOutput command="curl -s localhost:4324/nope" label="Go 1.27.1 · Gin v1.12.0" caption="Không route nào khớp /nope, nên chính Engine viết câu trả lời. Code của ta không chạy.">
+```text
+404 page not found
+```
+</TerminalOutput>
+
+Việc khớp đường dẫn không cần biểu thức chính quy hay vòng lặp qua mọi route, nên thêm hàng trăm route vẫn tra cứu nhanh.
+
+> **Điểm cần nhớ khi phỏng vấn:** Gin stores routes in a tree keyed by method and path, `:name` captures a path parameter, and an unmatched request gets a 404 without running any handler.
+
+## 6. gin.Context: một request, một đối tượng
+
+Một handler Gin có đúng một tham số, `*gin.Context`. Nó bọc request và response của lần gọi này: đọc tham số đường dẫn, query string, header và body, rồi ghi status và body trả về.
+
+```go
+func getCase(c *gin.Context) {
+	id := c.Param("id")
+	c.JSON(http.StatusOK, gin.H{"id": id, "status": "open"})
+}
+```
+
+`c.Param("id")` đọc giá trị mà `:id` đã bắt. `c.JSON` đặt status, đặt `Content-Type` và ghi body JSON trong một lời gọi. Đó là `{"id":"7","status":"open"}` bạn đã thấy ở mục 2. Gin dùng lại Context sau khi handler trả về, nên đừng giữ nó trong một goroutine sống lâu hơn request; hãy sao chép bằng `c.Copy()` trước.
+
+> **Điểm cần nhớ khi phỏng vấn:** `*gin.Context` carries the request and the response for one call, with helpers such as `Param` and `JSON`; Gin reuses it afterwards, so a goroutine that outlives the request must use `c.Copy()`.
+
+## 7. Middleware: một chuỗi bao quanh handler
+
+Có việc thuộc về mọi request: đo thời gian, ghi log, phục hồi sau panic. Middleware là một hàm có cùng chữ ký `*gin.Context`, và Engine chạy middleware cùng handler như một chuỗi. Gọi `c.Next()` chạy phần còn lại của chuỗi; code trước nó chạy lúc đi vào, code sau nó chạy lúc đi ra.
+
+```go
+func timing() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		fmt.Printf("%s %s -> %d in %s\n", c.Request.Method, c.Request.URL.Path, c.Writer.Status(), time.Since(start).Round(time.Microsecond))
+	}
+}
+```
+
+`r.Use(gin.Recovery(), timing())` xếp chúng theo thứ tự, và thứ tự quan trọng: `gin.Recovery()` ở ngoài cùng nên bắt được panic từ mọi thứ bên trong. Một middleware cũng có thể dừng chuỗi bằng `c.Abort()`, khi đó handler không chạy. Sau hai request, server đã in:
+
+<TerminalOutput command="go run ./p01_lifecycle" label="Go 1.27.1 · Gin v1.12.0" caption="Dòng này được in sau khi handler chạy xong. Request 404 không hề tới getCase, nhưng middleware vẫn chạy.">
+```text
+GET /cases/7 -> 200 in 123µs
+GET /nope -> 404 in 0s
+```
+</TerminalOutput>
+
+> **Điểm cần nhớ khi phỏng vấn:** Middleware wraps the handler in a chain; code before `c.Next()` runs on the way in, code after it on the way out, and `c.Abort()` stops the chain, so the registration order decides who sees what.
+
+## Cần nhớ
+
+1. Một request cần DNS, một kết nối TCP và, với HTTPS, một cú bắt tay TLS trước khi có bất kỳ dòng HTTP nào.
+2. Thông điệp HTTP gồm dòng đầu, header, dòng trống và body; chữ số đầu của mã trạng thái cho biết kết quả.
+3. `net/http` phân tích từng request và gọi `ServeHTTP` của một `http.Handler`.
+4. `*gin.Engine` là một `http.Handler`, nên đưa vào `http.Server` làm `Handler`.
+5. Route là cây gồm method cộng đường dẫn; `:id` bắt tham số đường dẫn; không khớp thì 404.
+6. `*gin.Context` là đối tượng của một request; dùng `c.Copy()` trước khi dùng nó ngoài handler.
+7. Middleware chạy quanh handler: trước `c.Next()` là đi vào, sau là đi ra; `c.Abort()` dừng chuỗi; thứ tự là thứ tự của `Use`.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="What happens between typing a URL and your handler running?" label="Gợi ý trả lời">
+- DNS đổi tên ra địa chỉ, TCP kết nối, TLS mã hóa với HTTPS; rồi request HTTP mới được gửi.
+- Server phân tích byte thành `http.Request` và gọi `ServeHTTP` của handler.
+- Nói thêm thời gian có thể mất ở đâu: mỗi bước đều có thể chậm trước khi code chạy, nên đo bằng `curl -v`.
+</InterviewQ>
+
+<InterviewQ q="How can Gin run on top of net/http?" label="Gợi ý trả lời">
+- `*gin.Engine` cài đặt `ServeHTTP`, nên nó là một `http.Handler`.
+- Đặt vào `http.Server{Handler: r}`, hoặc gọi `r.Run`, làm đúng việc đó.
+- Nêu Gin thêm gì: routing, `gin.Context` và chuỗi middleware.
+</InterviewQ>
+
+<InterviewQ q="What is middleware in Gin, and what does c.Next do?" label="Gợi ý trả lời">
+- Một hàm có chữ ký như handler, chạy quanh handler thật.
+- `c.Next()` chạy phần còn lại của chuỗi; code trước nó là đường vào, code sau nó là đường ra.
+- Nhắc thứ tự: `Recovery` đứng đầu để bắt panic của phần còn lại; `c.Abort()` dừng chuỗi.
+</InterviewQ>
+
+<InterviewQ q="How does Gin choose a handler, and what happens if none matches?" label="Gợi ý trả lời">
+- Nó tra method và đường dẫn trong cây route; `:id` bắt một đoạn đường dẫn.
+- Không khớp thì Engine tự viết 404 và không handler nào chạy, nhưng middleware toàn cục vẫn chạy.
+- Nhắc rằng cùng một đường dẫn có thể có handler khác nhau theo method.
+</InterviewQ>
+
+<InterviewQ q="Can you start a goroutine inside a handler and use the *gin.Context there?" label="Gợi ý trả lời">
+- Không an toàn: Gin dùng lại Context sau khi handler trả về, nên goroutine có thể thấy dữ liệu của request khác.
+- Dùng `c.Copy()` để có bản sao chỉ đọc, hoặc truyền vào những giá trị cần.
+- Nêu quy tắc gọn hơn: đừng để việc cần request sống lâu hơn nó mà không có bản sao riêng.
+</InterviewQ>
+
+</Vi>
