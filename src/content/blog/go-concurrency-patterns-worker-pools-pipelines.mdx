@@ -37,11 +37,11 @@ import heroCheckout from '../../assets/blog/go-concurrency-patterns-worker-pools
 
 <Figure src={heroCheckout} alt="A row of supermarket checkout lanes seen from the front of the store, some lanes staffed and some empty" caption="Checkout lanes are a worker pool: shoppers join one queue, and a fixed number of open lanes serve them. Opening more lanes shortens the queue, until the lanes cost more than they help." sourceTitle="Wikimedia Commons: Aldi Süd supermarket checkout lanes in Franklin, North Carolina, US 15.jpg (CC BY 4.0, Harrison Keely)" sourceUrl="https://commons.wikimedia.org/wiki/File:Aldi_S%C3%BCd_supermarket_checkout_lanes_in_Franklin,_North_Carolina,_US_15.jpg" />
 
-Once you can start goroutines and pass values over channels, interviewers ask how you combine them. Each section below is one question you are likely to hear: a short answer, a small program, then the trap. Channels, `select` and leaks are in [the goroutines post](/blog/go-goroutines-channels-select/); `context` is in [the context post](/blog/go-context-timeouts-mutexes/). Every program and every output here was run on Go 1.27.1 (`errgroup` from `golang.org/x/sync` v0.25.0, `rate` from `golang.org/x/time` v0.16.0).
+Once you can start goroutines and pass values over channels, the next skill is combining them with `context` and `WaitGroup` into reusable shapes. This chapter climbs from the simplest shape to the limits around it: a pool of workers on one queue, a way to stop it when the consumer leaves, pools chained into pipelines, one stage split across several workers, then the same cap built with a semaphore and with `errgroup`, and last the two limits that are not about workers at all, rate and queue size. Channels, `select` and leaks are in [the goroutines post](/blog/go-goroutines-channels-select/); `context` is in [the context post](/blog/go-context-timeouts-mutexes/). Every program and every output here was run on Go 1.27.1 (`errgroup` from `golang.org/x/sync` v0.25.0, `rate` from `golang.org/x/time` v0.16.0).
 
-## Why use a worker pool instead of one goroutine per job?
+## 1. Worker pools: why not one goroutine per job
 
-**Short answer.** A goroutine per job is fine for a few hundred jobs, but nothing limits it. A million jobs means a million goroutines hitting the same database, API or CPU at once. A worker pool starts a fixed number of goroutines that all read one `jobs` channel. The worker count is the cap on concurrent work, and the jobs waiting in the channel are the queue in front of it.
+The simplest way to run many jobs at once is a goroutine per job. That is fine for a few hundred jobs, but nothing limits it. A million jobs means a million goroutines hitting the same database, API or CPU at once. A worker pool starts a fixed number of goroutines that all read one `jobs` channel. The worker count is the cap on concurrent work, and the jobs waiting in the channel are the queue in front of it.
 
 Kubernetes shows the idea in production. Its controllers each have a queue of objects and a fixed number of workers. For deployments the count is a flag, `--concurrent-deployment-syncs`, and the reference page describes the trade-off in one line: "Larger number = more responsive deployments, but more CPU (and network) load."
 
@@ -95,9 +95,11 @@ Read it in four parts. Three workers run `for n := range jobs`, which ends when 
 
 The simulator shows it. While arrivals stay below workers times jobs per second, the queue stays short. Past that, throughput is stuck at capacity and the queue grows for as long as the overload lasts.
 
-## How do you stop a pool when the consumer leaves early?
+> **Say it in an interview:** A pool starts a fixed number of workers on one `jobs` channel, so the worker count caps concurrent work and the channel is the queue.
 
-**Short answer.** Give every goroutine that can block on a channel a second way out: `select` between the channel operation and `<-ctx.Done()`, and call `cancel()` when the consumer quits. Without it, a consumer that stops reading `results` strands every worker on its next send.
+## 2. Stopping a pool when the consumer leaves
+
+The pool above has one exit: the producer closes `jobs` and everyone finishes. It has no answer for a consumer that stops reading early. Give every goroutine that can block on a channel a second way out: `select` between the channel operation and `<-ctx.Done()`, and call `cancel()` when the consumer quits. Without it, a consumer that stops reading `results` strands every worker on its next send.
 
 The producer and the worker's send change; the rest of the pool is as above:
 
@@ -127,11 +129,13 @@ goroutines: 1
 
 There are two exits, and a good pool has both. Normal: the producer closes `jobs`, the workers' `range` ends, the closer closes `results`. Early: `cancel()` closes `ctx.Done()`, and the producer and workers leave through their `select`. Check `ctx.Done()` at every point where the goroutine can block.
 
-**The trap.** Cancelling only helps code that looks at `ctx`. A worker that is stuck inside a call that ignores the context keeps running, so pass `ctx` into the HTTP request or query it makes.
+**The trap.** Cancelling only helps code that looks at `ctx`. A worker that is stuck inside a call that ignores the context keeps running, so pass `ctx` into the database query or network call it makes.
 
-## How do you build a pipeline that cancels cleanly?
+> **Say it in an interview:** Give every blocking send a second exit with `select` on `<-ctx.Done()`, and call `cancel()` when the consumer leaves.
 
-**Short answer.** A pipeline is a chain of stages. Each stage is a goroutine that reads from an input channel, does one step and writes to an output channel. Each stage closes its own output with `defer close(out)`, so the close travels down the chain. For early exit, every send also selects on `ctx.Done()`.
+## 3. Pipelines that cancel cleanly
+
+Stopping a pool taught the rule for any goroutine that can block on a channel; a pipeline applies it to a whole chain. A pipeline is a chain of stages. Each stage is a goroutine that reads from an input channel, does one step and writes to an output channel. Each stage closes its own output with `defer close(out)`, so the close travels down the chain. For early exit, every send also selects on `ctx.Done()`.
 
 ```go
 func gen(ctx context.Context, n int) <-chan int {
@@ -182,9 +186,11 @@ goroutines: 1
 
 **The trap.** A stage whose send is a plain `out <- v` leaks when the consumer stops early, and nothing reports it. The Go blog puts it as: "Goroutines are not garbage collected; they must exit on their own."
 
-## What are fan-out and fan-in, and what happens to the order?
+> **Say it in an interview:** Each pipeline stage closes its own output with `defer close(out)` and selects on `ctx.Done()` when it sends, so both the close and the cancel travel down the chain.
 
-**Short answer.** Fan-out is several goroutines reading the same channel; each value goes to exactly one of them, so a slow stage is shared. Fan-in merges the outputs of those copies into one channel. The worker pool above is both in one piece. The catch: results arrive in whatever order workers finish, so the output order is not the input order.
+## 4. Fan-out, fan-in and the order of results
+
+A pipeline stage can be the slow one, so you run several copies of it. Fan-out is several goroutines reading the same channel; each value goes to exactly one of them, so a slow stage is shared. Fan-in merges the outputs of those copies into one channel. The worker pool above is both in one piece. The catch: results arrive in whatever order workers finish, so the output order is not the input order.
 
 <GoP09FanOut />
 
@@ -230,9 +236,11 @@ wg.Wait()
 
 **The trap.** Treating the merged order as stable. It changes from run to run, and a test that happens to pass proves nothing.
 
-## How do you limit concurrency with a channel?
+> **Say it in an interview:** Fan-out shares one channel among workers and fan-in merges their outputs, so the merged order is not the input order unless you carry an index or write to your own slot.
 
-**Short answer.** A buffered channel of empty structs is a semaphore. Send to take a slot (it blocks when all slots are taken), receive to give one back. `chan struct{}` takes no memory, and the empty struct tells the reader that only the slot matters.
+## 5. Limiting concurrency with a channel
+
+So far the cap on concurrent work came from a fixed set of long-lived workers. A channel can set the same cap without them: a buffered channel of empty structs is a semaphore. Send to take a slot (it blocks when all slots are taken), receive to give one back. `chan struct{}` takes no memory, and the empty struct tells the reader that only the slot matters.
 
 ```go
 sem := make(chan struct{}, 3) // at most 3 at once
@@ -258,9 +266,11 @@ peak in flight: 3 took 300ms
 
 **The traps.** Take the slot before `go`, not inside the goroutine: if the goroutine takes it, all 8 goroutines already exist and 5 of them wait at the send. That is fine for hundreds of tasks and wasteful for a million. Release with `defer` so a return path cannot forget it. And pool or semaphore? A pool fits when workers hold setup you want to reuse (a connection, a buffer) or you want a queue; a semaphore fits "do these N things, at most K at a time" with nothing to share.
 
-## How does errgroup work, and what does SetLimit do?
+> **Say it in an interview:** A buffered `chan struct{}` is a semaphore: take the slot before starting the goroutine and release it with `defer`.
 
-**Short answer.** `errgroup.Group` from `golang.org/x/sync` runs a group of goroutines. `g.Wait()` waits for all of them and returns the first non-nil error. With `errgroup.WithContext`, the first error also cancels the group's context, so the other tasks can stop. `g.SetLimit(n)` caps how many run at once: `g.Go` blocks while `n` are running, which gives you a semaphore without writing one.
+## 6. `errgroup` and `SetLimit`
+
+A semaphore caps how many tasks run, but it knows nothing about their errors. `errgroup.Group` from `golang.org/x/sync` runs a group of goroutines and adds that. `g.Wait()` waits for all of them and returns the first non-nil error. With `errgroup.WithContext`, the first error also cancels the group's context, so the other tasks can stop. `g.SetLimit(n)` caps how many run at once: `g.Go` blocks while `n` are running, which gives you a semaphore without writing one.
 
 ```go
 g, ctx := errgroup.WithContext(context.Background())
@@ -292,9 +302,11 @@ group failed: fetch 2: upstream returned 503
 
 **The traps.** Cancelling the context stops only tasks that look at it. If the function you pass to `g.Go` ignores `ctx`, it runs to the end and `Wait` waits for it, so a failure does not make the group return early. Pass `ctx` down to the call you make. Only the first error is returned; later ones are dropped. A plain `errgroup.Group{}` (no `WithContext`) waits and returns the first error but cancels nothing. `g.TryGo` starts a task only if a slot is free and reports whether it did. And `Wait` returns after every goroutine returns, so nothing is left behind.
 
-## How do you limit the rate rather than the concurrency?
+> **Say it in an interview:** `errgroup` returns the first error and, with `WithContext`, cancels the rest; `SetLimit(n)` caps concurrency, but tasks that ignore `ctx` keep running.
 
-**Short answer.** Concurrency is how many calls are in flight; rate is how many start per second. A semaphore of 10 does not keep you under "10 requests per second": if each call takes 50 ms, it allows 200 per second. For rate use a `time.Ticker`, or `rate.Limiter` from `golang.org/x/time`.
+## 7. Rate limiting versus concurrency limiting
+
+Both caps so far count tasks running at once. A different limit counts how fast they start. Concurrency is how many calls are in flight; rate is how many start per second. A semaphore of 10 does not keep you under "10 requests per second": if each call takes 50 ms, it allows 200 per second. For rate use a `time.Ticker`, or `rate.Limiter` from `golang.org/x/time`.
 
 ```go
 tick := time.NewTicker(100 * time.Millisecond)
@@ -320,11 +332,13 @@ limiter call 4 at 200ms
 ```
 </TerminalOutput>
 
-**The traps.** A ticker keeps at most one tick waiting for a slow receiver and drops the rest, so after a long pause you get one call at once and then the normal rhythm, not a burst that catches up. Call `Stop()` on a ticker you create, or it is never freed (Go 1.23 made unreferenced tickers collectable, but stopping is still the habit). A `rate.Limiter` allows a burst up to its size, so "10 per second" with a burst of 10 can send 10 in the same millisecond. Give `Wait` a `ctx` so a caller that gives up is not left waiting. And one limiter per worker multiplies the rate by the worker count: share one limiter across all workers. If an API has both limits, say 4 in flight and 10 new per second, you use both tools together.
+**The traps.** A ticker keeps at most one tick waiting for a slow receiver and drops the rest, so after a long pause you get one call at once and then the normal rhythm, not a burst that catches up. Call `Stop()` on a ticker you create, or it is never freed (since Go 1.23 an unused ticker is freed anyway, but stopping it is still the habit). A `rate.Limiter` allows a burst up to its size, so "10 per second" with a burst of 10 can send 10 in the same millisecond. Give `Wait` a `ctx` so a caller that gives up is not left waiting. And one limiter per worker multiplies the rate by the worker count: share one limiter across all workers. If an API has both limits, say 4 in flight and 10 new per second, you use both tools together.
 
-## What is backpressure, and what do you do when the queue is full?
+> **Say it in an interview:** A semaphore limits calls in flight, not calls started per second, so for a rate use one shared `rate.Limiter`.
 
-**Short answer.** Backpressure is a slow consumer making the producer slow down, instead of work piling up without limit. A channel does it for you: when the buffer is full, the send blocks. The producer has three honest choices: wait (the default), give up after a deadline, or shed load.
+## 8. Backpressure: when the queue is full
+
+Every shape so far, pool, pipeline and limiter, meets the same question: what happens when work arrives faster than it is served? Backpressure is a slow consumer making the producer slow down, instead of work piling up without limit. A channel does it for you: when the buffer is full, the send blocks. The producer has three honest choices: wait (the default), give up after a deadline, or shed load.
 
 ```go
 select {
@@ -339,28 +353,18 @@ With a queue of 2 and a consumer that takes 50 ms per job, a burst of 10 jobs se
 
 **The trap.** An unbounded queue (a slice that only grows, or a huge buffer) is not backpressure. It moves the failure from "slow" to "out of memory", later and with less information. A big buffer on `jobs` only delays the point where producers start to wait; it does not make the consumer faster. Size the queue so that a full queue means something, then decide what a full queue does.
 
+> **Say it in an interview:** A full queue should make the producer wait, give up after a deadline or reject the job; an unbounded queue only moves the failure to running out of memory.
+
 ## Remember this
 
-| Idea | In one line |
-|---|---|
-| Worker pool | N goroutines read one `jobs` channel; N is the cap on concurrent work, the channel is the queue. |
-| Closing | The producer closes `jobs`; a separate goroutine runs `wg.Wait()` then `close(results)`. |
-| Early exit | Every send that can block also selects on `ctx.Done()`; `cancel()` frees the pool. |
-| Pipeline | Stages joined by channels; each stage does `defer close(out)`. |
-| Fan-out / fan-in | Many readers on one channel, many channels merged into one; output order is not input order. |
-| Semaphore | A buffered `chan struct{}`: send to take, receive to release, `defer` the release. |
-| `errgroup` | `Wait` returns the first error; `WithContext` cancels the rest; `SetLimit(n)` caps concurrency. |
-| Rate vs concurrency | A semaphore limits in flight; a ticker or `rate.Limiter` limits starts per second. |
-| Backpressure | A full queue should slow, reject or time out the producer, not grow without bound. |
-
-**Rules of thumb**
-
-- Know who closes each channel and what makes each goroutine leave if the caller walks away.
-- Cap concurrency for work that touches a shared resource; do not start a goroutine per job.
-- Feed jobs from a goroutine, not from the goroutine that reads results.
-- Do not rely on the order of merged results; carry an index or write to your own slot.
-- Pass `ctx` into whatever an `errgroup` task calls, or the cancel changes nothing.
-- A concurrency limit is not a rate limit: choose the tool for the limit you have.
+1. A worker pool is N goroutines reading one `jobs` channel: N caps concurrent work and the channel is the queue; the producer closes `jobs` and a separate goroutine closes `results` after `wg.Wait()`.
+2. Every send that can block also selects on `ctx.Done()`, so `cancel()` frees the pool when the consumer leaves; cancelling only helps code that looks at `ctx`.
+3. A pipeline is stages joined by channels, each doing `defer close(out)`; a plain `out <- v` leaks when the consumer stops early.
+4. Fan-out is many readers on one channel and fan-in merges many channels into one; the output order is not the input order.
+5. A buffered `chan struct{}` is a semaphore: take the slot before `go`, release it with `defer`.
+6. `errgroup`: `Wait` returns the first error, `WithContext` cancels the rest, `SetLimit(n)` caps concurrency; pass `ctx` into whatever the task calls.
+7. A concurrency limit is not a rate limit: use one shared ticker or `rate.Limiter` for starts per second.
+8. A full queue should slow, reject or time out the producer; an unbounded queue only moves the failure to out-of-memory.
 
 ## Asked in interviews
 
@@ -400,11 +404,11 @@ With a queue of 2 and a consumer that takes 50 ms per job, a burst of 10 jobs se
 
 <Figure src={heroCheckout} alt="Một dãy quầy thanh toán siêu thị nhìn từ phía cửa, vài quầy có nhân viên và vài quầy trống" caption="Quầy thanh toán là một worker pool: khách xếp một hàng, và số quầy đang mở phục vụ dần. Mở thêm quầy thì hàng ngắn đi, cho đến lúc quầy tốn nhiều hơn lợi." sourceTitle="Wikimedia Commons: Aldi Süd supermarket checkout lanes in Franklin, North Carolina, US 15.jpg (CC BY 4.0, Harrison Keely)" sourceUrl="https://commons.wikimedia.org/wiki/File:Aldi_S%C3%BCd_supermarket_checkout_lanes_in_Franklin,_North_Carolina,_US_15.jpg" />
 
-Khi đã biết chạy goroutine và truyền giá trị qua channel, người phỏng vấn sẽ hỏi bạn ghép chúng lại ra sao. Mỗi mục dưới đây là một câu bạn có thể gặp: trả lời ngắn, một chương trình nhỏ, rồi cái bẫy. Channel, `select` và leak nằm ở [bài goroutine](/blog/go-goroutines-channels-select/); `context` nằm ở [bài context](/blog/go-context-timeouts-mutexes/). Mọi chương trình và mọi kết quả ở đây đều đã chạy trên Go 1.27.1 (`errgroup` từ `golang.org/x/sync` v0.25.0, `rate` từ `golang.org/x/time` v0.16.0).
+Khi đã biết chạy goroutine và truyền giá trị qua channel, kỹ năng tiếp theo là ghép chúng với `context` và `WaitGroup` thành những khuôn dùng lại được. Chương này đi từ khuôn đơn giản nhất đến các giới hạn bao quanh nó: một nhóm worker đọc chung một hàng đợi, cách dừng nhóm khi bên tiêu thụ bỏ đi, các nhóm nối thành pipeline, một stage chia cho nhiều worker, rồi cùng mức trần ấy dựng bằng semaphore và bằng `errgroup`, và cuối cùng là hai giới hạn không còn nói về worker: tốc độ và cỡ hàng đợi. Channel, `select` và leak nằm ở [bài goroutine](/blog/go-goroutines-channels-select/); `context` nằm ở [bài context](/blog/go-context-timeouts-mutexes/). Mọi chương trình và mọi kết quả ở đây đều đã chạy trên Go 1.27.1 (`errgroup` từ `golang.org/x/sync` v0.25.0, `rate` từ `golang.org/x/time` v0.16.0).
 
-## Vì sao dùng worker pool thay vì một goroutine cho mỗi job?
+## 1. Worker pool: vì sao không một goroutine cho mỗi job
 
-**Trả lời ngắn.** Một goroutine mỗi job thì ổn với vài trăm job, nhưng không có gì giới hạn nó. Một triệu job nghĩa là một triệu goroutine cùng đập vào một database, một API hay một CPU. Worker pool khởi động một số goroutine cố định, tất cả cùng đọc một channel `jobs`. Số worker là mức trần của lượng việc chạy cùng lúc, còn các job đang chờ trong channel là hàng đợi phía trước.
+Cách đơn giản nhất để chạy nhiều job cùng lúc là một goroutine cho mỗi job. Cách đó ổn với vài trăm job, nhưng không có gì giới hạn nó. Một triệu job nghĩa là một triệu goroutine cùng đập vào một database, một API hay một CPU. Worker pool khởi động một số goroutine cố định, tất cả cùng đọc một channel `jobs`. Số worker là mức trần của lượng việc chạy cùng lúc, còn các job đang chờ trong channel là hàng đợi phía trước.
 
 Kubernetes là ví dụ thật. Mỗi controller của nó có một hàng đợi đối tượng và một số worker cố định. Với deployment, số này là một cờ `--concurrent-deployment-syncs`, và trang tham chiếu tóm tắt sự đánh đổi trong một dòng: "Larger number = more responsive deployments, but more CPU (and network) load."
 
@@ -458,9 +462,11 @@ sum 285 in 150ms
 
 Bộ mô phỏng cho thấy điều đó. Khi lượng job đến còn dưới số worker nhân với số job mỗi giây, hàng đợi vẫn ngắn. Quá mức đó, throughput đứng yên ở mức tối đa và hàng đợi dài ra suốt thời gian quá tải.
 
-## Làm sao dừng một pool khi bên tiêu thụ bỏ đi sớm?
+> **Điểm cần nhớ khi phỏng vấn:** A pool starts a fixed number of workers on one `jobs` channel, so the worker count caps concurrent work and the channel is the queue.
 
-**Trả lời ngắn.** Cho mỗi goroutine có thể bị chặn ở channel một lối thoát thứ hai: `select` giữa thao tác channel và `<-ctx.Done()`, rồi gọi `cancel()` khi bên tiêu thụ thoát. Không có nó, bên tiêu thụ ngừng đọc `results` sẽ làm mọi worker kẹt ở lệnh gửi kế tiếp.
+## 2. Dừng pool khi bên tiêu thụ bỏ đi
+
+Pool ở trên chỉ có một lối thoát: bên đẩy job đóng `jobs` và mọi bên cùng kết thúc. Nó không có cách nào xử lý bên tiêu thụ ngừng đọc giữa chừng. Hãy cho mỗi goroutine có thể bị chặn ở channel một lối thoát thứ hai: `select` giữa thao tác channel và `<-ctx.Done()`, rồi gọi `cancel()` khi bên tiêu thụ thoát. Không có nó, bên tiêu thụ ngừng đọc `results` sẽ làm mọi worker kẹt ở lệnh gửi kế tiếp.
 
 Phần đẩy job và lệnh gửi của worker đổi; phần còn lại của pool như trên:
 
@@ -490,11 +496,13 @@ goroutines: 1
 
 Có hai lối thoát, và một pool tốt có cả hai. Bình thường: bên đẩy job đóng `jobs`, `range` của worker kết thúc, goroutine đóng channel đóng `results`. Sớm: `cancel()` đóng `ctx.Done()`, bên đẩy job và các worker thoát qua `select`. Hãy kiểm tra `ctx.Done()` ở mọi chỗ goroutine có thể bị chặn.
 
-**Cái bẫy.** Hủy chỉ có tác dụng với code nhìn vào `ctx`. Worker đang kẹt trong một lời gọi bỏ qua context vẫn chạy tiếp, nên hãy truyền `ctx` vào request HTTP hay câu query mà nó thực hiện.
+**Cái bẫy.** Hủy chỉ có tác dụng với code nhìn vào `ctx`. Worker đang kẹt trong một lời gọi bỏ qua context vẫn chạy tiếp, nên hãy truyền `ctx` vào câu query database hay lời gọi mạng mà nó thực hiện.
 
-## Làm sao dựng một pipeline hủy được gọn gàng?
+> **Điểm cần nhớ khi phỏng vấn:** Give every blocking send a second exit with `select` on `<-ctx.Done()`, and call `cancel()` when the consumer leaves.
 
-**Trả lời ngắn.** Pipeline là một chuỗi stage. Mỗi stage là một goroutine đọc từ channel vào, làm một bước và ghi ra channel ra. Mỗi stage tự đóng channel ra của mình bằng `defer close(out)`, nên lệnh đóng chạy dọc chuỗi. Để thoát sớm, mọi lệnh gửi cũng `select` thêm `ctx.Done()`.
+## 3. Pipeline hủy được gọn gàng
+
+Việc dừng pool dạy một quy tắc cho mọi goroutine có thể bị chặn ở channel; pipeline áp dụng quy tắc đó cho cả một chuỗi. Pipeline là một chuỗi stage. Mỗi stage là một goroutine đọc từ channel vào, làm một bước và ghi ra channel ra. Mỗi stage tự đóng channel ra của mình bằng `defer close(out)`, nên lệnh đóng chạy dọc chuỗi. Để thoát sớm, mọi lệnh gửi cũng `select` thêm `ctx.Done()`.
 
 ```go
 func gen(ctx context.Context, n int) <-chan int {
@@ -545,9 +553,11 @@ goroutines: 1
 
 **Cái bẫy.** Stage nào gửi bằng `out <- v` thường sẽ leak khi bên tiêu thụ dừng sớm, và không có gì báo lỗi. Blog của Go nói: "Goroutines are not garbage collected; they must exit on their own" (goroutine không được thu gom rác, chúng phải tự thoát).
 
-## Fan-out và fan-in là gì, và thứ tự kết quả ra sao?
+> **Điểm cần nhớ khi phỏng vấn:** Each pipeline stage closes its own output with `defer close(out)` and selects on `ctx.Done()` when it sends, so both the close and the cancel travel down the chain.
 
-**Trả lời ngắn.** Fan-out là nhiều goroutine cùng đọc một channel; mỗi giá trị chỉ đến đúng một goroutine, nên stage chậm được chia sẻ. Fan-in gộp đầu ra của các bản sao đó thành một channel. Worker pool ở trên là cả hai trong một khối. Điểm cần nhớ: kết quả đến theo thứ tự worker xong việc, nên thứ tự đầu ra không phải thứ tự đầu vào.
+## 4. Fan-out, fan-in và thứ tự kết quả
+
+Một stage trong pipeline có thể là stage chậm, nên bạn chạy nhiều bản sao của nó. Fan-out là nhiều goroutine cùng đọc một channel; mỗi giá trị chỉ đến đúng một goroutine, nên stage chậm được chia sẻ. Fan-in gộp đầu ra của các bản sao đó thành một channel. Worker pool ở trên là cả hai trong một khối. Lưu ý: kết quả đến theo thứ tự worker xong việc, nên thứ tự đầu ra không phải thứ tự đầu vào.
 
 <GoP09FanOut />
 
@@ -593,9 +603,11 @@ wg.Wait()
 
 **Cái bẫy.** Coi thứ tự sau khi gộp là ổn định. Nó đổi theo từng lần chạy, và một test tình cờ pass không chứng minh gì.
 
-## Làm sao giới hạn số việc chạy cùng lúc bằng channel?
+> **Điểm cần nhớ khi phỏng vấn:** Fan-out shares one channel among workers and fan-in merges their outputs, so the merged order is not the input order unless you carry an index or write to your own slot.
 
-**Trả lời ngắn.** Channel có buffer chứa struct rỗng là một semaphore. Gửi để lấy slot (bị chặn khi hết slot), nhận để trả slot. `chan struct{}` không tốn bộ nhớ, và struct rỗng nói với người đọc rằng chỉ cái slot là quan trọng.
+## 5. Giới hạn số việc chạy cùng lúc bằng channel
+
+Đến giờ mức trần việc chạy cùng lúc đến từ một nhóm worker sống lâu. Một channel cũng đặt được mức trần đó mà không cần họ: channel có buffer chứa struct rỗng là một semaphore. Gửi để lấy slot (bị chặn khi hết slot), nhận để trả slot. `chan struct{}` không tốn bộ nhớ, và struct rỗng nói với người đọc rằng chỉ cái slot là quan trọng.
 
 ```go
 sem := make(chan struct{}, 3) // at most 3 at once
@@ -621,9 +633,11 @@ peak in flight: 3 took 300ms
 
 **Các cái bẫy.** Lấy slot trước `go`, không phải trong goroutine: nếu goroutine tự lấy thì cả 8 goroutine đã tồn tại và 5 cái chờ ở lệnh gửi. Với vài trăm task thì không sao, với một triệu thì phí. Trả slot bằng `defer` để đường return nào cũng không quên. Còn nên chọn pool hay semaphore? Pool hợp khi worker giữ thứ cần tái dùng (một connection, một buffer) hoặc khi bạn muốn có hàng đợi; semaphore hợp với "làm N việc này, mỗi lúc tối đa K" và không có gì để chia sẻ.
 
-## errgroup hoạt động thế nào, và SetLimit làm gì?
+> **Điểm cần nhớ khi phỏng vấn:** A buffered `chan struct{}` is a semaphore: take the slot before starting the goroutine and release it with `defer`.
 
-**Trả lời ngắn.** `errgroup.Group` từ `golang.org/x/sync` chạy một nhóm goroutine. `g.Wait()` chờ tất cả và trả về lỗi khác nil đầu tiên. Với `errgroup.WithContext`, lỗi đầu tiên cũng hủy context của nhóm, nên các task khác có thể dừng. `g.SetLimit(n)` giới hạn số task chạy cùng lúc: `g.Go` bị chặn khi đang có `n` task chạy, tức là có semaphore mà không phải tự viết.
+## 6. `errgroup` và `SetLimit`
+
+Semaphore chặn số task chạy cùng lúc, nhưng không biết gì về lỗi của chúng. `errgroup.Group` từ `golang.org/x/sync` chạy một nhóm goroutine và bổ sung phần đó. `g.Wait()` chờ tất cả và trả về lỗi khác nil đầu tiên. Với `errgroup.WithContext`, lỗi đầu tiên cũng hủy context của nhóm, nên các task khác có thể dừng. `g.SetLimit(n)` giới hạn số task chạy cùng lúc: `g.Go` bị chặn khi đang có `n` task chạy, tức là có semaphore mà không phải tự viết.
 
 ```go
 g, ctx := errgroup.WithContext(context.Background())
@@ -655,9 +669,11 @@ group failed: fetch 2: upstream returned 503
 
 **Các cái bẫy.** Hủy context chỉ dừng được task nhìn vào nó. Nếu hàm bạn đưa cho `g.Go` bỏ qua `ctx`, nó chạy đến hết và `Wait` chờ nó, nên một lỗi không làm nhóm trả về sớm. Hãy truyền `ctx` xuống lời gọi bạn thực hiện. Chỉ lỗi đầu tiên được trả về; các lỗi sau bị bỏ. `errgroup.Group{}` thường (không `WithContext`) vẫn chờ và trả lỗi đầu tiên nhưng không hủy gì. `g.TryGo` chỉ chạy task khi còn slot và báo lại có chạy hay không. Và `Wait` chỉ trả về sau khi mọi goroutine đã return, nên không có gì bị bỏ sót.
 
-## Làm sao giới hạn tốc độ chứ không phải số việc chạy cùng lúc?
+> **Điểm cần nhớ khi phỏng vấn:** `errgroup` returns the first error and, with `WithContext`, cancels the rest; `SetLimit(n)` caps concurrency, but tasks that ignore `ctx` keep running.
 
-**Trả lời ngắn.** Concurrency là bao nhiêu lời gọi đang chạy; tốc độ là bao nhiêu lời gọi bắt đầu mỗi giây. Semaphore cỡ 10 không giữ bạn dưới "10 request mỗi giây": nếu mỗi lời gọi mất 50 ms, nó cho phép 200 mỗi giây. Với tốc độ, dùng `time.Ticker` hoặc `rate.Limiter` từ `golang.org/x/time`.
+## 7. Giới hạn tốc độ và giới hạn concurrency
+
+Hai mức trần ở trên đều đếm số task đang chạy cùng lúc. Một giới hạn khác đếm tốc độ chúng bắt đầu. Concurrency là bao nhiêu lời gọi đang chạy; tốc độ là bao nhiêu lời gọi bắt đầu mỗi giây. Semaphore cỡ 10 không giữ bạn dưới "10 request mỗi giây": nếu mỗi lời gọi mất 50 ms, nó cho phép 200 mỗi giây. Với tốc độ, dùng `time.Ticker` hoặc `rate.Limiter` từ `golang.org/x/time`.
 
 ```go
 tick := time.NewTicker(100 * time.Millisecond)
@@ -683,11 +699,13 @@ limiter call 4 at 200ms
 ```
 </TerminalOutput>
 
-**Các cái bẫy.** Ticker chỉ giữ tối đa một tick chờ bên nhận chậm và bỏ phần còn lại, nên sau một quãng nghỉ dài bạn nhận một lời gọi ngay rồi trở về nhịp bình thường, không có đợt dồn để bù. Hãy gọi `Stop()` cho ticker bạn tạo, nếu không nó không được giải phóng (Go 1.23 cho phép thu gom ticker không còn ai tham chiếu, nhưng gọi `Stop()` vẫn là thói quen đúng). `rate.Limiter` cho phép burst tới kích thước của nó, nên "10 mỗi giây" với burst 10 có thể gửi 10 lời gọi trong cùng một mili giây. Hãy đưa `ctx` cho `Wait` để bên gọi đã bỏ đi không bị bắt chờ. Và mỗi worker một limiter sẽ nhân tốc độ lên theo số worker: hãy dùng chung một limiter cho mọi worker. Nếu một API có cả hai giới hạn, ví dụ 4 đang chạy và 10 lời gọi mới mỗi giây, bạn dùng cả hai công cụ cùng lúc.
+**Các cái bẫy.** Ticker chỉ giữ tối đa một tick chờ bên nhận chậm và bỏ phần còn lại, nên sau một quãng nghỉ dài bạn nhận một lời gọi ngay rồi trở về nhịp bình thường, không có đợt dồn để bù. Hãy gọi `Stop()` cho ticker bạn tạo, nếu không nó không được giải phóng (từ Go 1.23 ticker không còn dùng vẫn được giải phóng, nhưng gọi `Stop()` vẫn là thói quen đúng). `rate.Limiter` cho phép burst tới kích thước của nó, nên "10 mỗi giây" với burst 10 có thể gửi 10 lời gọi trong cùng một mili giây. Hãy đưa `ctx` cho `Wait` để bên gọi đã bỏ đi không bị bắt chờ. Và mỗi worker một limiter sẽ nhân tốc độ lên theo số worker: hãy dùng chung một limiter cho mọi worker. Nếu một API có cả hai giới hạn, ví dụ 4 đang chạy và 10 lời gọi mới mỗi giây, bạn dùng cả hai công cụ cùng lúc.
 
-## Backpressure là gì, và làm gì khi hàng đợi đầy?
+> **Điểm cần nhớ khi phỏng vấn:** A semaphore limits calls in flight, not calls started per second, so for a rate use one shared `rate.Limiter`.
 
-**Trả lời ngắn.** Backpressure là việc bên tiêu thụ chậm bắt bên sản xuất chậm lại, thay vì để việc chất đống không giới hạn. Channel làm điều này giúp bạn: khi buffer đầy, lệnh gửi bị chặn. Bên sản xuất có ba lựa chọn rõ ràng: chờ (mặc định), bỏ cuộc sau một hạn chót, hoặc từ chối bớt tải.
+## 8. Backpressure: khi hàng đợi đầy
+
+Mọi khuôn ở trên, pool, pipeline và limiter, đều gặp cùng một câu hỏi: việc đến nhanh hơn tốc độ phục vụ thì chuyện gì xảy ra? Backpressure là việc bên tiêu thụ chậm bắt bên sản xuất chậm lại, thay vì để việc chất đống không giới hạn. Channel làm điều này giúp bạn: khi buffer đầy, lệnh gửi bị chặn. Bên sản xuất có ba lựa chọn rõ ràng: chờ (mặc định), bỏ cuộc sau một hạn chót, hoặc từ chối bớt tải.
 
 ```go
 select {
@@ -702,28 +720,18 @@ Với hàng đợi 2 chỗ và bên tiêu thụ mất 50 ms mỗi job, một lo�
 
 **Cái bẫy.** Hàng đợi không giới hạn (một slice chỉ lớn lên, hay một buffer khổng lồ) không phải backpressure. Nó chuyển lỗi từ "chậm" sang "hết bộ nhớ", muộn hơn và ít thông tin hơn. Buffer lớn cho `jobs` chỉ làm trễ lúc bên sản xuất bắt đầu phải chờ, không làm bên tiêu thụ nhanh hơn. Hãy chọn cỡ hàng đợi sao cho hàng đợi đầy có ý nghĩa, rồi quyết định hàng đợi đầy thì làm gì.
 
+> **Điểm cần nhớ khi phỏng vấn:** A full queue should make the producer wait, give up after a deadline or reject the job; an unbounded queue only moves the failure to running out of memory.
+
 ## Cần nhớ
 
-| Ý | Một dòng |
-|---|---|
-| Worker pool | N goroutine đọc một channel `jobs`; N là mức trần việc chạy cùng lúc, channel là hàng đợi. |
-| Đóng channel | Bên đẩy job đóng `jobs`; một goroutine riêng chạy `wg.Wait()` rồi `close(results)`. |
-| Thoát sớm | Mọi lệnh gửi có thể bị chặn đều `select` thêm `ctx.Done()`; `cancel()` giải phóng pool. |
-| Pipeline | Các stage nối bằng channel; mỗi stage `defer close(out)`. |
-| Fan-out / fan-in | Nhiều bên đọc một channel, nhiều channel gộp thành một; thứ tự đầu ra không phải thứ tự đầu vào. |
-| Semaphore | `chan struct{}` có buffer: gửi để lấy, nhận để trả, trả bằng `defer`. |
-| `errgroup` | `Wait` trả lỗi đầu tiên; `WithContext` hủy phần còn lại; `SetLimit(n)` giới hạn số việc cùng lúc. |
-| Tốc độ và concurrency | Semaphore giới hạn số đang chạy; ticker hay `rate.Limiter` giới hạn số lần bắt đầu mỗi giây. |
-| Backpressure | Hàng đợi đầy phải làm chậm, từ chối hoặc hết hạn bên sản xuất, không được lớn vô hạn. |
-
-**Quy tắc ngón tay cái**
-
-- Biết ai đóng từng channel, và điều gì làm mỗi goroutine thoát nếu bên gọi bỏ đi.
-- Giới hạn concurrency với việc đụng vào tài nguyên dùng chung; đừng chạy một goroutine cho mỗi job.
-- Đẩy job từ một goroutine, không phải từ goroutine đang đọc kết quả.
-- Đừng dựa vào thứ tự kết quả đã gộp; mang theo chỉ số hoặc ghi vào ô của riêng mình.
-- Truyền `ctx` vào những gì task của `errgroup` gọi, nếu không việc hủy chẳng đổi được gì.
-- Giới hạn concurrency không phải giới hạn tốc độ: chọn công cụ đúng với giới hạn bạn có.
+1. Worker pool là N goroutine đọc một channel `jobs`: N là mức trần việc chạy cùng lúc, channel là hàng đợi; bên đẩy job đóng `jobs`, một goroutine riêng đóng `results` sau `wg.Wait()`.
+2. Mọi lệnh gửi có thể bị chặn đều `select` thêm `ctx.Done()`, nên `cancel()` giải phóng pool khi bên tiêu thụ bỏ đi; hủy chỉ có tác dụng với code nhìn vào `ctx`.
+3. Pipeline là các stage nối bằng channel, mỗi stage `defer close(out)`; lệnh gửi thường `out <- v` sẽ leak khi bên tiêu thụ dừng sớm.
+4. Fan-out là nhiều bên đọc một channel, fan-in gộp nhiều channel thành một; thứ tự đầu ra không phải thứ tự đầu vào.
+5. `chan struct{}` có buffer là semaphore: lấy slot trước `go`, trả bằng `defer`.
+6. `errgroup`: `Wait` trả lỗi đầu tiên, `WithContext` hủy phần còn lại, `SetLimit(n)` giới hạn số việc cùng lúc; truyền `ctx` vào những gì task gọi.
+7. Giới hạn concurrency không phải giới hạn tốc độ: dùng chung một ticker hay `rate.Limiter` cho số lần bắt đầu mỗi giây.
+8. Hàng đợi đầy phải làm chậm, từ chối hoặc hết hạn bên sản xuất; hàng đợi không giới hạn chỉ chuyển lỗi sang hết bộ nhớ.
 
 ## Câu hỏi phỏng vấn
 
