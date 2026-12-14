@@ -620,12 +620,12 @@ const golang: Series = {
   },
   pitch: [
     {
-      en: 'Each post is built from the questions a Go interview keeps coming back to: what it is, the short answer you can say out loud, a small piece of code or a picture, and the trap people fall into. Posts are short on purpose, so you can read one in a sitting and rehearse it the same day.',
-      vi: 'Mỗi bài xoay quanh những câu hỏi mà buổi phỏng vấn Go hay quay lại: nó là gì, câu trả lời ngắn có thể nói thành lời, một đoạn code hoặc hình nhỏ, và cái bẫy hay gặp. Bài cố ý ngắn để đọc xong trong một buổi và luyện lại ngay trong ngày.',
+      en: 'Each post reads as one chapter of a book. It starts from one root idea and climbs, section by section, to the traps a Go interview keeps coming back to, and it only builds on the chapters before it. Every section has a plain explanation, a small piece of code or a picture, the trap, and one sentence you can say in an interview.',
+      vi: 'Mỗi bài đọc như một chương sách. Bài bắt đầu từ một ý gốc rồi đi lên từng mục, tới những cái bẫy mà buổi phỏng vấn Go hay quay lại, và chỉ dựa trên các chương trước nó. Mỗi mục có phần giải thích dễ hiểu, một đoạn code hoặc hình nhỏ, cái bẫy, và một câu có thể nói khi phỏng vấn.',
     },
     {
-      en: 'Every post ends with a short list of things to remember and five questions an interviewer might ask, and has a 25-question quiz in interview style: concepts, predict-the-output and find-the-bug. The last post is a mock interview with live-coding tasks that link back to the post teaching each answer.',
-      vi: 'Mỗi bài kết thúc bằng danh sách ngắn những điều cần nhớ và năm câu mà người phỏng vấn có thể hỏi, kèm bộ quiz 25 câu theo kiểu phỏng vấn: khái niệm, đoán output và tìm lỗi. Bài cuối là buổi phỏng vấn thử với các bài live-coding, mỗi đáp án dẫn về bài dạy nó.',
+      en: 'Every post ends with a numbered list of things to remember and five questions an interviewer might ask, and has a 25-question quiz in interview style: concepts, predict-the-output and find-the-bug. The last post is a mock interview with live-coding tasks that link back to the post teaching each answer.',
+      vi: 'Mỗi bài kết thúc bằng danh sách đánh số những điều cần nhớ và năm câu mà người phỏng vấn có thể hỏi, kèm bộ quiz 25 câu theo kiểu phỏng vấn: khái niệm, đoán output và tìm lỗi. Bài cuối là buổi phỏng vấn thử với các bài live-coding, mỗi đáp án dẫn về bài dạy nó.',
     },
   ],
   credit: {
@@ -676,14 +676,14 @@ const golang: Series = {
       blurb: { en: 'Goroutines, context, patterns', vi: 'Goroutine, context, mẫu' },
     },
     {
-      id: 'internals',
-      label: { en: 'Under the hood', vi: 'Bên trong' },
-      blurb: { en: 'Scheduler, memory and GC', vi: 'Scheduler, bộ nhớ và GC' },
+      id: 'performance',
+      label: { en: 'Test and ship', vi: 'Test và triển khai' },
+      blurb: { en: 'Testing and an HTTP service', vi: 'Test và HTTP service' },
     },
     {
-      id: 'performance',
-      label: { en: 'Test, ship, measure', vi: 'Test, triển khai, đo' },
-      blurb: { en: 'Testing, HTTP, benchmarks, tuning', vi: 'Test, HTTP, benchmark, tối ưu' },
+      id: 'internals',
+      label: { en: 'Under the hood and speed', vi: 'Bên trong và tốc độ' },
+      blurb: { en: 'Runtime, GC, benchmarks, tuning', vi: 'Runtime, GC, benchmark, tối ưu' },
     },
     {
       id: 'interview',
@@ -696,8 +696,8 @@ const golang: Series = {
       slug: G.basics,
       topic: { en: 'Basics & types', vi: 'Cơ bản & kiểu' },
       hook: {
-        en: 'go run/build, modules, packages, zero values, conversions, pointers, and how defer behaves.',
-        vi: 'go run/build, module, package, zero value, ép kiểu, con trỏ và cách defer hoạt động.',
+        en: 'What a Go program is, go run/build, modules and packages, zero values, conversions, and pointers.',
+        vi: 'Chương trình Go là gì, go run/build, module và package, zero value, ép kiểu và con trỏ.',
       },
       act: 'basics',
       builds: [],
@@ -746,8 +746,8 @@ const golang: Series = {
       slug: G.context,
       topic: { en: 'Context & sync', vi: 'Context & sync' },
       hook: {
-        en: 'Cancellation with context, Mutex vs RWMutex, data races, sync.Once, atomics, and lock ordering.',
-        vi: 'Hủy bằng context, Mutex vs RWMutex, data race, sync.Once, atomic và thứ tự khóa.',
+        en: 'Cancellation with context, data races, Mutex vs RWMutex, WaitGroup, sync.Once, atomics, and lock ordering.',
+        vi: 'Hủy bằng context, data race, Mutex vs RWMutex, WaitGroup, sync.Once, atomic và thứ tự khóa.',
       },
       act: 'concurrency',
       builds: [G.goroutines],
@@ -763,6 +763,26 @@ const golang: Series = {
       builds: [G.context],
     },
     {
+      slug: G.testing,
+      topic: { en: 'Testing', vi: 'Test' },
+      hook: {
+        en: 'Table-driven tests, subtests, t.Parallel, fakes vs mocks, fuzzing, and flaky tests.',
+        vi: 'Table-driven test, subtest, t.Parallel, fake vs mock, fuzzing và test flaky.',
+      },
+      act: 'performance',
+      builds: [G.concurrencyPatterns],
+    },
+    {
+      slug: G.httpService,
+      topic: { en: 'HTTP service', vi: 'HTTP service' },
+      hook: {
+        en: 'Routing, JSON, middleware, server and client timeouts, closing bodies, graceful shutdown, and httptest.',
+        vi: 'Routing, JSON, middleware, timeout server và client, đóng body, tắt êm và httptest.',
+      },
+      act: 'performance',
+      builds: [G.testing],
+    },
+    {
       slug: G.runtime,
       topic: { en: 'Runtime', vi: 'Runtime' },
       hook: {
@@ -770,27 +790,7 @@ const golang: Series = {
         vi: 'Scheduler GMP, GOMAXPROCS trong container, escape analysis, GC, GOGC và GOMEMLIMIT.',
       },
       act: 'internals',
-      builds: [G.concurrencyPatterns],
-    },
-    {
-      slug: G.testing,
-      topic: { en: 'Testing', vi: 'Test' },
-      hook: {
-        en: 'Table-driven tests, t.Parallel, fakes vs mocks, httptest, fuzzing, and flaky tests.',
-        vi: 'Table-driven test, t.Parallel, fake vs mock, httptest, fuzzing và test flaky.',
-      },
-      act: 'performance',
-      builds: [G.runtime],
-    },
-    {
-      slug: G.httpService,
-      topic: { en: 'HTTP service', vi: 'HTTP service' },
-      hook: {
-        en: 'Routing, JSON, middleware, server and client timeouts, closing bodies, and graceful shutdown.',
-        vi: 'Routing, JSON, middleware, timeout server và client, đóng body và tắt êm.',
-      },
-      act: 'performance',
-      builds: [G.testing],
+      builds: [G.httpService],
     },
     {
       slug: G.benchmarking,
@@ -799,8 +799,8 @@ const golang: Series = {
         en: 'testing.B, why microbenchmarks lie, benchstat, pprof CPU and heap, and reading a flame graph.',
         vi: 'testing.B, vì sao microbenchmark nói dối, benchstat, pprof CPU và heap, đọc flame graph.',
       },
-      act: 'performance',
-      builds: [G.httpService],
+      act: 'internals',
+      builds: [G.runtime],
     },
     {
       slug: G.optimization,
@@ -809,7 +809,7 @@ const golang: Series = {
         en: 'When to optimize, cutting allocations, sync.Pool, streaming, and when faster is not worth it.',
         vi: 'Khi nào nên tối ưu, giảm allocation, sync.Pool, streaming và khi nào nhanh hơn không đáng.',
       },
-      act: 'performance',
+      act: 'internals',
       builds: [G.benchmarking],
     },
     {
@@ -829,7 +829,7 @@ const golang: Series = {
       label: { en: 'Read it all (13 parts)', vi: 'Đọc trọn bộ (13 bài)' },
       order: [
         G.basics, G.collections, G.structs, G.errors, G.goroutines, G.context,
-        G.concurrencyPatterns, G.runtime, G.testing, G.httpService,
+        G.concurrencyPatterns, G.testing, G.httpService, G.runtime,
         G.benchmarking, G.optimization, G.interview,
       ],
     },
