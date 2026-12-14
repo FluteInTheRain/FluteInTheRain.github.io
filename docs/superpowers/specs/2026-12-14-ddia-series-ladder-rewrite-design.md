@@ -38,14 +38,11 @@ still much longer than its neighbours.
 
 ## The ladder
 
-**Default: keep the book order; no post moves.** Evidence (2026-12-14, EN halves, term counts per post):
+**Decision (audit 2026-12-14): no post moves.** Counts from the checker and a term scan (EN halves):
 
 | Candidate move | What it would break | What staying breaks | Verdict |
 |---|---|---|---|
-| Post 9 (trouble: networks, clocks, fencing) before post 6 (replication) | Post 9 uses *leader* 13 times, *quorum* 7, *replica* 4, all taught in 6 | Post 6 uses *clock* 8 times and *fencing* 3 times, taught in 9 | Stay: fewer and cheaper to fix with one plain clause in 6 |
-
-The table is a hypothesis; the first task of the plan completes it with a full audit, and a post moves only if the audit
-shows moving fixes more uses than it creates. Khang decides any move before anything is renumbered.
+| Post 9 (trouble: networks, clocks, fencing) before post 6 (replication) | Post 9 would use leader 10, quorum 6, last write wins 7, replica 3, split brain 3, failover 1, version vector 1 (31 uses) before post 6 teaches them, and its GitHub case is post 6's case | Post 6 uses *fencing* once (defined inline, `STONITH`) and *clock* 8 times (section 8 "Concurrent writes and clocks", each with its own plain gloss); posts 7 and 8 use 9's concepts once or twice | Stay: a move creates about 31 uses to fix 5 to 10 real ones |
 
 | # | Slug | Root idea | Rests on |
 |---|---|---|---|
@@ -67,22 +64,30 @@ shows moving fixes more uses than it creates. Khang decides any move before anyt
 "Rests on" is a hypothesis from the table of contents and the existing `builds` links in `series.ts`; each owner checks
 it against the text and reports a failed hypothesis before anything else changes.
 
-### Concept ledger (first cut from the 2026-12-14 scan; Task 1 completes it)
+### Concept ledger (audited 2026-12-14 with `scripts/ddia/ladder.ts`; hits read in context)
 
-| Concept | Taught in (hypothesis) | Used earlier (scan) | Change |
+Result: the series is closer to a ladder than the first scan suggested. No section depends on a concept a later post
+teaches; every early use below is one plain clause or already glossed inline. "Change" is what the owner of the later
+post does, never a restructure.
+
+| Concept | Taught in | Used earlier (post, EN line at 2026-12-14) | Change |
 |---|---|---|---|
-| leader, follower, failover, split brain, quorum, sloppy quorum, version vector, last write wins, CRDT | 6 | none | none |
-| shard, partition, hot spot, consistent hashing, secondary-index partitioning | 7 | 2 (2 clauses) | one plain clause in 2 |
-| ACID, isolation, snapshot isolation, write skew, serializability, two-phase commit | 8 | 6 uses *snapshot* in another sense | check the sense; one clause if needed |
-| fencing token, unreliable clocks, network faults | 9 | 6 (fencing 3, clock 8) | one plain clause in 6: "a timestamp or an old leader cannot be trusted; post 9 shows why" |
-| linearizability, consensus, Raft, CAP, Lamport clock | 10 | 7, 8, 9 (consensus 5 to 6 each), 6 (Lamport/version vector 8) | audit which are real uses; plain clause each |
-| LSM tree, SSTable, B-tree, write-ahead log, columnar storage | 4 | 1, 2 (one clause each), 1 (columnar 7, WAL 5) | post 1 is the map: named pointers allowed, one clause each |
-| schema evolution, Avro / Protobuf | 5 | 2 (clause) | none |
-| MapReduce, shuffle | 11 | 1 | map pointer |
-| stream, change data capture (CDC), event log, Kafka | 12 | 1 (CDC 5), 5 (Kafka 4), 6 (CDC 1) | one clause each; Kafka in 5 gets a plain gloss |
-| idempotence, exactly-once | 12 (hypothesis; audit decides between 8 and 12) | 5, 8, 9 (3 uses each) | decide the owner; the other posts get one clause |
-| derived data, unbundling, end-to-end argument | 13 | 1, 3, 8 | one clause each |
-| p99 / percentile, SLO | 2 | 1 (4 uses) | one clause in 1 |
+| idempotence, exactly-once | **8** (section "Exactly-once processing without 2PC": `message_id` in a `UNIQUE` table, same local transaction). Post 5 has a one-line table gloss; posts 9, 12, 13 build on it (9: timeout means "unknown", so retries need a key; 12: idempotent sinks, Kafka producer; 13: Stripe client key, end-to-end) | 4 (Shopify "idempotency key", L263), 5 (L608, L620, L741 glossary) | 4: add a 5-word gloss ("a unique id that lets the server spot a retry"); 5: keep the table gloss; 9, 12, 13: one clause pointing back to post 8 |
+| write-ahead log, CDC, derived data | 4 (WAL), 12 (CDC); derived data defined in post 1 | 1 (WAL L144/164/166, CDC L182, derived data L142), 6 (CDC L335 table) | Post 1 is the map: each is glossed inline already, keep. 6: table cell, add "(post 12)" if kept |
+| B-tree, LSM tree, Avro/Protobuf, backward/forward compatibility | 4 / 5 | 2 (L229 abstraction example; L234 compatibility defined inline) | Keep: each is one clause with a definition; post 2 links forward |
+| shard | 7 | 3 (L378 TAO "edges live on the shard"), 4 (L606 Elasticsearch shards), 6 (L457 table cell) | One plain gloss each ("a piece of the data on one server") |
+| fencing (token), Raft | 9 / 10 | 6 (fencing L271 defined inline with STONITH; Raft L293, L740 named only) | Keep; 6 adds "post 9 shows why timestamps and old leaders cannot be trusted" |
+| Raft, ZooKeeper, consensus | 10 | 7 (L376, L379), 8 (L606 to L611 "Raft-backed 2PC"), 9 (L152 GitHub case, L400 "lock or consensus service") | One plain gloss each: "a small group of nodes that agree on one answer (post 10)". Post 9 L400 is the heaviest: fencing tokens come from a lock service, gloss it where the token is issued |
+| linearizability, logical clocks | 10 | 9 (L494 Jepsen, L255 and L288 logical clocks, each glossed inline) | Keep |
+| event sourcing | 3 (own section) | none; "event log" in post 3 and post 12 is the same idea | Owner 3; post 12 links back |
+| Kafka (as a named example), ZooKeeper | not owned: named as an example in 5, 6, 7, 9, 10, 11 | 5 (L703, L707 broker example and registry), 10 (L494 unclean election), 11 (L441) | Not pattern-checked. Post 5 glosses "Kafka" as a message broker; others keep as an example |
+| snapshot (a copy for a new follower or a backup) | 6 | none; post 8 reuses the word for snapshot isolation | Post 8 owner: say "snapshot isolation" in full, link back once |
+| transactions (plain sense) | 8 | 7 (L459 multi-object transactions) | One clause in 7 |
+| partition (plain), skew, p99 | 7 / 2 | 2 (L251 "partitioning" in a table row) | Keep; p99 and SLO are post 2's, used in post 1 as a map pointer |
+
+Terms left out of the checker as too ambiguous to pattern-match: partition, snapshot, stream, batch, log, replica,
+leader, follower (social-media followers in posts 2 and 3), clock, transaction, lock, consistency, Kafka, ZooKeeper,
+event log, derived data. Owners judge them in context.
 
 Owners may find more; the checker (`scripts/ddia/ladder.ts`) lists candidates and the owner judges them.
 
