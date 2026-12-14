@@ -4,6 +4,13 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
+
+- **Đã làm (nhánh `feat/backend-go`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, plan `docs/superpowers/plans/2026-12-14-backend-go-ladder.md`):** module `demo-go/` (Go 1.27.1, Gin v1.12.0, service bài 1), `scripts/backend/ladder.ts` (sổ thuật ngữ 12 bài) và `codecheck.ts` (code trong bài khớp từng byte với `demo-go/`), bài mẫu `backend-go-http-request-lifecycle` (EN + VI, 5 hình, cover chụp terminal, quiz 25 câu / 5 bộ, đăng ký trong `domains.ts`). Bài để `draft: true`; `series.ts` chưa đụng tới, Python series vẫn là bản live.
+- **Kế hoạch tiếp:** `docs/superpowers/plans/2026-12-14-backend-go-wave1.md` (bài 2–4, mỗi bài một agent Sonnet + một reviewer sự kiện).
+- **Ai quyết:** Khang chốt dùng Go + Gin, khuôn bậc thang, duyệt bài mẫu và cho merge. AI chọn slug `backend-go-*` để sống song song với bài Python tới lúc cutover.
+- **Chưa chốt:** chưa ai xem hình bằng mắt (môi trường chặn đọc PNG); quiz do agent soạn, phần tiếng Việt chưa có người đọc; vài câu quiz dựa vào ý ngoài bài (data race, `c.Abort`, 404 khi sai method).
+
 ## 2026-12-14 — DDIA: viết lại 14 bài thành bậc thang (bài sau đứng trên bài trước)
 
 - **Đã làm (nhánh `feat/ddia-ladder`, spec `docs/superpowers/specs/2026-12-14-ddia-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-14-ddia-series-ladder-rewrite.md`):** cả 14 bài theo khuôn "chương bậc thang" như Go và Architecture: mục đánh số, câu đầu mỗi mục nối với mục trước, cuối mỗi mục một câu phỏng vấn tiếng Anh (cả EN và VI), `Cần nhớ` là danh sách 5–8 ý, giữ 5 `InterviewQ`, bỏ `Tự ôn`, bảng Remember, Rules of thumb, TL;DR. Giữ nguyên thứ tự sách và URL (không dời bài nào). Mỗi ý có thêm vì sao có, giúp gì, dùng thế nào, chữ thường trước thuật ngữ sau. Idempotence / exactly-once do bài 8 sở hữu, các bài khác chỉ nhắc một mệnh đề và link về. `builds` và pitch trong `src/data/series.ts` khớp thứ tự.
