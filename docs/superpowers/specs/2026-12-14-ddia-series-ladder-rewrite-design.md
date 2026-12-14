@@ -1,6 +1,6 @@
 # DDIA series as a ladder: each post rests on the one before
 
-Date: 2026-12-14. Status: **waiting for Khang's review.**
+Date: 2026-12-14. Status: **implemented on `feat/ddia-ladder`; Khang reviews the posts himself (no reviewer agents), PR pending.**
 Follows the shape of `2026-12-14-arch-series-ladder-rewrite-design.md` (Architecture ladder, PR #147) and
 `2026-12-14-go-series-ladder-rewrite-design.md` (Go ladder, PR #146). Everything in
 `2026-12-10-ddia-series-condensed-design.md` (14 posts, quiz 40 questions / 8 sets with sets 07–08 as interview sets,
