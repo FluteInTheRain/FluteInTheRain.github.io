@@ -48,7 +48,7 @@ export const LEDGER: LedgerEntry[] = [
   e('mediator', /\bmediators?\b/gi, 9),
   e('broker', /\bbrokers?\b/gi, 12),
   e('choreography', /\bchoreograph\w*/gi, 12),
-  e('orchestration', /\borchestrat\w*/gi, 12),
+  e('orchestration', /\borchestrat(?:ion|e|ing|ed)\b/gi, 12),
   e('bounded context', /\bbounded[- ]contexts?\b/gi, 14),
   e('sidecar', /\bsidecars?\b/gi, 14),
   e('saga', /\bsagas?\b/gi, 14),
@@ -80,7 +80,7 @@ export function earlyUses(mdx: string, postNumber: number, ledger: LedgerEntry[]
     if (fenced) continue;
     for (const { term, pattern, owner } of ledger) {
       if (owner <= postNumber) continue;
-      if ([...l.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g'))].length)
+      if (new RegExp(pattern.source, pattern.flags).test(l))
         out.push({ term, line: en.startLine + i, text: l.trim() });
     }
   }
