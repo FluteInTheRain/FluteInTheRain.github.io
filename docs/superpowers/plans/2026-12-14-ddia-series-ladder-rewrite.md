@@ -9,7 +9,7 @@ so no post leans on a concept a later post teaches.
 **Architecture:** A small checker (`scripts/ddia/ladder.ts`, cloned from `scripts/arch/ladder.ts`) holds the concept
 ledger and lists early uses and EN/VI mismatches, so every owner judges the ladder the same way. An audit in Task 1
 decides whether any post moves (default: none). A pilot (post 1) is approved by Khang. Then the posts go in **waves of
-three**: one Sonnet owner per post, one fresh Sonnet reviewer per post, on the integration branch `feat/ddia-ladder`. The
+three**: one Sonnet owner per post (no reviewer agent), on the integration branch `feat/ddia-ladder`. The
 whole series reaches `main` as one PR.
 
 **Tech Stack:** Astro 7 MDX posts (`<En>` / `<Vi>` halves), quiz JSON in `src/data/quiz/<slug>/set-0N.json`,
@@ -88,22 +88,22 @@ Baseline prose words (2026-12-14, EN+VI): 1 trade-offs 4,678 · 2 reliable-scala
 
 ### Task 3: Pilot, post 1 (`trade-offs-in-data-systems-architecture`)
 
-One owner and one reviewer, no parallel post. Same owner and reviewer procedure as the wave tasks below.
+One owner and one reviewer, no parallel post. Same owner procedure as the wave tasks below (no reviewer).
 
 - [ ] **Step 1: Owner rewrites post 1** (post 1 is the map: it may name later ideas as pointers, one plain clause each, each linking to the post that teaches it). Show the series ladder table as the post 1 "map" section only if it is short (6 to 9 rows) and its order matches the spec table.
-- [ ] **Step 2: Reviewer checks** the four things; owner fixes one round; merge into `feat/ddia-ladder`.
+- [ ] **Step 2: Gate and merge** into `feat/ddia-ladder` (done).
 - [ ] **Step 3: Khang reviews the pilot** (local URL `/blog/trade-offs-in-data-systems-architecture/`). **Stop here until Khang says OK.** Fix what he asks, record the frozen shape in the spec.
 
 ### Tasks 4–8: The posts, three at a time
 
-Each task is one wave of **three posts run in parallel** (three owners, three reviewers), then merged. Waves: 4 → posts 2, 3, 4 ·
+Each task is one wave of **three posts run in parallel** (three owners), then merged. Waves: 4 → posts 2, 3, 4 ·
 5 → posts 5, 6, 7 · 6 → posts 8, 9, 10 · 7 → posts 11, 12, 13 · 8 → post 14 alone.
 Slugs are in the spec's ladder table. Do not start a wave before the previous one is merged and the gate is clean on
 `feat/ddia-ladder`. Give every owner the START commit (current integration HEAD) and the baseline word count.
 
 **Files per post (owner may touch only these):** `src/content/blog/<slug>.mdx`, `src/data/quiz/<slug>/set-0*.json`.
 If the post needs a shared file changed, the owner reports it instead (post 14's demo or model files, if any, are the
-only expected exception; the reviewer checks `git diff --stat`).
+only expected exception; the controller checks `git diff --stat`).
 
 **Interfaces:**
 - Consumes: the model posts, `scripts/ddia/ladder.ts`, the spec's ledger and chapter shape.
@@ -119,10 +119,9 @@ only expected exception; the reviewer checks `git diff --stat`).
 - [ ] **Step 6: Measure and build.** `node scripts/go/prose-words.ts src/content/blog/<slug>.mdx`; `npm run build`. Report the change; flag it if outside ±10% (other than the three long posts).
 - [ ] **Step 7: Commit** own files only: `git add src/content/blog/<slug>.mdx src/data/quiz/<slug> && git commit -m "content: <short name> as a chapter (DDIA ladder rewrite)"`.
 
-**Reviewer procedure (separate fresh Sonnet agent per post):**
+**No reviewer agent (Khang, 2026-12-14: "bỏ phần review, tôi sẽ tự review").** The controller runs the gate only; Khang reviews the posts himself.
 
-- [ ] **Step 8: Check four things and report findings with line numbers:** (a) ladder: a section whose explanation needs a concept the ledger places in a later post; (b) nothing lost: every old heading topic, real outage or case, measured number, figure and demo is in the new post, and judge every cut the owner listed against the quiz and the InterviewQ answers; (c) EN/VI parity: same sections, same order, same interview lines, same numbers; (d) quiz: read all 40 questions with options and answers against the new text; every marked answer must be stated in the post; every `reread.anchor` is a real slug; `git diff --stat <start> HEAD` touches only the post and its quiz folder.
-- [ ] **Step 9: Owner fixes** confirmed findings (one round), re-runs Steps 4–6.
+- [ ] **Step 9: Gate (controller).** Check `git diff --stat <start> HEAD` touches only the post and its quiz folder; read the owner's report for cuts and quiz gaps and pass them on to Khang.
 - [ ] **Step 10: Merge** the finished post branches into `feat/ddia-ladder` (`git merge --no-ff feat/ddia-ladder-<NN>`), remove the worktrees and branches, then run the gate. Expected: clean. Append the wave to the ledger file.
 
 ### Task 9: Series polish, docs, spot check, PR
