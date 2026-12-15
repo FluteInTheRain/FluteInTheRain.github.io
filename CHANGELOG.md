@@ -4,6 +4,18 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Series Mạng máy tính (`net`): đợt 3 (bài 8–10, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave3`):**
+  - Kiểm chứng nguồn thực tế tại `docs/superpowers/notes/net-cases.md`: Let's Encrypt DST Root CA X3 hết hạn (30/09/2021) + RFC 8446 + RFC 6066 + chuỗi chứng chỉ thật của `example.com` và timing curl thật (~+90 ms ≈ 1 RTT) cho bài 8; Rapid Reset CVE-2023-44487 (Cloudflare 10/2023, botnet ~20.000 máy, >201 triệu req/s) + RFC 9113/9114/9000 + `http_version=2`, `HTTP/2 103`, `alt-svc: h3` chạy thật cho bài 9; sự cố regex Cloudflare 02/07/2019 (27 phút, 502 từ frontline, p99 triển khai 2,29 s) + `cf-ray` SIN→HKG và `cf-cache-status`/`age` thật (anycast + edge cache) + PROXY protocol (HAProxy) cho bài 10.
+  - Viết 3 bài bậc thang (`draft: true`, mỗi bài 6 mục + 6 hình SVG `Net08*`..`Net10*`, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`):
+    - Bài 8 `net-tls-and-https` (2.722 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ08Set3`..`5`).
+    - Bài 9 `net-http-2-http-3-quic` (2.798 từ EN+VI) + quiz 25 câu (kèm `NetQ09Set3`..`5`).
+    - Bài 10 `net-proxies-and-load-balancers` (2.797 từ EN+VI) + quiz 25 câu (kèm `NetQ10Set3`..`5`).
+  - Đăng ký cả 3 slug vào `src/data/quiz/domains.ts` (`interview`, `v2`, `QUIZ_APPLIED: 2`). Mỗi bài một agent viết song song; parent soát sự kiện, đồng bộ `type: "scenario"` cho câu tình huống của bài 8 theo khuôn series, và siết description bài 9–10 về đúng giới hạn 180 ký tự của schema.
+- **Ai quyết:** Khang yêu cầu chạy tiếp đợt 3 ngay sau khi merge đợt 2 (vẫn mỗi lần 3 bài). AI chọn chia một agent owning mỗi bài theo plan, nguồn kiểm chứng trước khi viết.
+- **Chưa chốt:** chờ Khang xem 3 bài 8–10 và quiz trên local trước khi merge và chạy tiếp đợt 4 (bài 11–13).
+
 ## 2026-12-15 — Series Mạng máy tính (`net`): đợt 2 (bài 5–7, chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave2`):**
