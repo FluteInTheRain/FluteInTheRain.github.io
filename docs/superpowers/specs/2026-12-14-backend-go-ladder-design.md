@@ -177,3 +177,10 @@ ask for), stdlib only (purest, but no framework knowledge for interviews).
 - Exact section order inside each post (must follow the ladder from the root idea in the table).
 - Link-sentence and interview-line wording, act names, per-part `topic`/`hook`, series tagline and pitch.
 - Which real incident each post uses, as long as it is sourced.
+
+## Quiz shape: 10 must-know + 15 applied (Khang, 2026-12-15, same as the `net-*` series)
+
+- Sets 01–02 (10 questions) are **direct "Must-know" sets**: core backend concepts every candidate must know cold. No scenario, no system-map figure; `context.text` is one short line ("Direct interview questions covering ..."), titles start with "Must-know: ..." / "Bắt buộc nắm: ...". Keep each question's matrix slot (level/kind). Reference: `git show origin/main:src/data/quiz/net-dns/set-01.json`.
+- Sets 03–05 (15 questions) stay **applied scenario sets**, each opening with its system-map figure, situations outside the post and the series.
+- Language-agnostic backend focus in all 25 (see the section above): concepts, not Go/Gin syntax.
+- Figures `BeGQ<NN>Set1/Set2` are dropped (nothing uses them); keep Set3–Set5.
