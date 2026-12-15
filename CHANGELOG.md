@@ -6,6 +6,13 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 
 
+
+## 2026-12-15 — Backend với Go và Gin: mở 12 bài lên site (bỏ `draft: true`)
+
+- **Đã làm (nhánh `feat/backend-go-publish`):** bỏ `draft: true` ở cả 12 bài `backend-go-*` nên chúng được build và hiện trên site cùng 12 trang quiz `/blog/backend-go-<chủ đề>/quiz/`. Khi mở ra, build phát hiện một lỗi mà lúc còn nháp không ai thấy: nhãn VI "Cổng ngân hàng" trong hình quiz `BeGQ12Set4` quá dài cho ô rộng 150 (`Saq02Node` ném lỗi lúc build); đã rút thành "Ngân hàng". Quét mọi hình quiz `BeGQ*` bằng công thức của `Saq02Node`: không còn nhãn nào vượt. Kiểm tra bản build: 12 bài và 12 trang quiz có đủ, 928 link nội bộ không hỏng.
+- **Ai quyết:** Khang ("mở tất cả các bài luôn"). AI chỉ làm việc này, không động tới series Python.
+- **Chưa chốt:** series Python `backend-*` vẫn còn và vẫn là series "Backend" trên trang chủ blog; 12 bài Go hiện là bài lẻ (chưa nằm trong `series.ts`), nên chưa có trang series, chưa có thứ tự đọc và chưa có redirect từ URL cũ. Bước chuyển hẳn (series.ts, redirect, xoá bài Python/`demo/`/`BeP*`/quiz cũ, AGENTS.md, work-log) chưa làm, chờ Khang duyệt. Hình, bìa, tiếng Việt chưa ai xem bằng mắt.
+
 ## 2026-12-15 — Backend với Go và Gin: đợt 4 (bài 11–12, chưa lên site, chưa chuyển series)
 
 - **Đã làm (nhánh `feat/backend-go-wave4`, plan `docs/superpowers/plans/2026-12-15-backend-go-wave4.md`):** hai bài `backend-go-performance-p99` (2.931 từ) và `backend-go-production-deploy` (2.926 từ) (EN + VI), demo `demo-go/p11_performance` (kèm bộ tạo tải vòng lặp đóng/mở viết bằng stdlib) và `demo-go/p12_deploy` (Dockerfile multi-stage, `k8s/*.yaml`), 11 + 6 hình, ảnh bìa là capture thật, quiz 25 câu mỗi bài (bộ 01–02 Must-know, bộ 03–05 tình huống có sơ đồ). Từ đây cả 12 bài của series Go đã có bản nháp; chưa chuyển series.
