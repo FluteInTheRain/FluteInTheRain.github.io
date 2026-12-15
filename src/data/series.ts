@@ -950,18 +950,18 @@ const stocksBasics: Series = {
     },
     {
       id: 'money',
-      label: { en: 'The money path', vi: 'Dòng tiền' },
-      blurb: { en: 'Fees, settlement, dividends', vi: 'Phí, thanh toán, cổ tức' },
+      label: { en: 'Orders & settlement', vi: 'Lệnh & thanh toán' },
+      blurb: { en: 'Order board, fees, T+2 settlement', vi: 'Bảng giá, phí, thanh toán T+2' },
     },
     {
       id: 'read',
-      label: { en: 'Reading the numbers', vi: 'Đọc số' },
-      blurb: { en: 'Statements, ratios, macro', vi: 'BCTC, chỉ số, vĩ mô' },
+      label: { en: 'Reading the business', vi: 'Đọc doanh nghiệp' },
+      blurb: { en: 'Statements, ratios, dividends & rights', vi: 'BCTC, chỉ số, cổ tức & quyền' },
     },
     {
       id: 'discipline',
-      label: { en: 'Staying in the game', vi: 'Trụ lại trên thị trường' },
-      blurb: { en: 'Risk, psychology, a plan', vi: 'Rủi ro, tâm lý, kế hoạch' },
+      label: { en: 'Macro & discipline', vi: 'Vĩ mô & kỷ luật' },
+      blurb: { en: 'Macro, margin, psychology, a plan', vi: 'Vĩ mô, margin, tâm lý, kế hoạch' },
     },
   ],
   parts: [
@@ -969,8 +969,8 @@ const stocksBasics: Series = {
       slug: S.ownership,
       topic: { en: 'A share is ownership', vi: 'Cổ phiếu là sở hữu' },
       hook: {
-        en: 'One share is one slice of a company — earnings, dividends and why prices move.',
-        vi: 'Một cổ phiếu là một mảnh doanh nghiệp — lợi nhuận, cổ tức và vì sao giá chạy.',
+        en: 'One share is one slice of a company — profits, cash dividends and why prices move.',
+        vi: 'Một cổ phiếu là một mảnh doanh nghiệp — lợi nhuận, cổ tức tiền mặt và vì sao giá chạy.',
       },
       act: 'ground',
       builds: [],
@@ -979,8 +979,8 @@ const stocksBasics: Series = {
       slug: S.account,
       topic: { en: 'Open an account', vi: 'Mở tài khoản' },
       hook: {
-        en: 'Choosing a Vietnamese broker and what HOSE, HNX and UPCoM actually are.',
-        vi: 'Chọn công ty chứng khoán Việt Nam và HOSE, HNX, UPCoM thực ra là gì.',
+        en: 'Choosing a Vietnamese broker and what VSDC, HOSE, HNX and UPCoM actually are.',
+        vi: 'Chọn công ty chứng khoán Việt Nam và VSDC, HOSE, HNX, UPCoM thực ra là gì.',
       },
       act: 'ground',
       builds: [S.ownership],
@@ -992,7 +992,7 @@ const stocksBasics: Series = {
         en: 'Reading the board and placing LO, ATO, ATC and MP orders without paying the spread.',
         vi: 'Đọc bảng giá và đặt lệnh LO, ATO, ATC, MP mà không trả giá cho spread.',
       },
-      act: 'ground',
+      act: 'money',
       builds: [S.account],
     },
     {
@@ -1004,16 +1004,6 @@ const stocksBasics: Series = {
       },
       act: 'money',
       builds: [S.orders],
-    },
-    {
-      slug: S.dividends,
-      topic: { en: 'Dividends & rights', vi: 'Cổ tức & quyền' },
-      hook: {
-        en: 'Cash vs stock dividends, splits, ex-date traps and dilution from new issuance.',
-        vi: 'Cổ tức tiền hay cổ phiếu, chia tách, bẫy ex-date và pha loãng khi phát hành thêm.',
-      },
-      act: 'money',
-      builds: [S.settlement],
     },
     {
       slug: S.statements,
@@ -1029,11 +1019,21 @@ const stocksBasics: Series = {
       slug: S.ratios,
       topic: { en: 'Valuation ratios', vi: 'Chỉ số định giá' },
       hook: {
-        en: 'PE, PB and ROE mean nothing without context: industry benchmarks and earnings cycles.',
-        vi: 'PE, PB, ROE không có nghĩa nếu thiếu ngữ cảnh: chuẩn ngành và chu kỳ lợi nhuận.',
+        en: 'EPS, PE, PB and ROE mean nothing without context: industry benchmarks and earnings cycles.',
+        vi: 'EPS, PE, PB, ROE không có nghĩa nếu thiếu ngữ cảnh: chuẩn ngành và chu kỳ lợi nhuận.',
       },
       act: 'read',
       builds: [S.statements],
+    },
+    {
+      slug: S.dividends,
+      topic: { en: 'Dividends & rights', vi: 'Cổ tức & quyền' },
+      hook: {
+        en: 'Par value, ex-date math, cash vs stock dividends, and dilution from rights & ESOP.',
+        vi: 'Mệnh giá, tính giá ngày GDKHQ, cổ tức tiền hay cổ phiếu, và pha loãng quyền mua, ESOP.',
+      },
+      act: 'read',
+      builds: [S.settlement, S.ratios],
     },
     {
       slug: S.macro,
@@ -1042,7 +1042,7 @@ const stocksBasics: Series = {
         en: 'Interest rates, FX and cycles move whole sectors — read the current, not the noise.',
         vi: 'Lãi suất, tỷ giá và chu kỳ di chuyển cả một ngành — đọc dòng chảy, đừng đọc nhiễu.',
       },
-      act: 'read',
+      act: 'discipline',
       builds: [S.ratios],
     },
     {
@@ -1070,7 +1070,7 @@ const stocksBasics: Series = {
     {
       id: 'full',
       label: { en: 'Read it all', vi: 'Đọc trọn bộ' },
-      order: [S.ownership, S.account, S.orders, S.settlement, S.dividends, S.statements, S.ratios, S.macro, S.risk, S.plan],
+      order: [S.ownership, S.account, S.orders, S.settlement, S.statements, S.ratios, S.dividends, S.macro, S.risk, S.plan],
     },
     {
       id: 'first-trade',

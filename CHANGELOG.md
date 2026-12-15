@@ -11,6 +11,16 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang duyệt bài mẫu và đợt 1. AI chọn quy tắc 400 (không đọc được body) / 422 (luật sai) / 413 (quá cỡ) làm lựa chọn của series, và để mỗi bài chụp demo ở cổng riêng.
 - **Chưa chốt:** chưa ai xem hình bằng mắt (môi trường chặn đọc PNG; hình chỉ được đo bằng `getBBox`); tiếng Việt của bài và quiz chưa có người đọc; cổng demo lệch nhau (4324 / 4343 / 4326); bài 3 và bài 4 sát trần 3.500 từ.
 
+## 2026-12-15 — Chứng khoán cơ bản (`stocks-basics`): viết lại 10 bài thành bậc thang, quiz 5 bộ / 25 câu
+
+- **Đã làm (nhánh `feat/stocks-ladder`, spec `docs/superpowers/specs/2026-12-14-stocks-basics-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-14-stocks-basics-ladder-rewrite.md`):**
+  - Đổi thứ tự bậc thang trong `src/data/series.ts`: đẩy Đọc BCTC (bài 5) và P/E, P/B, ROE (bài 6) lên trước Cổ tức & quyền cổ đông (bài 7) để người đọc hiểu vốn chủ, EPS, giá trị sổ sách trước khi học mệnh giá, ngày GDKHQ, cổ tức cổ phiếu, quyền mua và ESOP.
+  - Viết lại cả 10 bài ngắn gọn, đi từ dễ → khó (giữ nguyên số liệu thật HOSE/HNX/VSDC, ảnh và demo tương tác). Mỗi mục đánh số có câu nối từ mục trước và kết bằng `> **Rule of thumb:**` / `> **Quy tắc bỏ túi:**`. Cuối mỗi bài thay `Key takeaways` + `Review questions` bằng `Remember this / Cần nhớ` (5–8 ý đánh số) và `Check yourself / Tự kiểm tra` (5 `<InterviewQ>` trộn lý thuyết + tình huống mới, không lặp ví dụ trong bài).
+  - Thêm `scripts/stocks/ladder.ts` (+ test) kiểm sổ khái niệm (loại trừ `gross/net/operating/profit margin` khỏi `margin` giao dịch), đồng bộ mục EN/VI, `Rule of thumb` và khối cuối bài.
+  - Đổi toàn bộ 10 quiz từ 8 bộ / 40 câu sang chuẩn **5 bộ / 25 câu** (`MATRIX_V2[25]`, `domain: 'human'`: 12 `interview` lý thuyết/cơ chế + 13 `case` tình huống thực tế, 3 `multi`), không lấy lại ví dụ trong bài. Thêm `SbqFrame.astro` và 100 hình SVG (`Sbq01*`..`Sbq10*`, mỗi bài 5 sơ đồ bối cảnh + 5 hình câu hỏi). Đăng ký cả 10 slug vào `QUIZ_APPLIED` (v2).
+- **Ai quyết:** Khang chốt đổi thứ tự bài 5–7, khuôn `Quy tắc bỏ túi` + `Tự kiểm tra`, quiz 5 bộ / 25 câu, rút gọn bài cho dễ đọc dễ nhớ, và duyệt bài mẫu số 1 trên local (sau khi sửa 4 lỗi SVG từ vòng kiểm tra trình duyệt).
+- **Chưa chốt:** chưa mở trình duyệt kiểm tra mắt cho các bài 2–10 và 90 hình SVG `Sbq02*`..`Sbq10*`; chờ Khang xem và merge PR vào `main`.
+
 ## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, plan `docs/superpowers/plans/2026-12-14-backend-go-ladder.md`):** module `demo-go/` (Go 1.27.1, Gin v1.12.0, service bài 1), `scripts/backend/ladder.ts` (sổ thuật ngữ 12 bài) và `codecheck.ts` (code trong bài khớp từng byte với `demo-go/`), bài mẫu `backend-go-http-request-lifecycle` (EN + VI, 5 hình, cover chụp terminal, quiz 25 câu / 5 bộ, đăng ký trong `domains.ts`). Bài để `draft: true`; `series.ts` chưa đụng tới, Python series vẫn là bản live.
