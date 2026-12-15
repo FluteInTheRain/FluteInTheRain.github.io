@@ -1,0 +1,758 @@
+---
+title: "Testing a Gin service: fakes at the seam, httptest, and a contract"
+title_vi: "Test một Gin service: fake ở seam, httptest và contract"
+description: "Test a Gin service without a server: swap storage for a fake at the seam, drive handlers with httptest, prefer fakes to mocks, build a pyramid, pin the fake with a contract test"
+description_vi: "Test một Gin service mà không cần server: thay storage bằng fake ở seam, chạy handler bằng httptest, ưu tiên fake hơn mock, xếp bộ test thành kim tự tháp và ghim fake bằng contract test."
+date: 2026-12-15
+category: "backend"
+tags: ["golang", "gin", "testing", "backend", "httptest"]
+cover: "../../assets/blog/backend-go-testing-strategy/go-test-handler-cover.png"
+cover_alt: "Terminal capture of go test -v on the Gin service: the table test TestCaseAPI passes with eight subtests, from getting an existing case to a storage failure that answers 500"
+draft: true
+sources:
+  - { title: "Mocks Aren't Stubs", author: "Martin Fowler", url: "https://martinfowler.com/articles/mocksArentStubs.html" }
+  - { title: "The Practical Test Pyramid", author: "Ham Vocke, martinfowler.com", url: "https://martinfowler.com/articles/practical-test-pyramid.html" }
+  - { title: "Mars Climate Orbiter Mishap Investigation Board, Phase I Report", author: "NASA, 10 November 1999", url: "https://llis.nasa.gov/llis_lib/pdf/1009464main1_0641-mr.pdf" }
+  - { title: "Package httptest", author: "The Go Authors", url: "https://pkg.go.dev/net/http/httptest" }
+  - { title: "Testing (Gin documentation)", author: "Gin contributors", url: "https://gin-gonic.com/en/docs/testing/" }
+---
+
+import BeG05Contract from '../../components/mdx/BeG05Contract.astro';
+import BeG05Doubles from '../../components/mdx/BeG05Doubles.astro';
+import BeG05Pyramid from '../../components/mdx/BeG05Pyramid.astro';
+import BeG05Recorder from '../../components/mdx/BeG05Recorder.astro';
+import BeG05Swap from '../../components/mdx/BeG05Swap.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+The seam from [the layered architecture post](/blog/backend-go-layered-architecture/) was built for a reason that has not shown up yet: it is where a test can slip in. This post follows one sentence: **a seam is a place where you can swap a real thing for a fake**. Every kind of test below is a different choice of what to swap.
+
+## 1. Swap the storage at the seam
+
+The service needs a `CaseRepository`, three methods. The real one is a map behind a lock. A test wants something it fully controls. A **fake** is a working implementation that takes a shortcut; Fowler quotes the definition as "Fake objects actually have working implementations, but usually take some shortcut". This one is a bare map, and one switch that makes every call fail on demand.
+
+```go
+// fakeRepo is a working repository that lives in a map and can be told to fail.
+// It is not the real thing, but it keeps the promises the service relies on.
+type fakeRepo struct {
+	cases    map[string]Case
+	next     int
+	failWith error
+}
+
+func newFakeRepo(seed ...Case) *fakeRepo {
+	f := &fakeRepo{cases: map[string]Case{}}
+	for _, c := range seed {
+		f.cases[c.ID] = c
+	}
+	return f
+}
+```
+
+<BeG05Swap />
+
+With it, the rules of the service become a table test (see [the Go testing post](/blog/go-testing-table-tests/) for the table and subtest mechanics). Each row seeds a case, calls `Close`, and names the error it expects.
+
+```go
+func TestServiceClose(t *testing.T) {
+	tests := []struct {
+		name string
+		seed Case
+		id   string
+		want error
+	}{
+		{"a case with a detective closes", Case{ID: "c-1", Status: "open", Detective: "wren"}, "c-1", nil},
+		{"a case without a detective is refused", Case{ID: "c-1", Status: "open"}, "c-1", ErrNeedsDetective},
+		{"an unknown id is not found", Case{ID: "c-1", Status: "open"}, "c-9", ErrNotFound},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewCaseService(newFakeRepo(tc.seed))
+			_, err := svc.Close(tc.id)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Close(%q) error = %v, want %v", tc.id, err, tc.want)
+			}
+		})
+	}
+}
+```
+
+<TerminalOutput command="go test -v -run TestServiceClose ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Three rules checked with no Gin, no request and no port. The service imports no web framework, so its test needs none.">
+```text
+--- PASS: TestServiceClose (0.00s)
+    --- PASS: TestServiceClose/a_case_with_a_detective_closes (0.00s)
+    --- PASS: TestServiceClose/a_case_without_a_detective_is_refused (0.00s)
+    --- PASS: TestServiceClose/an_unknown_id_is_not_found (0.00s)
+PASS
+ok  	example.com/backend-demo/p05_testing	0.424s
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A seam is where a test swaps the real dependency for a fake; with the repository behind a small interface, the service rules are tested without a server or a database.
+
+## 2. Drive the handler without a port
+
+The handler is the part that speaks HTTP, so it needs a request. It does not need a network. Gin's `Engine` is an `http.Handler` (post 1), which means a test can call `ServeHTTP` itself. `httptest.NewRequest` builds the request and `httptest.NewRecorder` is a `ResponseWriter` that keeps what the handler wrote: status, headers, body. The Gin docs call `httptest` "the preferred way for HTTP testing".
+
+To get an `Engine` with a stand-in underneath, the wiring that `main` did inline moved into one function that takes the repository as an argument:
+
+```go
+// newRouter wires the layers on top of whatever repository it is given.
+// main passes the real one; a test passes a stand-in.
+func newRouter(repo CaseRepository) *gin.Engine {
+	svc := NewCaseService(repo)
+	handler := NewCaseHandler(svc)
+
+	r := gin.New()
+	r.Use(gin.Recovery())
+	handler.Register(r)
+	return r
+}
+```
+
+Constructor injection did the work: nothing inside builds its own storage. A small helper sends one request through the router in memory:
+
+```go
+// send runs one request through the router in memory: no port, no network.
+func send(r http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+```
+
+`TestMain` calls `gin.SetMode(gin.TestMode)` once, as the Gin docs advise, to keep debug route logs out of the output.
+
+<BeG05Recorder />
+
+> **Say it in an interview:** A Gin engine is an `http.Handler`, so a handler test builds a request with `httptest.NewRequest`, calls `ServeHTTP` with an `httptest.NewRecorder` and reads the status and body back; nothing listens on a port.
+
+## 3. One table, many requests
+
+A handler has many outcomes: every status the service can cause, plus the bad-body case. A table lists them all, and each row builds its own fake.
+
+```go
+func TestCaseAPI(t *testing.T) {
+	open := Case{ID: "c-1", Title: "The missing gnome", Status: "open"}
+	staffed := Case{ID: "c-1", Title: "The missing gnome", Status: "open", Detective: "wren"}
+	tests := []struct {
+		name     string
+		repo     *fakeRepo
+		method   string
+		path     string
+		body     string
+		wantCode int
+		wantBody string
+	}{
+		{"get an existing case", newFakeRepo(open), "GET", "/cases/c-1", "", 200, `"status":"open"`},
+		{"get a missing case", newFakeRepo(), "GET", "/cases/c-9", "", 404, "case not found"},
+		{"open a case", newFakeRepo(), "POST", "/cases", `{"title":"Dripping roof"}`, 201, `"id":"c-1"`},
+		{"open without a title", newFakeRepo(), "POST", "/cases", `{}`, 400, "invalid body"},
+		{"close a missing case", newFakeRepo(), "POST", "/cases/c-9/close", "", 404, "case not found"},
+		{"close with a detective", newFakeRepo(staffed), "POST", "/cases/c-1/close", "", 200, `"status":"closed"`},
+		{"assign to a closed case", newFakeRepo(Case{ID: "c-1", Status: "closed"}), "POST", "/cases/c-1/assign", `{"detective":"moss"}`, 409, "only an open case"},
+		{"storage fails", &fakeRepo{failWith: errors.New("disk on fire")}, "GET", "/cases/c-1", "", 500, "internal error"},
+	}
+```
+
+The last row is why the fake has a `failWith` switch: real storage will fail, and post 4 promised that an unknown error becomes a generic 500. The loop checks the status and that the raw text never reaches the client:
+
+```go
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := send(newRouter(tc.repo), tc.method, tc.path, tc.body)
+			if w.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d (body %s)", w.Code, tc.wantCode, w.Body)
+			}
+			if !strings.Contains(w.Body.String(), tc.wantBody) {
+				t.Fatalf("body = %s, want it to contain %s", w.Body, tc.wantBody)
+			}
+			if strings.Contains(w.Body.String(), "disk on fire") {
+				t.Fatalf("the raw storage error leaked: %s", w.Body)
+			}
+		})
+	}
+}
+```
+
+<TerminalOutput command="go test -v -run TestCaseAPI ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Eight requests, one per row, in a few milliseconds. A new bug becomes a new row.">
+```text
+--- PASS: TestCaseAPI (0.00s)
+    --- PASS: TestCaseAPI/get_an_existing_case (0.00s)
+    --- PASS: TestCaseAPI/get_a_missing_case (0.00s)
+    --- PASS: TestCaseAPI/open_a_case (0.00s)
+    --- PASS: TestCaseAPI/open_without_a_title (0.00s)
+    --- PASS: TestCaseAPI/close_a_missing_case (0.00s)
+    --- PASS: TestCaseAPI/close_with_a_detective (0.00s)
+    --- PASS: TestCaseAPI/assign_to_a_closed_case (0.00s)
+    --- PASS: TestCaseAPI/storage_fails (0.00s)
+PASS
+ok  	example.com/backend-demo/p05_testing	0.672s
+```
+</TerminalOutput>
+
+> **Say it in an interview:** Table-test a handler by listing request and expected status and body per row, with a fresh fake per row; include the row where storage fails to prove the client never sees the raw error.
+
+## 4. Fakes check results, mocks check calls
+
+Doubles differ by what the test looks at. A fake lets you check **state**, what the world looks like afterwards. A **mock** is "pre-programmed with expectations which form a specification of the calls they are expected to receive", and "only mocks insist upon behavior verification". The trap is using a mock where the outcome would do. Here is a hand-written recorder around the fake, and a refactor of `Close` that reads the case once more after saving:
+
+```go
+// spyRepo records every call it receives, like a mock does.
+type spyRepo struct {
+	*fakeRepo
+	calls []string
+}
+
+func (s *spyRepo) Get(id string) (Case, error) {
+	s.calls = append(s.calls, "Get "+id)
+	return s.fakeRepo.Get(id)
+}
+
+func (s *spyRepo) Save(c Case) error {
+	s.calls = append(s.calls, "Save "+c.ID)
+	return s.fakeRepo.Save(c)
+}
+
+// closeAndReread is Close after a harmless refactor: it reads the case again after saving.
+func closeAndReread(s *CaseService, id string) (Case, error) {
+	if _, err := s.Close(id); err != nil {
+		return Case{}, err
+	}
+	return s.repo.Get(id)
+}
+```
+
+<BeG05Doubles />
+
+Fowler would call `spyRepo` a spy, a stub that also records how it was called; a mock library builds the same check from expectations set in advance. The result is the same closed case, with one extra `Get`. One test pins the call order, the other checks the outcome:
+
+<TerminalOutput command="go test -tags brittle -v -run 'Brittle|Outcome' ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Nothing is wrong with the code, and the call-order test fails anyway. The outcome test stays green.">
+```text
+    brittle_test.go:41: calls = [Get c-1 Save c-1 Get c-1], want [Get c-1 Save c-1]
+--- FAIL: TestBrittleCallOrder (0.00s)
+--- PASS: TestOutcomeAfterRefactor (0.00s)
+FAIL
+FAIL	example.com/backend-demo/p05_testing	0.820s
+FAIL
+```
+</TerminalOutput>
+
+Use a mock when the call is the outcome, such as a payment charged exactly once. Otherwise look at what the code produced.
+
+> **Say it in an interview:** A fake is a working shortcut implementation checked by state; a mock records and verifies calls; prefer a fake and assert on outcomes, so a harmless refactor does not break the test.
+
+## 5. The pyramid: many cheap tests, few costly ones
+
+Vocke's summary of the test pyramid is two lines: "Write tests with different granularity" and "The more high-level you get the fewer tests you should have". Our suite is a small pyramid:
+
+- **Service tests** (5 cases): a fake under the service, no HTTP.
+- **Handler tests** (8 cases): the router and a recorder, a fake underneath.
+- **One live flow**: a real listener, a real client, the real in-memory repository.
+
+The live flow starts the server on a free local port and walks one case from open to closed. The two lines that make it live:
+
+```go
+	srv := httptest.NewServer(newRouter(newMemoryRepo()))
+	t.Cleanup(srv.Close)
+```
+
+<BeG05Pyramid />
+
+Each step up swaps less for fakes, so it can catch more joins and costs more to run. Same count of 2,000 runs for each layer:
+
+<TerminalOutput command="for t in TestServiceClose TestCaseAPI TestLiveFlow; do go test -run '^'$t'$' -count=2000 ./p05_testing; done; go test -run '^TestNone$' -count=1 ./p05_testing" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Unit, handler and live runs in that order, then an empty run (last line) that shows the start-up every run includes, about 0.5 s. The unit test adds little to it; the live flow is the slowest, and it is also the one that needs a free port.">
+```text
+ok  	example.com/backend-demo/p05_testing	0.589s
+ok  	example.com/backend-demo/p05_testing	0.698s
+ok  	example.com/backend-demo/p05_testing	1.060s
+ok  	example.com/backend-demo/p05_testing	0.541s [no tests to run]
+```
+</TerminalOutput>
+
+The lesson is to put each rule where it is cheapest to check. The close rule is checked in the service; the handler table only checks that an error becomes the right status, and the live flow only proves the pieces are joined.
+
+> **Say it in an interview:** The test pyramid says many fast tests with fakes at the bottom, fewer through the router in the middle, and very few against a live server at the top; each rule is checked at the cheapest level that can see it.
+
+## 6. A contract test keeps the fake honest
+
+A fake is a second implementation, and nothing forces it to agree with the first. On 23 September 1999 a spacecraft was lost to the same shape of failure. NASA's board named the root cause as "the failure to use metric units in the coding of a ground software file": thruster data came out in pound-force seconds, the other side expected newton-seconds (a factor of 4.45), and the spacecraft was about 170 kilometers lower than planned at Mars insertion. The board noted that end-to-end testing of that software "did not appear to be accomplished". Each half matched its own assumption; nobody tested the agreement.
+
+A fake and a real repository have the same risk: tests pass against one, production runs the other. A **contract test** closes the gap: one set of cases, run against every implementation.
+
+```go
+// repoContract is what every CaseRepository must do. It never asks which one it got.
+func repoContract(t *testing.T, newRepo func() CaseRepository) {
+	t.Run("Add gives the case an id and Get returns it", func(t *testing.T) {
+```
+
+The four cases are written once; two short tests feed them the two implementations:
+
+```go
+func TestMemoryRepoContract(t *testing.T) {
+	repoContract(t, func() CaseRepository { return newMemoryRepo() })
+}
+
+func TestFakeRepoContract(t *testing.T) {
+	repoContract(t, func() CaseRepository { return newFakeRepo() })
+}
+```
+
+Both pass. Now the first fake that someone writes in a hurry, where `Save` just stores whatever it is given:
+
+```go
+// lazyRepo is the first fake someone writes: Save just stores, whether or not the id exists.
+type lazyRepo struct{ *fakeRepo }
+
+func (l lazyRepo) Save(c Case) error {
+	l.cases[c.ID] = c
+	return nil
+}
+```
+
+<BeG05Contract />
+
+<TerminalOutput command="go test -tags lazy -v -run Lazy ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="The service tests would have passed against this fake: they never save an unknown id. The contract does, and names the broken promise.">
+```text
+    contract_test.go:28: Save error = <nil>, want ErrNotFound
+--- FAIL: TestLazyRepoContract (0.00s)
+    --- PASS: TestLazyRepoContract/Add_gives_the_case_an_id_and_Get_returns_it (0.00s)
+    --- PASS: TestLazyRepoContract/Get_of_an_unknown_id_is_ErrNotFound (0.00s)
+    --- FAIL: TestLazyRepoContract/Save_of_an_unknown_id_is_ErrNotFound (0.00s)
+    --- PASS: TestLazyRepoContract/Save_replaces_what_Get_returns (0.00s)
+FAIL
+FAIL	example.com/backend-demo/p05_testing	0.787s
+FAIL
+```
+</TerminalOutput>
+
+Vocke gives the same advice for a fake server: it can drift from the real service, so check it with contract tests. When a real database repository arrives, it joins the same list with one more line.
+
+> **Say it in an interview:** A contract test runs one set of cases against every implementation of an interface, the fake and the real one, so the fake cannot drift from the behaviour production has.
+
+## 7. Four ways a green suite lies
+
+Four habits make a suite pass while the service is wrong:
+
+- **Shared state.** One package-level fake used by every test makes results depend on order. Build a fresh fake per case, as the tables above do.
+- **Asserting the path, not the result.** Section 4: the call-order test broke on a harmless change.
+- **A drifting fake.** Section 6: a fake nobody checks is a second, unreviewed implementation.
+- **Testing the framework.** A test that only proves Gin routes `/cases/:id` checks Gin. Test what you wrote.
+
+> **Say it in an interview:** A green suite can lie through shared state, call-order assertions, fakes that drifted and tests of the framework itself; fresh fakes, outcome assertions and a contract test remove the first three.
+
+## Remember this
+
+1. A seam is a place where a real thing can be swapped for a fake; a small interface at the seam is what makes it possible.
+2. A fake is a working implementation with a shortcut; give it a failure switch to test the unhappy paths.
+3. A Gin engine is an `http.Handler`: test it with `httptest.NewRequest`, `ServeHTTP` and `httptest.NewRecorder`, with no port.
+4. Table-test a handler: one row per request, status and body expected, a fresh fake per row.
+5. Prefer asserting outcomes (state) to asserting calls; use a mock only when the call is the outcome.
+6. The test pyramid: many fast tests at the bottom, few through the router, very few against a live server.
+7. A contract test runs the same cases against the fake and the real implementation so the fake stays honest.
+8. A green suite can still lie: shared state, call-order assertions, drifted fakes, tests of the framework.
+
+## Asked in interviews
+
+<InterviewQ q="How do you unit test a service that talks to storage?">
+- Put the storage behind a small interface at the seam and give the test a fake that keeps data in a map.
+- Table-test the rules: seed a case, call the method, compare the error with `errors.Is`.
+- Say that no database, server or port is needed.
+</InterviewQ>
+
+<InterviewQ q="How do you test a Gin handler without starting a server?">
+- The engine is an `http.Handler`, so build a request with `httptest.NewRequest` and call `ServeHTTP` with an `httptest.NewRecorder`.
+- Read `w.Code` and `w.Body`; run it as a table with one fresh fake per row.
+- Mention a row where storage fails, to check the client gets a generic 500.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between a fake and a mock?">
+- A fake is a working implementation with a shortcut, such as a repository in a map; you check the resulting state.
+- A mock records calls and checks them against expectations; you verify behaviour.
+- Say you prefer fakes because call-order tests break on harmless refactors, and use a mock when the call itself is the outcome.
+</InterviewQ>
+
+<InterviewQ q="What is the test pyramid, and what would your suite look like?">
+- Many fast tests at the bottom (service rules with a fake), fewer through the router and a recorder, very few against a live server.
+- Each level up joins more pieces and costs more to run and to debug.
+- Give your counts and say each rule is checked at the cheapest level that can see it.
+</InterviewQ>
+
+<InterviewQ q="What is a contract test and why would a fake need one?">
+- One set of cases run against every implementation of an interface, the fake and the real one.
+- A fake is a second implementation; without a contract it can drift and tests pass for the wrong reason.
+- Give the example: a lazy fake whose `Save` accepts an unknown id fails the contract at once.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Seam trong [bài về kiến trúc phân tầng](/blog/backend-go-layered-architecture/) được dựng vì một lý do chưa lộ ra: đó là chỗ để test chen vào. Bài này đi theo một câu: **seam là chỗ bạn có thể thay đồ thật bằng đồ giả (fake)**. Mỗi loại test dưới đây là một lựa chọn khác nhau về việc thay cái gì.
+
+## 1. Thay storage ở seam
+
+Service cần một `CaseRepository`, ba phương thức. Bản thật là một cái map sau một cái lock. Test thì muốn thứ nó kiểm soát hoàn toàn. **Fake** là một bản cài đặt chạy được nhưng đi đường tắt; Fowler trích định nghĩa: "Fake objects actually have working implementations, but usually take some shortcut". Cái này chỉ là một map trần, cộng một công tắc khiến mọi lời gọi hỏng theo yêu cầu.
+
+```go
+// fakeRepo is a working repository that lives in a map and can be told to fail.
+// It is not the real thing, but it keeps the promises the service relies on.
+type fakeRepo struct {
+	cases    map[string]Case
+	next     int
+	failWith error
+}
+
+func newFakeRepo(seed ...Case) *fakeRepo {
+	f := &fakeRepo{cases: map[string]Case{}}
+	for _, c := range seed {
+		f.cases[c.ID] = c
+	}
+	return f
+}
+```
+
+<BeG05Swap />
+
+Có nó, các quy tắc của service thành một table test (cơ chế bảng và subtest xem [bài Go về testing](/blog/go-testing-table-tests/)). Mỗi hàng gieo một case, gọi `Close` và ghi tên lỗi mong đợi.
+
+```go
+func TestServiceClose(t *testing.T) {
+	tests := []struct {
+		name string
+		seed Case
+		id   string
+		want error
+	}{
+		{"a case with a detective closes", Case{ID: "c-1", Status: "open", Detective: "wren"}, "c-1", nil},
+		{"a case without a detective is refused", Case{ID: "c-1", Status: "open"}, "c-1", ErrNeedsDetective},
+		{"an unknown id is not found", Case{ID: "c-1", Status: "open"}, "c-9", ErrNotFound},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewCaseService(newFakeRepo(tc.seed))
+			_, err := svc.Close(tc.id)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Close(%q) error = %v, want %v", tc.id, err, tc.want)
+			}
+		})
+	}
+}
+```
+
+<TerminalOutput command="go test -v -run TestServiceClose ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ba quy tắc được kiểm mà không cần Gin, request hay port. Service không import web framework nên test của nó cũng không cần.">
+```text
+--- PASS: TestServiceClose (0.00s)
+    --- PASS: TestServiceClose/a_case_with_a_detective_closes (0.00s)
+    --- PASS: TestServiceClose/a_case_without_a_detective_is_refused (0.00s)
+    --- PASS: TestServiceClose/an_unknown_id_is_not_found (0.00s)
+PASS
+ok  	example.com/backend-demo/p05_testing	0.424s
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A seam is where a test swaps the real dependency for a fake; with the repository behind a small interface, the service rules are tested without a server or a database.
+
+## 2. Chạy handler mà không cần port
+
+Handler là phần nói chuyện HTTP, nên nó cần một request. Nó không cần mạng. `Engine` của Gin là một `http.Handler` (bài 1), nghĩa là test tự gọi được `ServeHTTP`. `httptest.NewRequest` dựng request, còn `httptest.NewRecorder` là một `ResponseWriter` giữ lại những gì handler viết: status, header, body. Tài liệu Gin gọi `httptest` là "the preferred way for HTTP testing".
+
+Để có một `Engine` với đồ giả bên dưới, phần nối dây mà `main` làm tại chỗ được chuyển vào một hàm nhận repository qua tham số:
+
+```go
+// newRouter wires the layers on top of whatever repository it is given.
+// main passes the real one; a test passes a stand-in.
+func newRouter(repo CaseRepository) *gin.Engine {
+	svc := NewCaseService(repo)
+	handler := NewCaseHandler(svc)
+
+	r := gin.New()
+	r.Use(gin.Recovery())
+	handler.Register(r)
+	return r
+}
+```
+
+Constructor injection làm nên việc này: không thứ gì bên trong tự dựng storage. Một helper nhỏ gửi một request qua router ngay trong bộ nhớ:
+
+```go
+// send runs one request through the router in memory: no port, no network.
+func send(r http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+```
+
+`TestMain` gọi `gin.SetMode(gin.TestMode)` một lần, như tài liệu Gin khuyên, để log route debug không lẫn vào output.
+
+<BeG05Recorder />
+
+> **Say it in an interview:** A Gin engine is an `http.Handler`, so a handler test builds a request with `httptest.NewRequest`, calls `ServeHTTP` with an `httptest.NewRecorder` and reads the status and body back; nothing listens on a port.
+
+## 3. Một bảng, nhiều request
+
+Handler có nhiều kết quả: mọi status mà service có thể gây ra, cộng trường hợp body hỏng. Một bảng liệt kê hết, và mỗi hàng dựng fake riêng.
+
+```go
+func TestCaseAPI(t *testing.T) {
+	open := Case{ID: "c-1", Title: "The missing gnome", Status: "open"}
+	staffed := Case{ID: "c-1", Title: "The missing gnome", Status: "open", Detective: "wren"}
+	tests := []struct {
+		name     string
+		repo     *fakeRepo
+		method   string
+		path     string
+		body     string
+		wantCode int
+		wantBody string
+	}{
+		{"get an existing case", newFakeRepo(open), "GET", "/cases/c-1", "", 200, `"status":"open"`},
+		{"get a missing case", newFakeRepo(), "GET", "/cases/c-9", "", 404, "case not found"},
+		{"open a case", newFakeRepo(), "POST", "/cases", `{"title":"Dripping roof"}`, 201, `"id":"c-1"`},
+		{"open without a title", newFakeRepo(), "POST", "/cases", `{}`, 400, "invalid body"},
+		{"close a missing case", newFakeRepo(), "POST", "/cases/c-9/close", "", 404, "case not found"},
+		{"close with a detective", newFakeRepo(staffed), "POST", "/cases/c-1/close", "", 200, `"status":"closed"`},
+		{"assign to a closed case", newFakeRepo(Case{ID: "c-1", Status: "closed"}), "POST", "/cases/c-1/assign", `{"detective":"moss"}`, 409, "only an open case"},
+		{"storage fails", &fakeRepo{failWith: errors.New("disk on fire")}, "GET", "/cases/c-1", "", 500, "internal error"},
+	}
+```
+
+Hàng cuối là lý do fake có công tắc `failWith`: storage thật sẽ hỏng, và bài 4 đã hứa lỗi lạ trở thành 500 chung chung. Vòng lặp kiểm status và việc chữ lỗi gốc không bao giờ tới client:
+
+```go
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := send(newRouter(tc.repo), tc.method, tc.path, tc.body)
+			if w.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d (body %s)", w.Code, tc.wantCode, w.Body)
+			}
+			if !strings.Contains(w.Body.String(), tc.wantBody) {
+				t.Fatalf("body = %s, want it to contain %s", w.Body, tc.wantBody)
+			}
+			if strings.Contains(w.Body.String(), "disk on fire") {
+				t.Fatalf("the raw storage error leaked: %s", w.Body)
+			}
+		})
+	}
+}
+```
+
+<TerminalOutput command="go test -v -run TestCaseAPI ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Tám request, mỗi hàng một cái, trong vài mili giây. Một bug mới thành một hàng mới.">
+```text
+--- PASS: TestCaseAPI (0.00s)
+    --- PASS: TestCaseAPI/get_an_existing_case (0.00s)
+    --- PASS: TestCaseAPI/get_a_missing_case (0.00s)
+    --- PASS: TestCaseAPI/open_a_case (0.00s)
+    --- PASS: TestCaseAPI/open_without_a_title (0.00s)
+    --- PASS: TestCaseAPI/close_a_missing_case (0.00s)
+    --- PASS: TestCaseAPI/close_with_a_detective (0.00s)
+    --- PASS: TestCaseAPI/assign_to_a_closed_case (0.00s)
+    --- PASS: TestCaseAPI/storage_fails (0.00s)
+PASS
+ok  	example.com/backend-demo/p05_testing	0.672s
+```
+</TerminalOutput>
+
+> **Say it in an interview:** Table-test a handler by listing request and expected status and body per row, with a fresh fake per row; include the row where storage fails to prove the client never sees the raw error.
+
+## 4. Fake kiểm kết quả, mock kiểm lời gọi
+
+Các bản đóng thế khác nhau ở thứ test nhìn vào. Fake cho phép kiểm **trạng thái**, thế giới trông thế nào sau đó. **Mock** là "pre-programmed with expectations which form a specification of the calls they are expected to receive", và "only mocks insist upon behavior verification". Cái bẫy là dùng mock ở chỗ kiểm kết quả là đủ. Đây là một bộ ghi viết tay bọc quanh fake, và một lần refactor của `Close` đọc thêm case một lần sau khi lưu:
+
+```go
+// spyRepo records every call it receives, like a mock does.
+type spyRepo struct {
+	*fakeRepo
+	calls []string
+}
+
+func (s *spyRepo) Get(id string) (Case, error) {
+	s.calls = append(s.calls, "Get "+id)
+	return s.fakeRepo.Get(id)
+}
+
+func (s *spyRepo) Save(c Case) error {
+	s.calls = append(s.calls, "Save "+c.ID)
+	return s.fakeRepo.Save(c)
+}
+
+// closeAndReread is Close after a harmless refactor: it reads the case again after saving.
+func closeAndReread(s *CaseService, id string) (Case, error) {
+	if _, err := s.Close(id); err != nil {
+		return Case{}, err
+	}
+	return s.repo.Get(id)
+}
+```
+
+<BeG05Doubles />
+
+Theo Fowler thì `spyRepo` là một spy, tức stub có ghi lại cách nó bị gọi; một thư viện mock dựng cùng phép kiểm đó từ các kỳ vọng đặt sẵn. Kết quả vẫn là case đã đóng, thêm một lần `Get`. Một test ghim thứ tự lời gọi, test kia kiểm kết quả:
+
+<TerminalOutput command="go test -tags brittle -v -run 'Brittle|Outcome' ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Code không có gì sai, vậy mà test thứ tự lời gọi vẫn đỏ. Test kiểm kết quả vẫn xanh.">
+```text
+    brittle_test.go:41: calls = [Get c-1 Save c-1 Get c-1], want [Get c-1 Save c-1]
+--- FAIL: TestBrittleCallOrder (0.00s)
+--- PASS: TestOutcomeAfterRefactor (0.00s)
+FAIL
+FAIL	example.com/backend-demo/p05_testing	0.820s
+FAIL
+```
+</TerminalOutput>
+
+Dùng mock khi chính lời gọi là kết quả, như một khoản thanh toán chỉ trừ đúng một lần. Còn lại, hãy nhìn vào những gì code tạo ra.
+
+> **Say it in an interview:** A fake is a working shortcut implementation checked by state; a mock records and verifies calls; prefer a fake and assert on outcomes, so a harmless refactor does not break the test.
+
+## 5. Kim tự tháp: nhiều test rẻ, ít test đắt
+
+Vocke tóm tắt kim tự tháp test trong hai dòng: "Write tests with different granularity" và "The more high-level you get the fewer tests you should have". Bộ test của ta là một kim tự tháp nhỏ:
+
+- **Test service** (5 case): một fake dưới service, không có HTTP.
+- **Test handler** (8 case): router và một recorder, bên dưới là fake.
+- **Một luồng chạy thật**: một listener thật, một client thật, repository trong bộ nhớ thật.
+
+Luồng chạy thật mở server trên một port cục bộ còn trống và đưa một case từ mở tới đóng. Hai dòng làm nó chạy thật:
+
+```go
+	srv := httptest.NewServer(newRouter(newMemoryRepo()))
+	t.Cleanup(srv.Close)
+```
+
+<BeG05Pyramid />
+
+Mỗi bước đi lên thay ít thứ bằng fake hơn, nên bắt được nhiều chỗ nối hơn và tốn nhiều hơn để chạy. Mỗi tầng chạy cùng 2.000 lần:
+
+<TerminalOutput command="for t in TestServiceClose TestCaseAPI TestLiveFlow; do go test -run '^'$t'$' -count=2000 ./p05_testing; done; go test -run '^TestNone$' -count=1 ./p05_testing" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Lần lượt các lần chạy unit, handler và chạy thật, rồi một lần chạy rỗng (dòng cuối) cho thấy phần khởi động mà mọi lần chạy đều gồm, khoảng 0,5 giây. Test unit cộng thêm rất ít; luồng chạy thật chậm nhất, và cũng là cái cần một port trống.">
+```text
+ok  	example.com/backend-demo/p05_testing	0.589s
+ok  	example.com/backend-demo/p05_testing	0.698s
+ok  	example.com/backend-demo/p05_testing	1.060s
+ok  	example.com/backend-demo/p05_testing	0.541s [no tests to run]
+```
+</TerminalOutput>
+
+Bài học là đặt mỗi quy tắc ở nơi kiểm rẻ nhất. Quy tắc đóng case được kiểm trong service; bảng handler chỉ kiểm lỗi được đổi thành đúng status, và luồng chạy thật chỉ chứng minh các mảnh đã nối với nhau.
+
+> **Say it in an interview:** The test pyramid says many fast tests with fakes at the bottom, fewer through the router in the middle, and very few against a live server at the top; each rule is checked at the cheapest level that can see it.
+
+## 6. Contract test giữ cho fake trung thực
+
+Fake là bản cài đặt thứ hai, và không gì bắt nó khớp với bản đầu. Ngày 23/09/1999, một con tàu vũ trụ bị mất vì cùng một dạng lỗi. Hội đồng của NASA nêu nguyên nhân gốc là "the failure to use metric units in the coding of a ground software file": dữ liệu lực đẩy ra bằng pound-force giây, bên kia chờ newton-giây (hệ số 4,45), và khi vào quỹ đạo sao Hỏa tàu thấp hơn kế hoạch khoảng 170 km. Hội đồng ghi rằng test đầu-cuối cho phần mềm đó "did not appear to be accomplished". Mỗi nửa khớp với giả định của chính nó; không ai test chỗ khớp.
+
+Fake và repository thật có cùng rủi ro: test qua với bản này, production chạy bản kia. **Contract test** lấp khoảng hở: một bộ case, chạy với mọi bản cài đặt.
+
+```go
+// repoContract is what every CaseRepository must do. It never asks which one it got.
+func repoContract(t *testing.T, newRepo func() CaseRepository) {
+	t.Run("Add gives the case an id and Get returns it", func(t *testing.T) {
+```
+
+Bốn case được viết một lần; hai test ngắn đưa cho chúng hai bản cài đặt:
+
+```go
+func TestMemoryRepoContract(t *testing.T) {
+	repoContract(t, func() CaseRepository { return newMemoryRepo() })
+}
+
+func TestFakeRepoContract(t *testing.T) {
+	repoContract(t, func() CaseRepository { return newFakeRepo() })
+}
+```
+
+Cả hai đều qua. Giờ là cái fake đầu tiên ai đó viết vội, trong đó `Save` cứ lưu bất cứ thứ gì được đưa:
+
+```go
+// lazyRepo is the first fake someone writes: Save just stores, whether or not the id exists.
+type lazyRepo struct{ *fakeRepo }
+
+func (l lazyRepo) Save(c Case) error {
+	l.cases[c.ID] = c
+	return nil
+}
+```
+
+<BeG05Contract />
+
+<TerminalOutput command="go test -tags lazy -v -run Lazy ./p05_testing | grep -v '=== RUN'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Test của service sẽ qua được với fake này: chúng không bao giờ save một id lạ. Contract thì có, và nêu tên lời hứa bị phá.">
+```text
+    contract_test.go:28: Save error = <nil>, want ErrNotFound
+--- FAIL: TestLazyRepoContract (0.00s)
+    --- PASS: TestLazyRepoContract/Add_gives_the_case_an_id_and_Get_returns_it (0.00s)
+    --- PASS: TestLazyRepoContract/Get_of_an_unknown_id_is_ErrNotFound (0.00s)
+    --- FAIL: TestLazyRepoContract/Save_of_an_unknown_id_is_ErrNotFound (0.00s)
+    --- PASS: TestLazyRepoContract/Save_replaces_what_Get_returns (0.00s)
+FAIL
+FAIL	example.com/backend-demo/p05_testing	0.787s
+FAIL
+```
+</TerminalOutput>
+
+Vocke cho cùng lời khuyên với một fake server: nó có thể lệch khỏi service thật, nên hãy kiểm nó bằng contract test. Khi repository database thật xuất hiện, nó chỉ cần thêm một dòng vào cùng danh sách đó.
+
+> **Say it in an interview:** A contract test runs one set of cases against every implementation of an interface, the fake and the real one, so the fake cannot drift from the behaviour production has.
+
+## 7. Bốn cách một bộ test xanh nói dối
+
+Bốn thói quen khiến bộ test vẫn qua trong khi service sai:
+
+- **Trạng thái dùng chung.** Một fake cấp package dùng cho mọi test làm kết quả phụ thuộc thứ tự. Dựng fake mới cho mỗi case, như các bảng ở trên.
+- **Kiểm đường đi, không kiểm kết quả.** Mục 4: test thứ tự lời gọi vỡ vì một thay đổi vô hại.
+- **Fake bị lệch.** Mục 6: một fake không ai kiểm là bản cài đặt thứ hai chưa được review.
+- **Test chính framework.** Một test chỉ chứng minh Gin định tuyến `/cases/:id` là đang kiểm Gin. Hãy test cái bạn viết.
+
+> **Say it in an interview:** A green suite can lie through shared state, call-order assertions, fakes that drifted and tests of the framework itself; fresh fakes, outcome assertions and a contract test remove the first three.
+
+## Cần nhớ
+
+1. Seam là chỗ có thể thay đồ thật bằng fake; một interface nhỏ ở seam khiến việc đó khả thi.
+2. Fake là bản cài đặt chạy được đi đường tắt; cho nó một công tắc báo lỗi để test các nhánh xấu.
+3. Engine của Gin là một `http.Handler`: test nó bằng `httptest.NewRequest`, `ServeHTTP` và `httptest.NewRecorder`, không cần port.
+4. Table test cho handler: mỗi request một hàng, mong đợi status và body, mỗi hàng một fake mới.
+5. Ưu tiên kiểm kết quả (trạng thái) hơn kiểm lời gọi; chỉ dùng mock khi chính lời gọi là kết quả.
+6. Kim tự tháp test: nhiều test nhanh ở đáy, ít test qua router, rất ít test với server chạy thật.
+7. Contract test chạy cùng các case với fake và bản cài đặt thật để fake luôn trung thực.
+8. Bộ test xanh vẫn có thể nói dối: trạng thái dùng chung, kiểm thứ tự lời gọi, fake bị lệch, test chính framework.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="How do you unit test a service that talks to storage?" label="Gợi ý trả lời">
+- Đặt storage sau một interface nhỏ ở seam và đưa cho test một fake giữ dữ liệu trong map.
+- Table test các quy tắc: gieo một case, gọi phương thức, so lỗi bằng `errors.Is`.
+- Nói rõ không cần database, server hay port.
+</InterviewQ>
+
+<InterviewQ q="How do you test a Gin handler without starting a server?" label="Gợi ý trả lời">
+- Engine là một `http.Handler`, nên dựng request bằng `httptest.NewRequest` và gọi `ServeHTTP` với một `httptest.NewRecorder`.
+- Đọc `w.Code` và `w.Body`; chạy thành bảng, mỗi hàng một fake mới.
+- Nhắc tới hàng storage hỏng, để kiểm client nhận 500 chung chung.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between a fake and a mock?" label="Gợi ý trả lời">
+- Fake là bản cài đặt chạy được đi đường tắt, như repository trong map; bạn kiểm trạng thái kết quả.
+- Mock ghi lại lời gọi và kiểm chúng theo kỳ vọng; bạn kiểm hành vi.
+- Nói rằng bạn ưu tiên fake vì test thứ tự lời gọi vỡ khi refactor vô hại, và dùng mock khi chính lời gọi là kết quả.
+</InterviewQ>
+
+<InterviewQ q="What is the test pyramid, and what would your suite look like?" label="Gợi ý trả lời">
+- Nhiều test nhanh ở đáy (quy tắc service với fake), ít hơn qua router và recorder, rất ít với server chạy thật.
+- Mỗi tầng đi lên nối nhiều mảnh hơn và tốn hơn để chạy lẫn để debug.
+- Nêu số lượng của bạn và nói mỗi quy tắc được kiểm ở tầng rẻ nhất nhìn thấy nó.
+</InterviewQ>
+
+<InterviewQ q="What is a contract test and why would a fake need one?" label="Gợi ý trả lời">
+- Một bộ case chạy với mọi bản cài đặt của một interface, cả fake lẫn bản thật.
+- Fake là bản cài đặt thứ hai; không có contract nó có thể lệch và test qua vì lý do sai.
+- Nêu ví dụ: một fake lười có `Save` nhận id lạ sẽ trượt contract ngay.
+</InterviewQ>
+
+</Vi>
