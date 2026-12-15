@@ -1,0 +1,730 @@
+---
+title: "Every request is a goroutine: cancellation, timeouts, workers and shutdown"
+title_vi: "Mỗi request là một goroutine: hủy, timeout, worker và tắt máy êm"
+description: "How a Gin service lives with concurrency it never asked for: request context, a deadline on every call out, a bounded channel with workers, 503 when full, and a drained shutdown."
+description_vi: "Cách một service Gin sống chung với concurrency mà nó không hề yêu cầu: context của request, deadline cho mọi lời gọi ra ngoài, channel có giới hạn cùng worker, 503 khi đầy và tắt máy có xả việc."
+date: 2026-12-15
+category: "backend"
+tags: ["golang", "gin", "concurrency", "backend", "context"]
+cover: "../../assets/blog/backend-go-concurrency-in-a-service/shutdown-drain-cover.png"
+cover_alt: "Terminal capture of the Go service shutting down: a slow request still in flight finishes with 200 after the signal, new connections are refused, three queued reports finish, then the process exits"
+draft: true
+sources:
+  - { title: "net/http: Request.Context and Server.Shutdown", author: "The Go Authors", url: "https://pkg.go.dev/net/http" }
+  - { title: "context package documentation", author: "The Go Authors", url: "https://pkg.go.dev/context" }
+  - { title: "Gin: Context.Copy", author: "Gin contributors", url: "https://pkg.go.dev/github.com/gin-gonic/gin#Context.Copy" }
+  - { title: "Details of the Cloudflare outage on July 2, 2019", author: "John Graham-Cumming, Cloudflare blog", url: "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/" }
+  - { title: "Go Data Race Detector", author: "The Go Authors", url: "https://go.dev/doc/articles/race_detector" }
+---
+
+import BeG07Cancel from '../../components/mdx/BeG07Cancel.astro';
+import BeG07Handoff from '../../components/mdx/BeG07Handoff.astro';
+import BeG07Lifetime from '../../components/mdx/BeG07Lifetime.astro';
+import BeG07Overlap from '../../components/mdx/BeG07Overlap.astro';
+import BeG07Shutdown from '../../components/mdx/BeG07Shutdown.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A Gin service is a concurrent program before you write a single `go` statement. This post climbs from that fact to what a service must do about it. The thread: **every request already runs in its own goroutine**.
+
+## 1. Every request already runs in its own goroutine
+
+The `net/http` server accepts connections and, in the words of its docs, creates "a new service goroutine for each". Your handler runs on that goroutine. On a plain HTTP/1.1 connection requests arrive one at a time, so each request in flight has a goroutine of its own, and your handler is code that runs many times at once.
+
+Two things follow. Shared state needs protection: post 4's in-memory repository locks its map for this reason. And a slow request does not stop the others. The demo adds `GET /cases/:id/history`, which asks a slow archive (it answers after 2 seconds). Two calls at the same moment:
+
+<TerminalOutput command="go run ./p07_concurrency -timeout 5s, then two curls started together" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Two requests of two seconds each finish in two seconds, not four. They ran side by side on two goroutines.">
+```text
+$ curl -s -o /dev/null -w 'A %{http_code} %{time_total}s\n' localhost:4328/cases/c-1/history &
+$ curl -s -o /dev/null -w 'B %{http_code} %{time_total}s\n' localhost:4328/cases/c-1/history &
+B 200 2.002567s
+A 200 2.002528s
+```
+</TerminalOutput>
+
+<BeG07Overlap />
+
+Goroutines, [`context`](/blog/go-context-timeouts-mutexes/), the [worker pool](/blog/go-concurrency-patterns-worker-pools-pipelines/) and [`net/http`](/blog/go-http-service-net-http-json-middleware/) come from the Go series and are not repeated. This post is about the edges of a request: when it is over, when a call hangs, when work outlives it, when too much arrives, and when the process stops.
+
+> **Say it in an interview:** The server gives each connection its own goroutine and the handler runs on it, so a handler is code that runs many times at once and shared state needs a lock.
+
+## 2. A request knows when nobody is listening
+
+The client can leave: it times out, the tab closes, the connection drops. The server learns through the request's context. Its docs say that for an incoming request the context "is canceled when the client's connection closes", or when the handler returns. That signal is **request cancellation**, and it only helps if you pass the context down. The handler hands it to the service:
+
+```go
+	entries, err := h.svc.History(c.Request.Context(), id)
+```
+
+and the call out waits for either the answer or the signal:
+
+```go
+	select {
+	case <-time.After(a.delay):
+		return []string{"opened", "assigned to wren"}, nil
+	case <-ctx.Done():
+		log.Printf("archive %s: stopped waiting: %v", id, ctx.Err())
+		return nil, ctx.Err()
+	}
+```
+
+Now the client gives up after one second:
+
+<TerminalOutput command="curl -s --max-time 1 localhost:4328/cases/c-1/history, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="curl quits at one second (exit code 28). The archive stops at the same moment instead of finishing a two-second job for nobody.">
+```text
+$ curl -s --max-time 1 localhost:4328/cases/c-1/history; echo "curl exit $?"
+curl exit 28
+10:12:31.449944 archive c-1: stopped waiting: context canceled
+10:12:31.450009 history c-1: client went away, nothing to answer
+```
+</TerminalOutput>
+
+<BeG07Cancel />
+
+Without that line the server would hold a goroutine and a connection to the archive for two full seconds, for a client that is gone. The handler writes no response here: nobody would read it.
+
+> **Say it in an interview:** The request context is canceled when the client disconnects, so pass `c.Request.Context()` down to every call that can wait, and stop work nobody is waiting for.
+
+## 3. Every call out gets a deadline
+
+Cancellation covers a client that leaves. A call that hangs while the client waits patiently needs a different guard: a deadline of its own. The service puts one around the call to the archive:
+
+```go
+func (s *CaseService) History(ctx context.Context, id string) ([]string, error) {
+	if _, err := s.repo.Get(id); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.archiveTimeout)
+	defer cancel()
+	return s.archive.History(ctx, id)
+}
+```
+
+It derives a child of the request's context, so either signal stops the call: the client leaving, or the 300 ms deadline passing. `defer cancel()` releases the timer when the function returns. The error tells the two apart, and the handler answers each in its own way: `context.Canceled` means nobody is there (nothing to write), `context.DeadlineExceeded` means we waited too long and the client gets a 504:
+
+```go
+	case errors.Is(err, context.DeadlineExceeded):
+		c.JSON(http.StatusGatewayTimeout, gin.H{"title": "the archive took too long", "status": http.StatusGatewayTimeout})
+```
+
+<TerminalOutput command="curl -s -w ' -> %{http_code} in %{time_total}s\n' localhost:4328/cases/c-1/history" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="The archive needs two seconds and the deadline is 300 ms, so the client is answered after 0.3 seconds with a 504 instead of waiting.">
+```text
+{"status":504,"title":"the archive took too long"} -> 504 in 0.303504s
+```
+</TerminalOutput>
+
+The rule: a call out without a bound can hold a request forever, whether it goes to a database or another service; for HTTP use `http.NewRequestWithContext` and a client `Timeout`. The stakes are real. On 2 July 2019 a Cloudflare rule contained a regular expression that "backtracked enormously and exhausted CPU used for HTTP/HTTPS serving", and the service "went down for 27 minutes". One fix Cloudflare listed was "Switching to either the re2 or Rust regex engine which both have run-time guarantees": a bound the work cannot exceed.
+
+> **Say it in an interview:** Put a deadline on every call out with `context.WithTimeout`, call `cancel`, and map `DeadlineExceeded` to 504 while `Canceled` means the client is gone.
+
+## 4. Work after the response: leave the context behind
+
+Sometimes the answer should go out first and the work follow: a report, an email. The tempting version starts a goroutine and keeps using `c`:
+
+```go
+func badReport(c *gin.Context) {
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		log.Printf("bad worker: building report for %q", c.Param("id"))
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
+}
+```
+
+Gin reuses its `*gin.Context` objects for later requests, and resets one when the next request takes it. The goroutine then reads another request's data. Ten requests, `n1` to `n10`, each answered at once and each worker reading `c.Param("id")` 300 ms later:
+
+<TerminalOutput command="curl -X POST localhost:4328/bad/cases/n1/report ... n10/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ten reports were requested and each id should appear once. n9 and n10 appear several times and n1 to n6 never: the workers read a context that already belonged to a later request.">
+```text
+bad worker: building report for "n10"
+bad worker: building report for "n9"
+bad worker: building report for "n7"
+bad worker: building report for "n9"
+bad worker: building report for "n9"
+bad worker: building report for "n9"
+bad worker: building report for "n7"
+bad worker: building report for "n10"
+bad worker: building report for "n9"
+bad worker: building report for "n10"
+```
+</TerminalOutput>
+
+The race detector names the same mistake; built with `-race`, the first request reports it:
+
+<TerminalOutput command="go build -race ./p07_concurrency, then one POST to /bad/cases/n1/report" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 · module cache path shortened to …" caption="The read is the goroutine in badReport; the previous write is Gin resetting the context for the next request.">
+```text
+WARNING: DATA RACE
+Read at 0x00c00027e338 by goroutine 20:
+  github.com/gin-gonic/gin.(*Context).Param()
+      …/gin@v1.12.0/context.go:504 +0x44
+  main.badReport.func1()
+      …/p07_concurrency/bad_background.go:15 +0xc0
+
+Previous write at 0x00c00027e338 by goroutine 30:
+  github.com/gin-gonic/gin.(*Context).reset()
+      …/gin@v1.12.0/context.go:105 +0x17c
+  github.com/gin-gonic/gin.(*Engine).ServeHTTP()
+      …/gin@v1.12.0/gin.go:670 +0x138
+```
+</TerminalOutput>
+
+<BeG07Lifetime />
+
+Two fixes. If the goroutine needs the context, a `c.Copy()` made inside the handler is documented as safe to use after the request ends; the same ten requests through `copiedReport` print `n1` to `n10`, once each. Better, copy the plain values you need before the goroutine starts, as the worker in the next section receives them. And never hand the request's own context to background work:
+
+```go
+func ctxReport(c *gin.Context) {
+	ctx := c.Request.Context()
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		log.Printf("ctx worker: request context after the handler returned: %v", ctx.Err())
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
+}
+```
+
+<TerminalOutput command="curl -X POST localhost:4328/ctx/cases/c-1/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Three hundred milliseconds after the 202 the request context is already canceled; work started with it would be stopped.">
+```text
+ctx worker: request context after the handler returned: context canceled
+```
+</TerminalOutput>
+
+> **Say it in an interview:** After the handler returns, the `*gin.Context` is recycled and the request context is canceled, so copy plain values into the goroutine (or use `c.Copy()`) and never reuse either.
+
+## 5. A worker behind a bounded channel
+
+Background work needs an owner that is not a request. The service starts a small set of workers when it boots, and handlers hand them jobs. A job holds plain values, no `*gin.Context`:
+
+```go
+type ReportJob struct {
+	CaseID string
+	Title  string
+}
+```
+
+The workers read from a channel that has a fixed size:
+
+```go
+func NewReporter(workers, buffer int, buildTime time.Duration) *Reporter {
+	r := &Reporter{jobs: make(chan ReportJob, buffer)}
+	for i := 1; i <= workers; i++ {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			for job := range r.jobs {
+				log.Printf("worker %d: building report for %s", i, job.CaseID)
+				time.Sleep(buildTime) // stands in for a PDF, a mail, a data export
+				log.Printf("worker %d: report for %s done", i, job.CaseID)
+			}
+		}()
+	}
+	return r
+```
+
+`make(chan ReportJob, buffer)` is the bound: at most `buffer` jobs wait there. The number of workers is how many reports build at once. This is the worker pool from the Go series, placed behind a handler. The handler checks that the case exists, copies two values into a job and answers `202 Accepted`: "received, not finished".
+
+The jobs live in this process's memory; section 7 shows the cost.
+
+> **Say it in an interview:** For work that outlives the request, start workers at boot, hand them jobs made of plain values over a bounded channel, and answer 202 Accepted.
+
+## 6. When the channel is full, say so
+
+What should the handler do when the channel is full? A plain send would block, holding a goroutine and a connection while the client waits. Accepting everything is no better: jobs pile up and each waits longer than anyone wanted. The service sends without waiting and refuses when the channel is full:
+
+```go
+func (r *Reporter) Submit(job ReportJob) bool {
+	select {
+	case r.jobs <- job:
+		return true
+	default:
+		return false
+	}
+}
+```
+
+```go
+	if !h.reporter.Submit(ReportJob{CaseID: found.ID, Title: found.Title}) {
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"title": "report workers are busy, retry shortly", "status": http.StatusServiceUnavailable})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"status": "accepted", "case": found.ID})
+```
+
+Refusing early is **backpressure**: the overloaded part tells its callers to slow down instead of absorbing work until it breaks. `Retry-After` says when to try again. In the demo one worker needs 0.5 seconds per report and `-buffer` is 2 (these are the demo's own assumptions). Eight requests, 20 ms apart:
+
+<TerminalOutput command="eight POSTs to /cases/c-1/report, 20 ms apart, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Three reports were accepted and built one after another; the other five were refused at once with 503 instead of waiting.">
+```text
+request 1 -> 202
+request 2 -> 202
+request 3 -> 503
+request 4 -> 202
+request 5 -> 503
+request 6 -> 503
+request 7 -> 503
+request 8 -> 503
+worker 1: building report for c-1
+worker 1: report for c-1 done
+worker 1: building report for c-1
+worker 1: report for c-1 done
+worker 1: building report for c-1
+worker 1: report for c-1 done
+```
+</TerminalOutput>
+
+<BeG07Handoff />
+
+Request 3 was refused before any job finished: the first job had not yet left the channel, so two were waiting. Timing decides, so the bound is a number you pick on purpose, from what you can afford to hold.
+
+> **Say it in an interview:** A bounded channel with a non-blocking send gives backpressure: when it is full the handler answers 503 with `Retry-After` instead of piling up work or blocked requests.
+
+## 7. Shutdown that finishes what it started
+
+A deploy sends the process `SIGTERM`. By default Go exits at once, cutting every request in flight. The service instead stops taking new work, lets running work finish, then exits. The order is in `main`:
+
+```go
+	stop, cancelSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancelSignals()
+	<-stop.Done()
+
+	log.Println("shutdown: signal received, closing the door")
+	drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(drain); err != nil {
+		log.Printf("shutdown: gave up waiting for requests: %v", err)
+	}
+	log.Println("shutdown: no request is running")
+	reporter.Stop()
+	log.Println("shutdown: workers finished, exiting")
+```
+
+`srv.Shutdown` closes the listeners and waits for active requests to finish, or for its context to expire. `ListenAndServe` returns `http.ErrServerClosed` the moment `Shutdown` is called, so `main` must wait for `Shutdown`, not for `ListenAndServe`. The channel is closed only once the server is quiet, because a handler sending on a closed channel would panic. Then `reporter.Stop` lets the workers finish what is waiting. Here a two-second request is running and three reports are accepted when the signal arrives:
+
+<TerminalOutput command="curl history (in flight) and three report POSTs, then kill -TERM, then a new curl" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="The new connection is refused (exit code 7) while the old request still finishes with 200. The workers complete all three reports before the process exits.">
+```text
+$ curl -s -w ' -> %{http_code}\n' localhost:4328/cases/c-1; echo "curl exit $?"
+ -> 000
+curl exit 7
+{"history":["opened","assigned to wren"],"id":"c-1"} -> 200 in 2.003331s
+10:13:24.704507 shutdown: signal received, closing the door
+10:13:24.840122 worker 1: report for c-1 done
+10:13:25.344838 worker 1: report for c-1 done
+10:13:25.845493 worker 1: report for c-1 done
+10:13:26.850639 shutdown: no request is running
+10:13:26.850688 shutdown: workers finished, exiting
+```
+</TerminalOutput>
+
+<BeG07Shutdown />
+
+The 10-second deadline on `Shutdown` keeps a request that never finishes from holding the process forever. `SIGKILL` cannot be caught, so none of this runs. The same three reports, with `kill -9` 0.3 seconds after they were accepted:
+
+<TerminalOutput command="three report POSTs, then kill -9 after 0.3 s, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="All three clients were told 202. One report started and none finished; nothing will ever build the other two.">
+```text
+10:13:27.496609 listening on :4328
+10:13:27.519889 worker 1: building report for c-1
+```
+</TerminalOutput>
+
+Graceful shutdown covers a planned stop. A crash still loses jobs held in memory; keeping them outside the process is a later post's job.
+
+> **Say it in an interview:** On SIGTERM call `Server.Shutdown` with a deadline, wait for it to return, then close the job channel and wait for the workers, in that order.
+
+## Remember this
+
+1. Every request in flight has its own goroutine, so a handler runs many times at once and shared state needs a lock.
+2. Pass `c.Request.Context()` down to every call that can wait; it is canceled when the client leaves.
+3. Put a deadline on every call out with `context.WithTimeout` and `defer cancel()`; map `DeadlineExceeded` to 504.
+4. `Canceled` means the client is gone: log it, write nothing.
+5. After the handler returns, the `*gin.Context` is reused and the request context is canceled; copy plain values or use `c.Copy()`.
+6. Background work gets workers started at boot and a bounded channel of jobs made of plain values.
+7. A non-blocking send that answers 503 with `Retry-After` when the channel is full is backpressure.
+8. Shutdown order: `Server.Shutdown` with a deadline, close the channel, wait for the workers; `kill -9` skips all of it.
+
+## Asked in interviews
+
+<InterviewQ q="A client disconnects in the middle of a request. What happens on the server, and what should you do?">
+- The handler keeps running; only the request's context is canceled, and only work that watches it stops.
+- Pass `c.Request.Context()` to the database and HTTP calls so they return early.
+- A canceled request needs no response; the cause is `context.Canceled`.
+</InterviewQ>
+
+<InterviewQ q="Why should every outgoing call have a timeout?">
+- A call without a bound can hold a goroutine, a connection and memory forever when the other side hangs.
+- Derive the deadline from the request's context so the client leaving also stops it, and call `cancel`.
+- `DeadlineExceeded` becomes 504; `Canceled` needs no answer.
+</InterviewQ>
+
+<InterviewQ q="Can a handler start a goroutine that uses the gin.Context?">
+- Not the original: Gin recycles it for the next request, so the goroutine reads the wrong data, and the race detector flags it.
+- Copy the values you need before the goroutine, or use `c.Copy()`.
+- The request's own context is canceled when the handler returns, so background work needs its own.
+</InterviewQ>
+
+<InterviewQ q="What is backpressure, and how do you add it in front of a worker?">
+- Backpressure is the overloaded part refusing new work so callers slow down.
+- A bounded channel with a non-blocking send: when full, answer 503 with `Retry-After`.
+- Blocking holds requests; an unbounded buffer grows until memory or latency breaks.
+</InterviewQ>
+
+<InterviewQ q="How do you shut a Gin service down gracefully?">
+- Catch SIGTERM, call `Server.Shutdown` with a deadline: it stops new connections and waits for active requests.
+- Wait for `Shutdown` to return, since `ListenAndServe` returns at once; then close the job channel and wait for the workers.
+- Mention that `SIGKILL` and crashes still lose in-memory jobs.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một service Gin là chương trình concurrent trước cả khi bạn viết một câu lệnh `go` nào. Bài này đi từ sự thật đó lên những việc service phải làm. Sợi chỉ: **mỗi request đã chạy trong goroutine riêng của nó**.
+
+## 1. Mỗi request đã chạy trong goroutine riêng
+
+Server `net/http` nhận kết nối và, theo lời tài liệu của nó, tạo "một goroutine phục vụ mới cho mỗi" kết nối. Handler của bạn chạy trên goroutine đó. Trên một kết nối HTTP/1.1 thường, các request đến lần lượt từng cái, nên mỗi request đang xử lý có goroutine riêng, và handler là đoạn code chạy nhiều lần cùng lúc.
+
+Hai hệ quả. Trạng thái dùng chung cần được bảo vệ: repository trong bộ nhớ ở bài 4 khóa map vì lý do này. Và một request chậm không chặn các request khác. Demo thêm `GET /cases/:id/history`, gọi một archive chậm (trả lời sau 2 giây). Hai lời gọi cùng lúc:
+
+<TerminalOutput command="go run ./p07_concurrency -timeout 5s, then two curls started together" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Hai request mỗi cái hai giây xong trong hai giây, không phải bốn. Chúng chạy song song trên hai goroutine.">
+```text
+$ curl -s -o /dev/null -w 'A %{http_code} %{time_total}s\n' localhost:4328/cases/c-1/history &
+$ curl -s -o /dev/null -w 'B %{http_code} %{time_total}s\n' localhost:4328/cases/c-1/history &
+B 200 2.002567s
+A 200 2.002528s
+```
+</TerminalOutput>
+
+<BeG07Overlap />
+
+Goroutine, [`context`](/blog/go-context-timeouts-mutexes/), [worker pool](/blog/go-concurrency-patterns-worker-pools-pipelines/) và [`net/http`](/blog/go-http-service-net-http-json-middleware/) thuộc series Go, không nhắc lại. Bài này nói về các mép của một request: khi nó đã xong, khi một lời gọi treo, khi việc sống lâu hơn nó, khi có quá nhiều việc đến, và khi tiến trình dừng.
+
+> **Điểm cần nhớ khi phỏng vấn:** The server gives each connection its own goroutine and the handler runs on it, so a handler is code that runs many times at once and shared state needs a lock.
+
+## 2. Request biết khi không còn ai nghe
+
+Client có thể bỏ đi: hết giờ chờ, đóng tab, rớt mạng. Server biết qua context của request. Tài liệu nói rằng với request đến, context "bị hủy khi kết nối của client đóng", hoặc khi handler trả về. Tín hiệu đó là **request cancellation** (hủy request), và nó chỉ có ích nếu bạn truyền context xuống. Handler đưa nó cho service:
+
+```go
+	entries, err := h.svc.History(c.Request.Context(), id)
+```
+
+và lời gọi ra ngoài đợi một trong hai: câu trả lời hoặc tín hiệu:
+
+```go
+	select {
+	case <-time.After(a.delay):
+		return []string{"opened", "assigned to wren"}, nil
+	case <-ctx.Done():
+		log.Printf("archive %s: stopped waiting: %v", id, ctx.Err())
+		return nil, ctx.Err()
+	}
+```
+
+Giờ client bỏ cuộc sau một giây:
+
+<TerminalOutput command="curl -s --max-time 1 localhost:4328/cases/c-1/history, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="curl thoát ở giây thứ một (mã thoát 28). Archive dừng cùng lúc thay vì làm nốt việc hai giây cho một người không còn đó.">
+```text
+$ curl -s --max-time 1 localhost:4328/cases/c-1/history; echo "curl exit $?"
+curl exit 28
+10:12:31.449944 archive c-1: stopped waiting: context canceled
+10:12:31.450009 history c-1: client went away, nothing to answer
+```
+</TerminalOutput>
+
+<BeG07Cancel />
+
+Thiếu dòng đó, server giữ một goroutine và một kết nối tới archive suốt hai giây, cho một client đã đi. Handler không viết response ở đây: không còn ai đọc.
+
+> **Điểm cần nhớ khi phỏng vấn:** The request context is canceled when the client disconnects, so pass `c.Request.Context()` down to every call that can wait, and stop work nobody is waiting for.
+
+## 3. Mọi lời gọi ra ngoài đều có deadline
+
+Cancellation lo cho trường hợp client bỏ đi. Một lời gọi treo trong khi client vẫn kiên nhẫn chờ cần một lớp bảo vệ khác: deadline riêng. Service đặt một cái quanh lời gọi tới archive:
+
+```go
+func (s *CaseService) History(ctx context.Context, id string) ([]string, error) {
+	if _, err := s.repo.Get(id); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.archiveTimeout)
+	defer cancel()
+	return s.archive.History(ctx, id)
+}
+```
+
+Nó tạo một context con của context request, nên một trong hai tín hiệu đều dừng được lời gọi: client bỏ đi, hoặc deadline 300 ms trôi qua. `defer cancel()` giải phóng bộ đếm giờ khi hàm trả về. Lỗi cho biết là trường hợp nào, và handler đáp mỗi trường hợp một kiểu: `context.Canceled` nghĩa là không còn ai (không cần viết gì), `context.DeadlineExceeded` nghĩa là ta chờ quá lâu và client nhận 504:
+
+```go
+	case errors.Is(err, context.DeadlineExceeded):
+		c.JSON(http.StatusGatewayTimeout, gin.H{"title": "the archive took too long", "status": http.StatusGatewayTimeout})
+```
+
+<TerminalOutput command="curl -s -w ' -> %{http_code} in %{time_total}s\n' localhost:4328/cases/c-1/history" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Archive cần hai giây còn deadline là 300 ms, nên client nhận câu trả lời sau 0,3 giây với 504 thay vì phải chờ.">
+```text
+{"status":504,"title":"the archive took too long"} -> 504 in 0.303504s
+```
+</TerminalOutput>
+
+Quy tắc: lời gọi ra ngoài không có giới hạn có thể giữ một request mãi mãi, dù tới database hay service khác; với HTTP dùng `http.NewRequestWithContext` và `Timeout` của client. Hậu quả là thật. Ngày 2/7/2019 một luật của Cloudflare chứa một biểu thức chính quy "backtracked enormously and exhausted CPU used for HTTP/HTTPS serving", và dịch vụ "went down for 27 minutes". Một biện pháp Cloudflare nêu là "Switching to either the re2 or Rust regex engine which both have run-time guarantees": một giới hạn mà việc làm không vượt được.
+
+> **Điểm cần nhớ khi phỏng vấn:** Put a deadline on every call out with `context.WithTimeout`, call `cancel`, and map `DeadlineExceeded` to 504 while `Canceled` means the client is gone.
+
+## 4. Việc sau response: bỏ context lại
+
+Đôi khi câu trả lời nên đi trước và việc đi sau: một báo cáo, một email. Phiên bản hấp dẫn là khởi chạy goroutine và vẫn dùng `c`:
+
+```go
+func badReport(c *gin.Context) {
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		log.Printf("bad worker: building report for %q", c.Param("id"))
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
+}
+```
+
+Gin tái dùng các đối tượng `*gin.Context` cho request sau, và reset một cái khi request kế tiếp lấy nó. Goroutine khi đó đọc dữ liệu của request khác. Mười request, `n1` đến `n10`, mỗi cái được trả lời ngay và mỗi worker đọc `c.Param("id")` sau 300 ms:
+
+<TerminalOutput command="curl -X POST localhost:4328/bad/cases/n1/report ... n10/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Mười báo cáo được yêu cầu và mỗi id đáng ra xuất hiện một lần. n9 và n10 xuất hiện nhiều lần còn n1 đến n6 không lần nào: các worker đọc một context đã thuộc về request sau.">
+```text
+bad worker: building report for "n10"
+bad worker: building report for "n9"
+bad worker: building report for "n7"
+bad worker: building report for "n9"
+bad worker: building report for "n9"
+bad worker: building report for "n9"
+bad worker: building report for "n7"
+bad worker: building report for "n10"
+bad worker: building report for "n9"
+bad worker: building report for "n10"
+```
+</TerminalOutput>
+
+Race detector gọi tên đúng lỗi đó; build với `-race`, request đầu đã báo:
+
+<TerminalOutput command="go build -race ./p07_concurrency, then one POST to /bad/cases/n1/report" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 · module cache path shortened to …" caption="Chỗ đọc là goroutine trong badReport; chỗ ghi trước đó là Gin reset context cho request kế tiếp.">
+```text
+WARNING: DATA RACE
+Read at 0x00c00027e338 by goroutine 20:
+  github.com/gin-gonic/gin.(*Context).Param()
+      …/gin@v1.12.0/context.go:504 +0x44
+  main.badReport.func1()
+      …/p07_concurrency/bad_background.go:15 +0xc0
+
+Previous write at 0x00c00027e338 by goroutine 30:
+  github.com/gin-gonic/gin.(*Context).reset()
+      …/gin@v1.12.0/context.go:105 +0x17c
+  github.com/gin-gonic/gin.(*Engine).ServeHTTP()
+      …/gin@v1.12.0/gin.go:670 +0x138
+```
+</TerminalOutput>
+
+<BeG07Lifetime />
+
+Hai cách sửa. Nếu goroutine cần context, một `c.Copy()` tạo trong handler được tài liệu ghi là dùng an toàn sau khi request kết thúc; mười request đó qua `copiedReport` in `n1` đến `n10`, mỗi id một lần. Tốt hơn, sao chép các giá trị thuần cần dùng trước khi goroutine chạy, như worker ở mục sau nhận. Và đừng bao giờ đưa context của chính request cho việc nền:
+
+```go
+func ctxReport(c *gin.Context) {
+	ctx := c.Request.Context()
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		log.Printf("ctx worker: request context after the handler returned: %v", ctx.Err())
+	}()
+	c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
+}
+```
+
+<TerminalOutput command="curl -X POST localhost:4328/ctx/cases/c-1/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ba trăm mili giây sau mã 202, context của request đã bị hủy; việc khởi chạy cùng nó sẽ bị dừng.">
+```text
+ctx worker: request context after the handler returned: context canceled
+```
+</TerminalOutput>
+
+> **Điểm cần nhớ khi phỏng vấn:** After the handler returns, the `*gin.Context` is recycled and the request context is canceled, so copy plain values into the goroutine (or use `c.Copy()`) and never reuse either.
+
+## 5. Một worker sau channel có giới hạn
+
+Việc nền cần một chủ không phải là request. Service khởi động một nhóm nhỏ worker lúc boot, và handler giao việc cho chúng. Một job chứa các giá trị thuần, không có `*gin.Context`:
+
+```go
+type ReportJob struct {
+	CaseID string
+	Title  string
+}
+```
+
+Các worker đọc từ một channel có kích thước cố định:
+
+```go
+func NewReporter(workers, buffer int, buildTime time.Duration) *Reporter {
+	r := &Reporter{jobs: make(chan ReportJob, buffer)}
+	for i := 1; i <= workers; i++ {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			for job := range r.jobs {
+				log.Printf("worker %d: building report for %s", i, job.CaseID)
+				time.Sleep(buildTime) // stands in for a PDF, a mail, a data export
+				log.Printf("worker %d: report for %s done", i, job.CaseID)
+			}
+		}()
+	}
+	return r
+```
+
+`make(chan ReportJob, buffer)` là giới hạn: tối đa `buffer` job chờ ở đó. Số worker là số báo cáo được dựng cùng lúc. Đây là worker pool của series Go, đặt sau một handler. Handler kiểm tra case có tồn tại, chép hai giá trị vào một job và trả `202 Accepted`: "đã nhận, chưa xong".
+
+Các job nằm trong bộ nhớ tiến trình này; mục 7 cho thấy cái giá.
+
+> **Điểm cần nhớ khi phỏng vấn:** For work that outlives the request, start workers at boot, hand them jobs made of plain values over a bounded channel, and answer 202 Accepted.
+
+## 6. Khi channel đầy, hãy nói thẳng
+
+Handler nên làm gì khi channel đầy? Một lệnh gửi thường sẽ chặn, giữ một goroutine và một kết nối trong lúc client chờ. Nhận tất cả cũng không hơn: job chồng lên và mỗi cái chờ lâu hơn bất kỳ ai muốn. Service gửi mà không đợi và từ chối khi channel đầy:
+
+```go
+func (r *Reporter) Submit(job ReportJob) bool {
+	select {
+	case r.jobs <- job:
+		return true
+	default:
+		return false
+	}
+}
+```
+
+```go
+	if !h.reporter.Submit(ReportJob{CaseID: found.ID, Title: found.Title}) {
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"title": "report workers are busy, retry shortly", "status": http.StatusServiceUnavailable})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"status": "accepted", "case": found.ID})
+```
+
+Từ chối sớm là **backpressure** (áp lực ngược): phần đang quá tải bảo bên gọi chậm lại thay vì ôm việc cho tới khi vỡ. `Retry-After` nói khi nào thử lại. Trong demo một worker cần 0,5 giây cho mỗi báo cáo và `-buffer` là 2 (đây là giả định của chính demo). Tám request, cách nhau 20 ms:
+
+<TerminalOutput command="eight POSTs to /cases/c-1/report, 20 ms apart, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ba báo cáo được nhận và dựng lần lượt; năm cái còn lại bị từ chối ngay bằng 503 thay vì phải chờ.">
+```text
+request 1 -> 202
+request 2 -> 202
+request 3 -> 503
+request 4 -> 202
+request 5 -> 503
+request 6 -> 503
+request 7 -> 503
+request 8 -> 503
+worker 1: building report for c-1
+worker 1: report for c-1 done
+worker 1: building report for c-1
+worker 1: report for c-1 done
+worker 1: building report for c-1
+worker 1: report for c-1 done
+```
+</TerminalOutput>
+
+<BeG07Handoff />
+
+Request 3 bị từ chối khi chưa job nào xong: job đầu chưa kịp rời channel, nên đang có hai job chờ. Thời điểm quyết định, nên giới hạn là con số bạn chọn có chủ đích, theo thứ bạn đủ sức giữ.
+
+> **Điểm cần nhớ khi phỏng vấn:** A bounded channel with a non-blocking send gives backpressure: when it is full the handler answers 503 with `Retry-After` instead of piling up work or blocked requests.
+
+## 7. Tắt máy xong việc đã nhận
+
+Một lần deploy gửi `SIGTERM` cho tiến trình. Mặc định Go thoát ngay, cắt mọi request đang xử lý. Service thì thôi nhận việc mới, để việc đang chạy làm xong, rồi mới thoát. Thứ tự nằm trong `main`:
+
+```go
+	stop, cancelSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancelSignals()
+	<-stop.Done()
+
+	log.Println("shutdown: signal received, closing the door")
+	drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(drain); err != nil {
+		log.Printf("shutdown: gave up waiting for requests: %v", err)
+	}
+	log.Println("shutdown: no request is running")
+	reporter.Stop()
+	log.Println("shutdown: workers finished, exiting")
+```
+
+`srv.Shutdown` đóng các listener và đợi các request đang chạy xong, hoặc đợi tới khi context của nó hết hạn. `ListenAndServe` trả về `http.ErrServerClosed` ngay khi `Shutdown` được gọi, nên `main` phải đợi `Shutdown`, không phải `ListenAndServe`. Channel chỉ đóng khi server đã yên, vì handler gửi vào channel đã đóng sẽ panic. Rồi `reporter.Stop` để worker làm nốt việc đang chờ. Ở đây một request hai giây đang chạy và ba báo cáo đã được nhận khi tín hiệu tới:
+
+<TerminalOutput command="curl history (in flight) and three report POSTs, then kill -TERM, then a new curl" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Kết nối mới bị từ chối (mã thoát 7) trong khi request cũ vẫn xong với 200. Các worker hoàn tất cả ba báo cáo trước khi tiến trình thoát.">
+```text
+$ curl -s -w ' -> %{http_code}\n' localhost:4328/cases/c-1; echo "curl exit $?"
+ -> 000
+curl exit 7
+{"history":["opened","assigned to wren"],"id":"c-1"} -> 200 in 2.003331s
+10:13:24.704507 shutdown: signal received, closing the door
+10:13:24.840122 worker 1: report for c-1 done
+10:13:25.344838 worker 1: report for c-1 done
+10:13:25.845493 worker 1: report for c-1 done
+10:13:26.850639 shutdown: no request is running
+10:13:26.850688 shutdown: workers finished, exiting
+```
+</TerminalOutput>
+
+<BeG07Shutdown />
+
+Deadline 10 giây của `Shutdown` ngăn một request không bao giờ xong giữ tiến trình mãi. `SIGKILL` không bắt được, nên không có gì ở trên chạy. Cũng ba báo cáo đó, với `kill -9` 0,3 giây sau khi được nhận:
+
+<TerminalOutput command="three report POSTs, then kill -9 after 0.3 s, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Cả ba client đều được báo 202. Một báo cáo bắt đầu và không cái nào xong; sẽ không có gì dựng hai cái còn lại.">
+```text
+10:13:27.496609 listening on :4328
+10:13:27.519889 worker 1: building report for c-1
+```
+</TerminalOutput>
+
+Tắt máy êm lo cho lần dừng có kế hoạch. Một vụ crash vẫn làm mất job nằm trong bộ nhớ; giữ chúng ngoài tiến trình là chuyện của một bài sau.
+
+> **Điểm cần nhớ khi phỏng vấn:** On SIGTERM call `Server.Shutdown` with a deadline, wait for it to return, then close the job channel and wait for the workers, in that order.
+
+## Cần nhớ
+
+1. Mỗi request đang xử lý có goroutine riêng, nên handler chạy nhiều lần cùng lúc và trạng thái dùng chung cần lock.
+2. Truyền `c.Request.Context()` xuống mọi lời gọi có thể phải chờ; nó bị hủy khi client bỏ đi.
+3. Đặt deadline cho mọi lời gọi ra ngoài bằng `context.WithTimeout` và `defer cancel()`; ánh xạ `DeadlineExceeded` sang 504.
+4. `Canceled` nghĩa là client đã đi: ghi log, không viết gì.
+5. Sau khi handler trả về, `*gin.Context` được tái dùng và context của request bị hủy; sao chép giá trị thuần hoặc dùng `c.Copy()`.
+6. Việc nền có worker khởi động lúc boot và một channel có giới hạn chứa các job làm bằng giá trị thuần.
+7. Gửi không chặn và trả 503 kèm `Retry-After` khi channel đầy chính là backpressure.
+8. Thứ tự tắt máy: `Server.Shutdown` có deadline, đóng channel, đợi worker; `kill -9` bỏ qua tất cả.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="A client disconnects in the middle of a request. What happens on the server, and what should you do?" label="Gợi ý trả lời">
+- Handler vẫn chạy tiếp; chỉ context của request bị hủy, và chỉ việc nào theo dõi nó mới dừng.
+- Truyền `c.Request.Context()` cho các lời gọi database và HTTP để chúng trả về sớm.
+- Request bị hủy không cần response; nguyên nhân là `context.Canceled`.
+</InterviewQ>
+
+<InterviewQ q="Why should every outgoing call have a timeout?" label="Gợi ý trả lời">
+- Lời gọi không giới hạn có thể giữ goroutine, kết nối và bộ nhớ mãi mãi khi phía bên kia treo.
+- Lấy deadline từ context của request để client bỏ đi cũng dừng nó, và gọi `cancel`.
+- `DeadlineExceeded` thành 504; `Canceled` không cần trả lời.
+</InterviewQ>
+
+<InterviewQ q="Can a handler start a goroutine that uses the gin.Context?" label="Gợi ý trả lời">
+- Không phải bản gốc: Gin tái dùng nó cho request sau, nên goroutine đọc sai dữ liệu, và race detector sẽ báo.
+- Sao chép giá trị cần dùng trước khi goroutine chạy, hoặc dùng `c.Copy()`.
+- Context của chính request bị hủy khi handler trả về, nên việc nền cần context riêng.
+</InterviewQ>
+
+<InterviewQ q="What is backpressure, and how do you add it in front of a worker?" label="Gợi ý trả lời">
+- Backpressure là phần quá tải từ chối việc mới để bên gọi chậm lại.
+- Channel có giới hạn với lệnh gửi không chặn: khi đầy thì trả 503 kèm `Retry-After`.
+- Chặn thì giữ request; buffer không giới hạn lớn dần cho tới khi bộ nhớ hay độ trễ vỡ.
+</InterviewQ>
+
+<InterviewQ q="How do you shut a Gin service down gracefully?" label="Gợi ý trả lời">
+- Bắt SIGTERM, gọi `Server.Shutdown` có deadline: nó ngừng nhận kết nối mới và đợi các request đang chạy.
+- Đợi `Shutdown` trả về, vì `ListenAndServe` trả về ngay; rồi đóng channel job và đợi các worker.
+- Nhắc rằng `SIGKILL` và crash vẫn làm mất job trong bộ nhớ.
+</InterviewQ>
+
+</Vi>
