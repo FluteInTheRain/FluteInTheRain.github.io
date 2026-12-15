@@ -4,6 +4,13 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Backend với Go và Gin: đợt 2 (bài 5–7, chưa lên site)
+
+- **Đã làm (nhánh `feat/backend-go-wave2`, plan `docs/superpowers/plans/2026-12-15-backend-go-wave2.md`):** ba bài `backend-go-testing-strategy`, `backend-go-database-access-layer`, `backend-go-concurrency-in-a-service` (EN + VI, mỗi bài 5 hình, cover, quiz 25 câu / 5 bộ; demo `demo-go/p05_testing`, `p06_database` có `docker-compose.yml` Postgres 17.6 + pgx v5.13.0 + GORM v1.31.2, `p07_concurrency`). Quy trình như đợt 1: một agent Sonnet viết, một reviewer kiểm sự kiện, agent sửa một lượt. Vẫn `draft: true`.
+- **Reviewer bắt được:** capture shutdown của bài 7 sai dấu thời gian và thiếu cờ; capture loạt 8 request không thể ra từ code theo thứ tự đó; bài 5 kiểm cùng một luật 409 ở ba tầng test trái với luận điểm của bài, `spyRepo` thực ra là spy chứ không phải mock; bài 6 giải thích sai bộ đếm `waited` của pgxpool và vài câu quiz sai chi tiết.
+- **Ai quyết:** Khang duyệt đợt 1 và cho tiếp. AI chọn Postgres chạy ở cổng host 5543 để không đụng DB của máy, và thay "queue" bằng "bounded channel" ở bài 7 vì `queue` thuộc bài 9.
+- **Chưa chốt:** chưa ai xem hình bằng mắt; tiếng Việt chưa có người đọc; agent bài 6 đã chạy lệnh nói chuyện với Postgres bằng `dangerouslyDisableSandbox` vì sandbox chặn loopback; prose bài 7 (3.447) và bài 6 (3.363) cao hơn mục tiêu 3.000–3.300 nhưng dưới trần 3.500.
+
 ## 2026-12-15 — Backend với Go và Gin: đợt 1 (bài 2–4, chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go-wave1`, plan `docs/superpowers/plans/2026-12-14-backend-go-wave1.md`):** ba bài `backend-go-rest-api-design`, `backend-go-validation-schemas`, `backend-go-layered-architecture` (EN + VI, mỗi bài 5 hình, cover, quiz 25 câu / 5 bộ, demo `demo-go/p02_rest`, `p03_validation`, `p04_layers`). Mỗi bài do một agent Sonnet viết, một reviewer Sonnet kiểm sự kiện (nguồn, RFC, hành vi Gin/validator), agent sửa một lượt. Vẫn `draft: true`, `series.ts` chưa đụng tới.
