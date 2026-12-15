@@ -7,6 +7,18 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 
 
+
+## 2026-12-15 — Chuyển series Backend: bỏ Python FastAPI, thay bằng Backend with Go and Gin
+
+- **Đã làm (nhánh `feat/backend-go-cutover`):**
+  - `src/data/series.ts`: series `backend` (id giữ nguyên, trang `/blog/series/backend/`) giờ là "Backend with Go and Gin": 12 bài `backend-go-*`, ba act (Nền tảng 1–3, Dựng service 4–7, Vận hành 8–12), thứ tự bậc thang (testing đứng thứ 5, concurrency thứ 7), bốn lộ trình: đọc cả 12, cần cho junior (1–8), lên mid-level (concurrency + 9–12), sự cố 3 giờ sáng. Giữ ảnh bìa cũ (rack server), đổi tagline, pitch, credit, outcomes.
+  - Xoá series Python: 12 bài `backend-*.mdx`, 12 thư mục bìa `src/assets/blog/backend-*`, 129 hình `BeP*`, 40 hình quiz `Bq*`, 12 thư mục quiz `src/data/quiz/backend-*`, 12 mục trong `domains.ts`, toàn bộ file Python trong `demo/` (kể cả `p12/`, `tests_p09/`, `pytest.ini`, README). **Giữ `demo/ai-trading/`** vì thuộc series AI trading.
+  - `astro.config.mjs`: 24 redirect, mỗi URL `/blog/backend-<chủ đề>/` và `/blog/backend-<chủ đề>/quiz/` chuyển sang `backend-go-<chủ đề>` (bài async → `backend-go-concurrency-in-a-service`).
+  - Sửa chỗ khác trỏ vào bài Python: `arch-layered-and-modular-monolith` (link sang bài Go tương ứng), `net-dns` (bỏ link tới bài phân tích sự cố BGP/DNS 10/2021 vì bài Go không có phần đó, giữ câu chữ), `README.md`, `AGENTS.md` (dòng series và khuôn quiz Backend Go), comment mồ côi trong `domains.ts`.
+  - Kiểm tra: build ok; `node --test` 747 pass (giảm vì quiz Python đã xoá); bản build có 12 bài Go, 12 trang redirect; 11.219 link nội bộ, 0 hỏng; bài hiện "Part N of 12".
+- **Ai quyết:** Khang ("series Python backend xóa đi, không cần nữa, thay bằng Series Go Backend"). AI chọn tên act, hook từng bài, bốn lộ trình, và giữ id `backend`.
+- **Chưa chốt:** hình, ảnh bìa, tiếng Việt chưa ai xem bằng mắt; lịch sử bài Python còn trong git và trong `docs/superpowers/` (không xoá tài liệu cũ); `public/icons/flow/README.md` còn nhắc icon logo `fastapi` (chỉ là danh sách logo); bài hiệu năng trích nguồn có chữ "Python" trong tiêu đề (SoundCloud), đây là tiêu đề nguồn thật; ảnh bìa series vẫn là ảnh rack server cũ.
+
 ## 2026-12-15 — Backend với Go và Gin: mở 12 bài lên site (bỏ `draft: true`)
 
 - **Đã làm (nhánh `feat/backend-go-publish`):** bỏ `draft: true` ở cả 12 bài `backend-go-*` nên chúng được build và hiện trên site cùng 12 trang quiz `/blog/backend-go-<chủ đề>/quiz/`. Khi mở ra, build phát hiện một lỗi mà lúc còn nháp không ai thấy: nhãn VI "Cổng ngân hàng" trong hình quiz `BeGQ12Set4` quá dài cho ô rộng 150 (`Saq02Node` ném lỗi lúc build); đã rút thành "Ngân hàng". Quét mọi hình quiz `BeGQ*` bằng công thức của `Saq02Node`: không còn nhãn nào vượt. Kiểm tra bản build: 12 bài và 12 trang quiz có đủ, 928 link nội bộ không hỏng.

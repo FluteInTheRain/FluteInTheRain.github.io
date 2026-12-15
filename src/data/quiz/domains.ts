@@ -34,7 +34,6 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'arch-teams-negotiation-leadership': 'human',
   'arch-intersections-and-laws': 'human',
   'arch-summary': 'human',
-  // Backend series (Python FastAPI): the reader writes and reviews service code
   // DDIA series
   'stream-processing-event-logs-cdc-windows-joins': 'code',
   'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 'code',
