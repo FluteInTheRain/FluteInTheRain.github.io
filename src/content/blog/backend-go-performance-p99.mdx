@@ -1,0 +1,561 @@
+---
+title: "Averages hide the slow 1%: percentiles, load tests, pprof and pool tuning"
+title_vi: "Trung bình che 1% chậm: percentile, load test, pprof và chỉnh pool"
+description: "Measure a Gin service by its p99, not its mean: a load test that does not lie, a latency histogram, a pprof CPU profile, pool and timeout tuning, N+1 and a cache, all measured."
+description_vi: "Đo một service Gin bằng p99 thay vì trung bình: load test không nói dối, histogram độ trễ, profile CPU bằng pprof, chỉnh pool và timeout, N+1 và cache, đều có số đo."
+date: 2026-12-15
+category: "backend"
+tags: ["golang", "gin", "performance", "latency", "pprof", "backend", "load-testing"]
+cover: "../../assets/blog/backend-go-performance-p99/pprof-cover.png"
+cover_alt: "Terminal capture of go tool pprof -top -cum on the demo service: the lookup handler at 38 percent of samples and regexp.MustCompile at 33.5 percent"
+sources:
+  - { title: "The Tail at Scale", author: "Jeffrey Dean and Luiz André Barroso, Communications of the ACM 56 (2013)", url: "https://research.google/pubs/the-tail-at-scale/" }
+  - { title: "wrk2: a constant-throughput HTTP benchmarking tool (README on coordinated omission)", author: "Gil Tene", url: "https://github.com/giltene/wrk2" }
+  - { title: "Profiling Go programs, package net/http/pprof", author: "The Go Authors", url: "https://pkg.go.dev/net/http/pprof" }
+  - { title: "Histograms and summaries", author: "Prometheus documentation", url: "https://prometheus.io/docs/practices/histograms/" }
+  - { title: "One line of Python and a 3x drop in p99", author: "SoundCloud developers blog, 11 August 2026", url: "https://developers.soundcloud.com/blog/one-line-of-python-and-a-3x-drop-in-p99" }
+---
+
+import BeG11Buckets from '../../components/mdx/BeG11Buckets.astro';
+import BeG11CacheFix from '../../components/mdx/BeG11CacheFix.astro';
+import BeG11Fanout from '../../components/mdx/BeG11Fanout.astro';
+import BeG11Flame from '../../components/mdx/BeG11Flame.astro';
+import BeG11Loops from '../../components/mdx/BeG11Loops.astro';
+import BeG11NPlus from '../../components/mdx/BeG11NPlus.astro';
+import BeG11Omission from '../../components/mdx/BeG11Omission.astro';
+import BeG11Pool from '../../components/mdx/BeG11Pool.astro';
+import BeG11Samples from '../../components/mdx/BeG11Samples.astro';
+import BeG11Spread from '../../components/mdx/BeG11Spread.astro';
+import BeG11Wait from '../../components/mdx/BeG11Wait.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A service can look fast on average while one user in a hundred waits twenty times longer. The thread: **averages hide the slow 1%**. Every number below was measured on one laptop (Apple M2) in one session, with the load generator on the same machine: shapes, not universal figures.
+
+## 1. The mean hides the slow 1%
+
+Sort the response times. The **p50** is the middle one; the **p95** is the time 95% of requests beat; the **p99** is the time 99% beat. These **percentiles** describe the tail a mean smears out.
+
+The demo's `GET /cases/:id` reads one case from a stand-in database (not Postgres): 8 connections, 5 ms per query. Cases 64, 128 and so on are "big" and take 120 ms, about 1.3% of ids. The load is 5,000 requests at 250 a second.
+
+<TerminalOutput command="loadgen -mode open -rate 250 -duration 20s -hist (loadgen built from ./p11_performance/loadgen; service from ./p11_performance)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2)" caption="The mean is 7.3 ms and p95 is 5.8 ms. The p99 is 120.5 ms, twenty-one times the median.">
+```text
+mode=open requests=5000 ok=5000 shed(503)=0 errors=0 elapsed=20.0s throughput=250/s
+mean 7.3ms  p50 5.7ms  p90 5.7ms  p95 5.8ms  p99 120.5ms  max 127.9ms
+<=     5ms      0
+<=     7ms   4861  #################################################
+<=    10ms     30  #
+<=    25ms     38  #
+<=    50ms      6  #
+<=   100ms      0
+<=   150ms     65  #
+<=   250ms      0
+<=   500ms      0
+<=  1000ms      0
+  > 1000ms      0
+```
+</TerminalOutput>
+
+<BeG11Spread />
+
+Why care? Assume a page makes 100 calls, each slow 1% of the time, independently: 1 − 0.99^100 is about 63%, so most page views meet a slow call (the argument of *The Tail at Scale*).
+
+<BeG11Fanout />
+
+> **Say it in an interview:** The mean hides the slow 1%: report p50, p95 and p99, and say how many requests they came from.
+
+## 2. A load test can lie
+
+A **load test** sends many requests and records how long each took. A **closed loop** has N workers, each sending its next request after the previous reply. An **open loop** starts requests on a fixed schedule, like users who do not wait for each other.
+
+The closed loop has a trap. When the server stalls, every worker is stuck waiting, so the test sends fewer requests exactly while the server is slow. Gil Tene calls this coordinated omission; the wrk2 README says wrk's closed model "exhibits a strong Coordinated Omission effect".
+
+`POST /admin/freeze` makes every request wait one second, a stand-in for a lock or a long pause; the generator calls it one second in. The loops differ where the clock starts:
+
+```go
+					send(time.Now()) // the clock starts when the request really leaves
+```
+
+```go
+			go func() { defer wg.Done(); send(intended) }() // the clock starts at the schedule, not at the reply
+```
+
+<TerminalOutput command="loadgen with -ids 60 -freeze-at 1s -freeze 1s: -mode closed -workers 1 -duration 5s, then -mode open -rate 100 -duration 5s" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · two runs, lines joined" caption="Same service, same freeze. The closed loop reports p99 6.8 ms; the open loop reports 967.0 ms.">
+```text
+# closed, 1 worker, freeze 1s at 1s
+mode=closed requests=695 ok=695 shed(503)=0 errors=0 elapsed=5.0s throughput=139/s
+mean 7.2ms  p50 5.8ms  p90 5.8ms  p95 5.9ms  p99 6.8ms  max 1002.6ms
+# open, 100/s, freeze 1s at 1s
+mode=open requests=500 ok=500 shed(503)=0 errors=0 elapsed=5.0s throughput=100/s
+mean 112.8ms  p50 6.4ms  p90 537.7ms  p95 800.7ms  p99 967.0ms  max 1036.4ms
+```
+</TerminalOutput>
+
+<BeG11Loops />
+
+The single worker met the freeze once, in one of 695 samples. The open loop had a request due every 10 ms, so about a hundred were due during the freeze and each waited.
+
+<BeG11Omission />
+
+> **Say it in an interview:** A closed-loop test waits for each reply, so it sends less while the server stalls and hides the tail; measure from when the request should have started.
+
+## 3. Reading a latency histogram
+
+A service keeps counts per bucket, not every sample, and they are cumulative: `le="0.01"` counts requests of 10 ms or less. This is the service's `/metrics` after the run in section 1.
+
+<TerminalOutput command="curl -s localhost:4333/metrics | grep -E 'duration_seconds_(bucket|count|sum)' | grep 'route=&quot;/cases/:id&quot;' (lines for le 0.01, 0.1, 0.25 and the totals)" label="Go 1.27.1 · Gin v1.12.0 · prometheus/client_golang v1.25.0" caption="4,926 of 5,000 finished within 10 ms; the 99% line (4,950) is first crossed at le=0.25.">
+```text
+http_request_duration_seconds_bucket{route="/cases/:id",status="200",le="0.01"} 4926
+http_request_duration_seconds_bucket{route="/cases/:id",status="200",le="0.1"} 4935
+http_request_duration_seconds_bucket{route="/cases/:id",status="200",le="0.25"} 5000
+http_request_duration_seconds_sum{route="/cases/:id",status="200"} 33.454172177999986
+http_request_duration_seconds_count{route="/cases/:id",status="200"} 5000
+```
+</TerminalOutput>
+
+For p99, take 99% of the count (4,950) and find the first bucket that reaches it: `le="0.25"`, since the one before holds 4,935. So p99 lies between 100 and 250 ms; the exact figure was 120.5 ms. The mean is sum over count: 6.7 ms.
+
+<BeG11Buckets />
+
+Read the shape: most under 10 ms and a small group near 120 ms mean two paths, a fast one and a slow one. Edges set the resolution.
+
+> **Say it in an interview:** A histogram keeps counts per bucket; p99 is the first bucket whose cumulative count crosses 99%, and its edges set how precisely you can say it.
+
+## 4. A profile finds where the CPU goes
+
+A percentile says requests are slow; a **profile** says where the work happens. The Go profiler samples the running stack about a hundred times a second; a function in more samples uses more CPU. It is in the standard library and belongs on a loopback-only port, never the users' port:
+
+```go
+	go func() { log.Println(http.ListenAndServe("127.0.0.1:4334", nil)) }()
+```
+
+`GET /lookup/:code` checks a case code against 300 known desk codes and touches no database. The load is 32 workers for 12 seconds; the profile covers 8 seconds of it.
+
+<TerminalOutput command="go tool pprof -top -cum ./svc cpu.pprof, with grep for the main and regexp lines" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · lines chosen from the output" caption="The lookup handler is 38.1% of all samples, and regexp.MustCompile alone is 33.5%.">
+```text
+         0     0%     0%     14.06s 38.08%  main.(*Server).lookup
+         0     0%     0%     12.37s 33.50%  regexp.MustCompile
+     0.15s  0.41%  0.43%     10.65s 28.85%  regexp/syntax.parse
+         0     0% 21.94%      6.13s 16.60%  bufio.(*Writer).Flush
+```
+</TerminalOutput>
+
+A **flame graph** draws the same data as boxes: each row is one call depth, and a box's width is its share of the samples. Look for the widest box that is your code. The flat list hides this one: the cost is spread over dozens of small functions, and its top entry is a network write at 21.5%.
+
+<BeG11Flame />
+
+The cause sits in the handler:
+
+```go
+	re := codeRe
+	if !s.compileOnce {
+		re = regexp.MustCompile(codePattern())
+	}
+```
+
+It rebuilds the same pattern on every request; building it once at start-up is the fix.
+
+<TerminalOutput command="loadgen -mode closed -workers 32 -duration 12s -path /lookup/D017-2041, before and after the service starts with -compile-once" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · two runs, lines joined" caption="Throughput goes from 12,164 to 99,993 a second; p99 from 15.5 ms to 1.5 ms.">
+```text
+mode=closed requests=145994 ok=145994 shed(503)=0 errors=0 elapsed=12.0s throughput=12164/s
+mean 2.6ms  p50 1.3ms  p90 6.6ms  p95 9.0ms  p99 15.5ms  max 172.6ms
+mode=closed requests=1199933 ok=1199933 shed(503)=0 errors=0 elapsed=12.0s throughput=99993/s
+mean 0.3ms  p50 0.2ms  p90 0.6ms  p95 0.8ms  p99 1.5ms  max 35.3ms
+```
+</TerminalOutput>
+
+SoundCloud engineers reported a similar find in August 2026: p99 fell from about 48 ms to about 18 ms once a warning log and four counters stopped running on every request.
+
+> **Say it in an interview:** A percentile says requests are slow; a profile says where the CPU goes, so measure first and fix the widest box, not the one you suspected.
+
+## 5. Waiting for a connection is latency too
+
+A CPU profile shows nothing for a request that only waits. If every connection is busy, the next request queues. A pool of N connections serves about N divided by the query time per second, no more.
+
+```go
+	select {
+	case d.conns <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+```
+
+The request waits for a free connection until its deadline. The load is 300 requests a second for 10 seconds. With the same mix, 6.7 ms of connection time on average, 300 × 0.0067 is about 2 connections busy all the time.
+
+<TerminalOutput command="loadgen -mode open -rate 300 -duration 10s against the service started with -pool 8, -pool 4, -pool 2 and -pool 2 -timeout 100ms (second line of each run)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · four runs, lines joined" caption="A pool of 2 is full, so everyone waits. A 100 ms deadline sheds 38 requests and bounds the wait of the rest.">
+```text
+pool 8:             mean 7.2ms  p50 5.6ms  p90 5.7ms  p95 5.9ms  p99 120.3ms  max 138.0ms
+pool 4:             mean 7.3ms  p50 5.6ms  p90 5.7ms  p95 6.0ms  p99 120.3ms  max 125.9ms
+pool 2:             mean 199.1ms  p50 204.8ms  p90 289.8ms  p95 305.9ms  p99 332.4ms  max 415.3ms
+pool 2, timeout 100ms: shed(503)=38 of 3001; mean 27.7ms  p50 24.2ms  p95 70.6ms  p99 86.5ms
+```
+</TerminalOutput>
+
+<BeG11Pool />
+
+Pools of 4 and 8 behave the same; the 120 ms p99 is the big cases' own time. With a pool of 2 even the median is 205 ms. The deadline makes nothing faster: it turns an unbounded wait into a quick "database busy" answer, as post 7 showed.
+
+<BeG11Wait />
+
+> **Say it in an interview:** A request waiting for a connection is slow without using CPU; size the pool to the arrival rate and set a deadline so a full pool answers fast with an error.
+
+## 6. Fix N+1 and add a cache, then measure
+
+Two earlier fixes now get numbers. First, a list of 20 cases that each need an owner. N+1 asks for the list, then each owner: 21 queries. The batched version asks for all owners at once: 2.
+
+```go
+			name, err := s.db.Owner(ctx, cases[i].OwnerID)
+```
+
+```go
+		owners, err := s.db.Owners(ctx, ids)
+```
+
+<TerminalOutput command="loadgen -mode open -rate 50 -duration 10s -path /cases, then curl -s localhost:4333/stats; the service without and with -batch" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · two runs, lines joined" caption="Five hundred requests: 10,500 queries became 1,000, and the p99 dropped from 129.4 ms to 20.5 ms.">
+```text
+N+1:     {"queries":10500}   mean 111.0ms  p50 109.8ms  p95 122.4ms  p99 129.4ms
+batched: {"queries":1000}    mean 12.5ms  p50 12.5ms  p95 12.6ms  p99 20.5ms
+```
+</TerminalOutput>
+
+<BeG11NPlus />
+
+Second, a cache for single cases as in post 9, here a map in the process with a 30 second TTL. The load is 400 requests a second for 10 seconds over 200 ids, 3 of them big.
+
+<TerminalOutput command="loadgen -mode open -rate 400 -duration 10s -ids 200, then curl -s localhost:4333/stats; the service without and with -cache" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · two runs, lines joined" caption="Database queries fall from 4,000 to 201, and p99 from 120.4 ms to 5.7 ms. The slowest request is still 120.6 ms: the first reads of a big case pay full price.">
+```text
+no cache: {"queries":4000}   mean 7.1ms  p50 5.5ms  p95 5.5ms  p99 120.4ms  max 137.5ms
+cache:    {"queries":201,"cache_hits":3799,"cache_misses":201}   mean 0.9ms  p50 0.4ms  p95 5.4ms  p99 5.7ms  max 120.6ms
+```
+</TerminalOutput>
+
+<BeG11CacheFix />
+
+A cache hides the slow path rather than removing it, and each instance holds its own copy.
+
+> **Say it in an interview:** Fix the cause the evidence points to, such as N+1 or a repeated hot read, then re-run the same test and compare percentiles, not averages.
+
+## 7. Trust the number only after you check it
+
+First trap: too few samples. The p99 of 100 requests is its second-largest value, so a run with no big case reports a healthy p99.
+
+<TerminalOutput command="loadgen -mode open -rate 1000 -n 100 and -n 5000, seeds 1 to 5 (second line of each run, p99 only)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · ten runs, lines joined" caption="The same service: 100 requests gave a p99 of 5.5 ms to 128.3 ms; 5,000 requests gave 120.3 ms or 120.4 ms every time.">
+```text
+n=100:  p99 121.4ms  128.3ms  5.6ms  120.7ms  5.5ms
+n=5000: p99 120.3ms  120.4ms  120.3ms  120.3ms  120.3ms
+```
+</TerminalOutput>
+
+<BeG11Samples />
+
+Second: generator and service share one laptop's CPU, so run twice and compare. Third: you cannot average two instances' p99s; bucket counts add up, so merge the histograms. State the load with every number.
+
+> **Say it in an interview:** A percentile needs thousands of samples, an open-loop load and a stated rate; p99s of separate instances cannot be averaged, but histograms can be merged.
+
+## Remember this
+
+1. Averages hide the tail: report p50, p95 and p99, with the number of samples.
+2. With many calls per page, a 1% tail reaches most users.
+3. A closed-loop test sends less while the server stalls; schedule requests by time and measure from the schedule.
+4. A histogram keeps cumulative counts per bucket; p99 is the first bucket crossing 99%.
+5. A profile shows where CPU goes; fix the widest box in your code.
+6. Waiting for a pool connection is latency a CPU profile cannot see; size the pool and set a deadline.
+7. Fix the cause the evidence names, then re-run the same test.
+8. Check the measurement: enough samples, a quiet machine, a stated load, histograms merged rather than p99s averaged.
+
+## Asked in interviews
+
+<InterviewQ q="Why do you look at p99 and not the average latency?">
+- The mean smears a slow minority into a healthy-looking number.
+- With many calls per page, the tail is what most users see.
+</InterviewQ>
+
+<InterviewQ q="What is coordinated omission, and how does it spoil a load test?">
+- A closed-loop generator waits for each reply, so during a stall it under-records the slow period.
+- Start requests on a schedule and time from the scheduled start.
+</InterviewQ>
+
+<InterviewQ q="You have a latency histogram. How do you read p99 from it?">
+- Take 99% of the total and find the first bucket whose cumulative count reaches it.
+- That is a range, not an exact value.
+</InterviewQ>
+
+<InterviewQ q="The service is slow but CPU is low. Where do you look?">
+- Waiting: a full pool, a slow dependency, a lock.
+- A CPU profile shows nothing for a request that only waits.
+</InterviewQ>
+
+<InterviewQ q="How do you prove that a performance fix worked?">
+- Same load, same machine, before and after, with enough samples.
+- Compare p95, p99 and work counts (queries), not the mean.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một service có thể trông nhanh theo trung bình trong khi cứ 100 người dùng có một người chờ lâu gấp hai mươi lần. Sợi chỉ: **trung bình che đi 1% chậm**. Mọi con số dưới đây đo trên một laptop (Apple M2) trong một phiên, bộ sinh tải chạy cùng máy: là hình dạng, không phải số liệu phổ quát.
+
+## 1. Trung bình che đi 1% chậm
+
+Sắp xếp các thời gian phản hồi. **p50** là giá trị ở giữa; **p95** là mức mà 95% request nhanh hơn; **p99** là mức mà 99% nhanh hơn. Các **percentile** mô tả cái đuôi mà trung bình làm nhòe.
+
+`GET /cases/:id` của demo đọc một case từ database giả lập (không phải Postgres): 8 kết nối, mỗi query 5 ms. Các case 64, 128... là case "lớn" và mất 120 ms, khoảng 1,3% số id. Tải là 5.000 request, 250 request mỗi giây.
+
+<TerminalOutput command="loadgen -mode open -rate 250 -duration 20s -hist (loadgen build từ ./p11_performance/loadgen; service từ ./p11_performance)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2)" caption="Trung bình là 7,3 ms và p95 là 5,8 ms. p99 là 120,5 ms, gấp hai mươi mốt lần trung vị.">
+```text
+mode=open requests=5000 ok=5000 shed(503)=0 errors=0 elapsed=20.0s throughput=250/s
+mean 7.3ms  p50 5.7ms  p90 5.7ms  p95 5.8ms  p99 120.5ms  max 127.9ms
+<=     5ms      0
+<=     7ms   4861  #################################################
+<=    10ms     30  #
+<=    25ms     38  #
+<=    50ms      6  #
+<=   100ms      0
+<=   150ms     65  #
+<=   250ms      0
+<=   500ms      0
+<=  1000ms      0
+  > 1000ms      0
+```
+</TerminalOutput>
+
+<BeG11Spread />
+
+Vì sao phải quan tâm? Giả sử một trang gọi 100 lời gọi, mỗi lời chậm 1% số lần, độc lập nhau: 1 − 0,99^100 xấp xỉ 63%, nên đa số lượt xem trang gặp một lời gọi chậm (lập luận của *The Tail at Scale*).
+
+<BeG11Fanout />
+
+> **Điểm cần nhớ khi phỏng vấn:** The mean hides the slow 1%: report p50, p95 and p99, and say how many requests they came from.
+
+## 2. Một load test có thể nói dối
+
+**Load test** gửi nhiều request và ghi lại mỗi request mất bao lâu. **Vòng đóng** có N worker, mỗi worker gửi request kế tiếp sau khi nhận phản hồi trước. **Vòng mở** bắt đầu request theo lịch cố định, như những người dùng không chờ nhau.
+
+Vòng đóng có một cái bẫy. Khi server đứng hình, mọi worker bị kẹt chờ, nên bài test gửi ít request đi đúng lúc server chậm. Gil Tene gọi đó là coordinated omission; README của wrk2 viết rằng mô hình đóng của wrk "exhibits a strong Coordinated Omission effect".
+
+`POST /admin/freeze` làm mọi request chờ một giây, thay cho một cái khóa hay lần tạm dừng dài; bộ sinh tải gọi nó ở giây thứ nhất. Hai vòng khác nhau ở nơi đồng hồ bắt đầu:
+
+```go
+					send(time.Now()) // the clock starts when the request really leaves
+```
+
+```go
+			go func() { defer wg.Done(); send(intended) }() // the clock starts at the schedule, not at the reply
+```
+
+<TerminalOutput command="loadgen với -ids 60 -freeze-at 1s -freeze 1s: -mode closed -workers 1 -duration 5s, rồi -mode open -rate 100 -duration 5s" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · hai lượt chạy, ghép dòng" caption="Cùng service, cùng lần đứng hình. Vòng đóng báo p99 6,8 ms; vòng mở báo 967,0 ms.">
+```text
+# closed, 1 worker, freeze 1s at 1s
+mode=closed requests=695 ok=695 shed(503)=0 errors=0 elapsed=5.0s throughput=139/s
+mean 7.2ms  p50 5.8ms  p90 5.8ms  p95 5.9ms  p99 6.8ms  max 1002.6ms
+# open, 100/s, freeze 1s at 1s
+mode=open requests=500 ok=500 shed(503)=0 errors=0 elapsed=5.0s throughput=100/s
+mean 112.8ms  p50 6.4ms  p90 537.7ms  p95 800.7ms  p99 967.0ms  max 1036.4ms
+```
+</TerminalOutput>
+
+<BeG11Loops />
+
+Một worker duy nhất gặp lần đứng hình đúng một lần, trong một mẫu trên 695. Vòng mở có một request đến hạn mỗi 10 ms, nên khoảng một trăm request đến hạn trong lúc đứng hình và đều phải chờ.
+
+<BeG11Omission />
+
+> **Điểm cần nhớ khi phỏng vấn:** A closed-loop test waits for each reply, so it sends less while the server stalls and hides the tail; measure from when the request should have started.
+
+## 3. Đọc histogram độ trễ
+
+Service giữ số đếm theo bucket, không giữ từng mẫu, và chúng tích lũy: `le="0.01"` đếm request mất 10 ms hoặc ít hơn. Đây là `/metrics` của service sau lượt chạy ở mục 1.
+
+<TerminalOutput command="curl -s localhost:4333/metrics | grep -E 'duration_seconds_(bucket|count|sum)' | grep 'route=&quot;/cases/:id&quot;' (các dòng le 0.01, 0.1, 0.25 và tổng)" label="Go 1.27.1 · Gin v1.12.0 · prometheus/client_golang v1.25.0" caption="4.926 trên 5.000 request xong trong 10 ms; mức 99% (4.950) lần đầu bị vượt ở le=0.25.">
+```text
+http_request_duration_seconds_bucket{route="/cases/:id",status="200",le="0.01"} 4926
+http_request_duration_seconds_bucket{route="/cases/:id",status="200",le="0.1"} 4935
+http_request_duration_seconds_bucket{route="/cases/:id",status="200",le="0.25"} 5000
+http_request_duration_seconds_sum{route="/cases/:id",status="200"} 33.454172177999986
+http_request_duration_seconds_count{route="/cases/:id",status="200"} 5000
+```
+</TerminalOutput>
+
+Với p99, lấy 99% tổng số (4.950) rồi tìm bucket đầu tiên đạt tới: `le="0.25"`, vì bucket trước chỉ có 4.935. Vậy p99 nằm giữa 100 và 250 ms; con số đúng là 120,5 ms. Trung bình là tổng chia số đếm: 6,7 ms.
+
+<BeG11Buckets />
+
+Hãy đọc hình dạng: phần lớn dưới 10 ms và một nhóm nhỏ gần 120 ms nghĩa là hai đường, nhanh và chậm. Mép bucket quyết định độ phân giải.
+
+> **Điểm cần nhớ khi phỏng vấn:** A histogram keeps counts per bucket; p99 is the first bucket whose cumulative count crosses 99%, and its edges set how precisely you can say it.
+
+## 4. Profile chỉ ra CPU đi đâu
+
+Percentile cho biết request chậm; **profile** cho biết việc diễn ra ở đâu. Profiler của Go lấy mẫu stack khoảng một trăm lần mỗi giây; hàm nào trong nhiều mẫu hơn dùng nhiều CPU hơn. Nó nằm trong thư viện chuẩn và nên đặt ở cổng chỉ nghe loopback, không bao giờ ở cổng của người dùng:
+
+```go
+	go func() { log.Println(http.ListenAndServe("127.0.0.1:4334", nil)) }()
+```
+
+`GET /lookup/:code` kiểm tra mã case với 300 mã bàn đã biết, không đụng database. Tải là 32 worker trong 12 giây; profile phủ 8 giây trong đó.
+
+<TerminalOutput command="go tool pprof -top -cum ./svc cpu.pprof, lọc các dòng main và regexp" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · các dòng chọn từ kết quả" caption="Handler lookup chiếm 38,1% tổng số mẫu, và riêng regexp.MustCompile là 33,5%.">
+```text
+         0     0%     0%     14.06s 38.08%  main.(*Server).lookup
+         0     0%     0%     12.37s 33.50%  regexp.MustCompile
+     0.15s  0.41%  0.43%     10.65s 28.85%  regexp/syntax.parse
+         0     0% 21.94%      6.13s 16.60%  bufio.(*Writer).Flush
+```
+</TerminalOutput>
+
+**Flame graph** vẽ cùng dữ liệu thành các hộp: mỗi hàng là một độ sâu lời gọi, bề rộng hộp là phần trăm số mẫu. Hãy tìm hộp rộng nhất thuộc code của bạn. Danh sách flat che mất nó: chi phí rải trên hàng chục hàm nhỏ, và dòng flat đầu bảng là một lần ghi mạng 21,5%.
+
+<BeG11Flame />
+
+Nguyên nhân nằm trong handler:
+
+```go
+	re := codeRe
+	if !s.compileOnce {
+		re = regexp.MustCompile(codePattern())
+	}
+```
+
+Nó dựng lại cùng pattern ở mỗi request; dựng một lần lúc khởi động là cách sửa.
+
+<TerminalOutput command="loadgen -mode closed -workers 32 -duration 12s -path /lookup/D017-2041, trước và sau khi service khởi động với -compile-once" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · hai lượt chạy, ghép dòng" caption="Thông lượng đi từ 12.164 lên 99.993 mỗi giây; p99 từ 15,5 ms xuống 1,5 ms.">
+```text
+mode=closed requests=145994 ok=145994 shed(503)=0 errors=0 elapsed=12.0s throughput=12164/s
+mean 2.6ms  p50 1.3ms  p90 6.6ms  p95 9.0ms  p99 15.5ms  max 172.6ms
+mode=closed requests=1199933 ok=1199933 shed(503)=0 errors=0 elapsed=12.0s throughput=99993/s
+mean 0.3ms  p50 0.2ms  p90 0.6ms  p95 0.8ms  p99 1.5ms  max 35.3ms
+```
+</TerminalOutput>
+
+Kỹ sư SoundCloud báo một phát hiện tương tự hồi tháng 8/2026: p99 giảm từ khoảng 48 ms xuống khoảng 18 ms khi một log cảnh báo và bốn bộ đếm thôi chạy ở mọi request.
+
+> **Điểm cần nhớ khi phỏng vấn:** A percentile says requests are slow; a profile says where the CPU goes, so measure first and fix the widest box, not the one you suspected.
+
+## 5. Chờ kết nối cũng là độ trễ
+
+Profile CPU không thấy gì ở request chỉ đang chờ. Nếu mọi kết nối đều bận, request kế tiếp xếp hàng. Pool N kết nối phục vụ khoảng N chia cho thời gian query mỗi giây, không hơn.
+
+```go
+	select {
+	case d.conns <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+```
+
+Request chờ kết nối rảnh cho tới khi hết hạn. Tải là 300 request mỗi giây trong 10 giây. Với cùng hỗn hợp, trung bình 6,7 ms giữ kết nối: 300 × 0,0067 xấp xỉ 2 kết nối bận liên tục.
+
+<TerminalOutput command="loadgen -mode open -rate 300 -duration 10s với service chạy -pool 8, -pool 4, -pool 2 và -pool 2 -timeout 100ms (dòng thứ hai của mỗi lượt)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · bốn lượt chạy, ghép dòng" caption="Pool 2 đã đầy nên ai cũng phải chờ. Hạn 100 ms loại bỏ 38 request và chặn thời gian chờ của phần còn lại.">
+```text
+pool 8:             mean 7.2ms  p50 5.6ms  p90 5.7ms  p95 5.9ms  p99 120.3ms  max 138.0ms
+pool 4:             mean 7.3ms  p50 5.6ms  p90 5.7ms  p95 6.0ms  p99 120.3ms  max 125.9ms
+pool 2:             mean 199.1ms  p50 204.8ms  p90 289.8ms  p95 305.9ms  p99 332.4ms  max 415.3ms
+pool 2, timeout 100ms: shed(503)=38 of 3001; mean 27.7ms  p50 24.2ms  p95 70.6ms  p99 86.5ms
+```
+</TerminalOutput>
+
+<BeG11Pool />
+
+Pool 4 và 8 như nhau; p99 120 ms là thời gian riêng của các case lớn. Với pool 2, riêng trung vị đã là 205 ms. Hạn chót không làm gì nhanh hơn: nó biến lần chờ không giới hạn thành câu trả lời "database bận" nhanh, như bài 7.
+
+<BeG11Wait />
+
+> **Điểm cần nhớ khi phỏng vấn:** A request waiting for a connection is slow without using CPU; size the pool to the arrival rate and set a deadline so a full pool answers fast with an error.
+
+## 6. Sửa N+1 và thêm cache, rồi đo
+
+Hai cách sửa trước đây giờ có số đo. Thứ nhất, danh sách 20 case mà mỗi case cần một chủ sở hữu. N+1 hỏi danh sách rồi từng chủ sở hữu: 21 query. Bản gộp hỏi tất cả một lần: 2.
+
+```go
+			name, err := s.db.Owner(ctx, cases[i].OwnerID)
+```
+
+```go
+		owners, err := s.db.Owners(ctx, ids)
+```
+
+<TerminalOutput command="loadgen -mode open -rate 50 -duration 10s -path /cases, rồi curl -s localhost:4333/stats; service không và có -batch" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · hai lượt chạy, ghép dòng" caption="Năm trăm request: 10.500 query còn 1.000, và p99 giảm từ 129,4 ms xuống 20,5 ms.">
+```text
+N+1:     {"queries":10500}   mean 111.0ms  p50 109.8ms  p95 122.4ms  p99 129.4ms
+batched: {"queries":1000}    mean 12.5ms  p50 12.5ms  p95 12.6ms  p99 20.5ms
+```
+</TerminalOutput>
+
+<BeG11NPlus />
+
+Thứ hai, cache cho từng case như bài 9, ở đây là map trong tiến trình với TTL 30 giây. Tải là 400 request mỗi giây trong 10 giây trên 200 id, 3 id là case lớn.
+
+<TerminalOutput command="loadgen -mode open -rate 400 -duration 10s -ids 200, rồi curl -s localhost:4333/stats; service không và có -cache" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · hai lượt chạy, ghép dòng" caption="Query database giảm từ 4.000 xuống 201, p99 từ 120,4 ms xuống 5,7 ms. Request chậm nhất vẫn là 120,6 ms: những lần đọc đầu tiên của một case lớn vẫn trả giá đầy đủ.">
+```text
+no cache: {"queries":4000}   mean 7.1ms  p50 5.5ms  p95 5.5ms  p99 120.4ms  max 137.5ms
+cache:    {"queries":201,"cache_hits":3799,"cache_misses":201}   mean 0.9ms  p50 0.4ms  p95 5.4ms  p99 5.7ms  max 120.6ms
+```
+</TerminalOutput>
+
+<BeG11CacheFix />
+
+Cache che đường chậm chứ không xóa nó, và mỗi instance giữ bản sao riêng.
+
+> **Điểm cần nhớ khi phỏng vấn:** Fix the cause the evidence points to, such as N+1 or a repeated hot read, then re-run the same test and compare percentiles, not averages.
+
+## 7. Chỉ tin con số sau khi đã kiểm tra
+
+Bẫy thứ nhất: quá ít mẫu. p99 của 100 request là giá trị lớn thứ hai, nên lượt không có case lớn nào báo p99 khỏe mạnh.
+
+<TerminalOutput command="loadgen -mode open -rate 1000 -n 100 và -n 5000, seed 1 tới 5 (dòng thứ hai của mỗi lượt, chỉ p99)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · mười lượt chạy, ghép dòng" caption="Cùng một service: 100 request cho p99 từ 5,5 ms tới 128,3 ms; 5.000 request cho 120,3 ms hoặc 120,4 ms mọi lần.">
+```text
+n=100:  p99 121.4ms  128.3ms  5.6ms  120.7ms  5.5ms
+n=5000: p99 120.3ms  120.4ms  120.3ms  120.3ms  120.3ms
+```
+</TerminalOutput>
+
+<BeG11Samples />
+
+Thứ hai: bộ sinh tải và service chung CPU của một laptop, nên chạy hai lần rồi so. Thứ ba: không lấy trung bình p99 của hai instance được; số đếm bucket cộng được, nên gộp histogram. Ghi tải kèm mọi con số.
+
+> **Điểm cần nhớ khi phỏng vấn:** A percentile needs thousands of samples, an open-loop load and a stated rate; p99s of separate instances cannot be averaged, but histograms can be merged.
+
+## Cần nhớ
+
+1. Trung bình che cái đuôi: báo p50, p95 và p99, kèm số mẫu.
+2. Khi một trang có nhiều lời gọi, đuôi 1% chạm tới đa số người dùng.
+3. Test vòng đóng gửi ít đi khi server đứng hình; xếp lịch theo thời gian và đo từ lúc theo lịch.
+4. Histogram giữ số đếm tích lũy theo bucket; p99 là bucket đầu tiên vượt 99%.
+5. Profile chỉ ra CPU đi đâu; sửa hộp rộng nhất thuộc code của bạn.
+6. Chờ kết nối trong pool là độ trễ mà profile CPU không thấy; chỉnh pool và đặt hạn chót.
+7. Sửa nguyên nhân bằng chứng chỉ ra, rồi chạy lại đúng bài test đó.
+8. Kiểm tra phép đo: đủ mẫu, máy yên tĩnh, tải được ghi rõ, gộp histogram thay vì lấy trung bình p99.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao bạn nhìn p99 thay vì độ trễ trung bình?" label="Gợi ý trả lời">
+- Trung bình làm nhòe một nhóm nhỏ chậm thành con số trông khỏe.
+- Khi một trang có nhiều lời gọi, cái đuôi là thứ đa số người dùng thấy.
+</InterviewQ>
+
+<InterviewQ q="Coordinated omission là gì, và nó làm hỏng load test thế nào?" label="Gợi ý trả lời">
+- Bộ sinh tải vòng đóng chờ từng phản hồi, nên khi server đứng hình nó ghi thiếu giai đoạn chậm.
+- Bắt đầu request theo lịch và tính giờ từ thời điểm theo lịch.
+</InterviewQ>
+
+<InterviewQ q="Bạn có một histogram độ trễ. Đọc p99 từ nó thế nào?" label="Gợi ý trả lời">
+- Lấy 99% tổng số và tìm bucket đầu tiên có số đếm tích lũy đạt tới.
+- Kết quả là một khoảng, không phải giá trị chính xác.
+</InterviewQ>
+
+<InterviewQ q="Service chậm nhưng CPU thấp. Bạn tìm ở đâu?" label="Gợi ý trả lời">
+- Ở chỗ chờ: pool đầy, một phụ thuộc chậm, một cái khóa.
+- Profile CPU không thấy gì ở request chỉ đang chờ.
+</InterviewQ>
+
+<InterviewQ q="Làm sao chứng minh một cách sửa hiệu năng có tác dụng?" label="Gợi ý trả lời">
+- Cùng tải, cùng máy, trước và sau, với đủ mẫu.
+- So p95, p99 và lượng công việc (query), không so trung bình.
+</InterviewQ>
+
+</Vi>

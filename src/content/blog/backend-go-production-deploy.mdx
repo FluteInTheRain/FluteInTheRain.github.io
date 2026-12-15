@@ -1,0 +1,619 @@
+---
+title: "Ship a process someone else will restart: env config, a small image, SIGTERM, probes and rolling updates"
+title_vi: "Giao một tiến trình mà người khác sẽ khởi động lại: config từ môi trường, image nhỏ, SIGTERM, probe và rolling update"
+description: "Ship a Gin service as a process a platform restarts: env config that fails fast, a multi-stage image, a SIGTERM budget, liveness vs readiness, and a rolling update."
+description_vi: "Giao một service Gin như tiến trình mà nền tảng sẽ khởi động lại: config từ môi trường, image multi-stage, ngân sách giây khi SIGTERM, liveness và readiness, rolling update."
+date: 2026-12-15
+category: "backend"
+tags: ["golang", "gin", "docker", "kubernetes", "deployment", "backend"]
+cover: "../../assets/blog/backend-go-production-deploy/image-size-cover.png"
+cover_alt: "Terminal capture of docker images: the one-stage image is 1.02GB and runs as uid 0, the multi-stage image is 32.7MB and runs as uid 10001"
+sources:
+  - { title: "III. Config (The Twelve-Factor App)", author: "Adam Wiggins", url: "https://12factor.net/config" }
+  - { title: "Deployments (rolling update, maxSurge, maxUnavailable)", author: "Kubernetes documentation", url: "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/" }
+  - { title: "Pod Lifecycle (container probes)", author: "Kubernetes documentation", url: "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/" }
+  - { title: "Termination of Pods", author: "Kubernetes documentation", url: "https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/" }
+  - { title: "Configure Liveness, Readiness and Startup Probes", author: "Kubernetes documentation", url: "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/" }
+  - { title: "SEC Charges Knight Capital With Violations of Market Access Rule", author: "U.S. Securities and Exchange Commission", url: "https://www.sec.gov/newsroom/press-releases/2013-222" }
+---
+
+import BeG12Budget from '../../components/mdx/BeG12Budget.astro';
+import BeG12Chain from '../../components/mdx/BeG12Chain.astro';
+import BeG12Owner from '../../components/mdx/BeG12Owner.astro';
+import BeG12Probes from '../../components/mdx/BeG12Probes.astro';
+import BeG12Rollout from '../../components/mdx/BeG12Rollout.astro';
+import BeG12Stages from '../../components/mdx/BeG12Stages.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A platform starts your service, stops it and replaces it, many times a week. The thread: **a service is a process someone else will restart**.
+
+## 1. The platform starts you, so config comes from outside
+
+The platform starts your process on a machine you have never seen. Three things cross that border: environment variables in, signals and health checks from the platform, an exit code out.
+
+<BeG12Owner />
+
+The twelve-factor rule for config: everything likely to vary between deploys (hosts, credentials, timeouts) comes from **environment variables**, so one build runs in test and in production.
+
+Read the environment once, at start. **Fail fast**: when a required variable is missing, name it and exit before listening, so a bad rollout stops at the first copy.
+
+```go
+	var missing []string
+	need := func(name string) string {
+		v := getenv(name)
+		if v == "" {
+			missing = append(missing, name)
+		}
+		return v
+	}
+	cfg := Config{
+		Addr:        ":" + or(getenv("PORT"), "4334"),
+		ArchiveURL:  need("ARCHIVE_URL"),
+		ReportToken: need("REPORT_TOKEN"),
+	}
+```
+
+```go
+	slog.Info("config loaded", "addr", cfg.Addr, "archive_url", cfg.ArchiveURL, "report_token", "set")
+```
+
+The log says the token is `set`, never its value; a secret stays out of the image, the repository and the logs.
+
+<TerminalOutput command="docker run --rm beg-p12-app    # no environment at all" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2" caption="Two names, one exit code, nothing listening.">
+```text
+config error: missing required environment variables: ARCHIVE_URL, REPORT_TOKEN
+exit code: 1
+```
+</TerminalOutput>
+
+Deploys fail expensively: the SEC says Knight Capital incorrectly deployed new code to its order router in July 2012; on 1 August, in 45 minutes, it sent over 4 million orders for 212 customer orders and lost more than $460 million.
+
+> **Say it in an interview:** Config differs between deploys, so it comes from environment variables, is read once at start, and a missing value stops the process immediately.
+
+## 2. Build in one stage, ship from another
+
+An image is the process's file system, packaged. The Go toolchain and the source are needed to compile, not to run. A **multi-stage build** compiles one static binary in a first stage with the toolchain, then a second stage starts small and copies only that binary. It pulls faster onto every machine a rollout touches and has less to attack. The final stage also names a user that is not root.
+
+```dockerfile
+# Final stage: the binary and nothing else, running as a user that is not root.
+FROM alpine:3.22
+RUN adduser -D -u 10001 app
+USER 10001
+COPY --from=build /out/deploy-demo /deploy-demo
+EXPOSE 4334
+ENTRYPOINT ["/deploy-demo"]
+```
+
+Base images are pinned by tag: `golang:1.27.1-alpine` to build, `alpine:3.22` to ship. I also built it in a single stage:
+
+<TerminalOutput command="docker images; docker run --rm --entrypoint id beg-p12-single" label="Docker 29.8.2 · darwin/arm64" caption="1.02 GB against 32.7 MB, about 31 times smaller. The one-stage image ships the compiler and runs as root.">
+```text
+REPOSITORY       TAG             SIZE
+beg-p12-app      latest          32.7MB
+beg-p12-single   latest          1.02GB
+alpine           3.22            14.4MB
+golang           1.27.1-alpine   367MB
+uid=0(root) gid=0(root) groups=0(root),0(root),1(bin),2(daemon),3(sys),4(adm),6(disk),10(wheel),11(floppy),20(dialout),26(tape),27(video)
+```
+</TerminalOutput>
+
+<BeG12Stages />
+
+> **Say it in an interview:** A multi-stage build compiles in a big image and ships only the result in a small one, as a non-root user.
+
+## 3. One process per container, and what SIGTERM means
+
+A container runs one process; for more capacity run more containers, which the platform restarts and replaces one by one. Restarts are routine: every deploy, drained machine and crash.
+
+To stop a container the platform sends **SIGTERM**, a request to finish up, to the main process, waits a grace period, then sends **SIGKILL**, which cannot be caught. `ENTRYPOINT` above is a list, so the binary itself is process 1 and receives the signal. A process that ignores SIGTERM is killed after the grace period with its work half done.
+
+> **Say it in an interview:** The platform asks with SIGTERM and kills with SIGKILL after a grace period, so the process must be ready to be stopped at any moment.
+
+## 4. A shutdown is a budget of seconds
+
+Post 7 drained in-flight requests with `Shutdown`. In a deploy that drain has a deadline you do not control: the grace period, 30 seconds by default (reference value from the Kubernetes docs), after which SIGKILL arrives.
+
+There is a second race. The docs say that as the kubelet starts shutting a Pod down, the control plane at the same time decides whether to remove it from the Service's EndpointSlices, so traffic can still arrive just after SIGTERM. The order: stop saying "ready", keep serving for a short wait, then stop accepting and drain.
+
+```go
+	ready.Store(false)
+	slog.Info("SIGTERM: not ready, still serving", "wait", cfg.PreStopWait.String())
+	time.Sleep(cfg.PreStopWait)
+	drain, cancelDrain := context.WithTimeout(context.Background(), cfg.DrainBudget)
+	defer cancelDrain()
+	if err := srv.Shutdown(drain); err != nil {
+		slog.Error("drain budget spent, exiting with work unfinished", "error", err.Error())
+		os.Exit(1)
+	}
+	slog.Info("drained, exiting")
+```
+
+Wait plus drain must stay under the grace period: here 2 s + 10 s = 12 s, inside 30 s. The capture joins curl lines and the container log of one run: a 4 s request, SIGTERM half a second in.
+
+<TerminalOutput command="docker kill --signal=TERM beg-p12-run, while curl 'localhost:4354/slow?d=4s' runs (host port 4354 maps to 4334)" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2 · curl lines and container log of one run · log times are UTC" caption="The slow request still ends with 200 after 4.0 s; readiness went to 503 at once; the process exited after draining.">
+```text
+{"status":"alive"} -> 200
+{"status":"not ready"} -> 503
+{"after":"4s","status":"finished"} -> 200 (slow request, 4.003883s)
+
+2026/12/15 07:09:22 INFO SIGTERM: not ready, still serving wait=2s
+2026/12/15 07:09:26 INFO drained, exiting
+```
+</TerminalOutput>
+
+With `DRAIN_BUDGET=1s` instead:
+
+<TerminalOutput command="same run with PRESTOP_WAIT=0s DRAIN_BUDGET=1s" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2 · log times are UTC" caption="The client got no answer (curl exit 52, empty reply) and the process exited with code 1.">
+```text
+2026/12/15 07:09:29 INFO SIGTERM: not ready, still serving wait=0s
+2026/12/15 07:09:30 ERROR drain budget spent, exiting with work unfinished error="context deadline exceeded"
+exit code: 1
+```
+</TerminalOutput>
+
+<BeG12Budget />
+
+> **Say it in an interview:** A shutdown has a deadline set by the platform; stop taking new traffic, finish in-flight work inside it, and make wait plus drain smaller than the grace period.
+
+## 5. Liveness asks "restart me?", readiness asks "send traffic?"
+
+Two questions, two endpoints. **Liveness** (`/healthz`): is this process worth keeping? A failing liveness probe makes the kubelet restart the container. **Readiness** (`/readyz`): can it take requests now? A failing readiness probe makes the EndpointSlice controller remove the Pod from matching Services; nothing restarts (both per the docs).
+
+```go
+func livez(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"status": "alive"})
+}
+
+func readyz(c *gin.Context) {
+	if !ready.Load() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not ready"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ready"})
+}
+```
+
+The demo warms up for a second after start; during shutdown (section 4) readiness drops to 503 and liveness stays 200.
+
+<TerminalOutput command="curl -s -w ' -> %{http_code}\n' localhost:4354/healthz and /readyz, 0.3 s after start, then /readyz again 1.3 s later" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2" caption="Alive but not ready for the first second.">
+```text
+{"status":"alive"} -> 200
+{"status":"not ready"} -> 503
+{"status":"ready"} -> 200
+```
+</TerminalOutput>
+
+<BeG12Probes />
+
+Post 10's warning applies twice. A liveness check on a shared dependency turns its slowness into restarts of every copy. A readiness check on it is quieter and as bad: when the dependency is slow every copy reports not ready at once, the Service has no address left, and the service is down although every process is healthy. Readiness answers from the process's own state: warmed up, not shutting down.
+
+> **Say it in an interview:** Liveness decides whether to restart, readiness decides whether to send traffic; neither should depend on a shared dependency's answer.
+
+## 6. Kubernetes is the platform's instructions, written as config
+
+I did not run Kubernetes for this post. The manifests are files in `demo-go/p12_deploy/k8s/`, parsed as YAML, never applied. Every Kubernetes number below is a reference value from the Kubernetes docs, not a measurement.
+
+A **Deployment** says: keep three copies of this image running, and replace them this way. It creates a ReplicaSet, which creates the Pods. A **Service** is one stable address that sends traffic to the ready Pods matching a label.
+
+<BeG12Chain />
+
+The Deployment carries section 4's budget and section 1's config; the token comes from a Secret created outside the repository.
+
+```yaml
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: case-api
+          image: beg-p12-app:1
+          ports:
+            - containerPort: 4334
+          env:
+            - name: ARCHIVE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: case-api-config
+                  key: archive_url
+            - name: REPORT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: case-api-secret
+                  key: report_token
+            - name: PRESTOP_WAIT
+              value: "2s"
+            - name: DRAIN_BUDGET
+              value: "10s"
+```
+
+The probes use the two endpoints from section 5; the Service selects the Pods:
+
+```yaml
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 4334
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 4334
+            periodSeconds: 2
+            failureThreshold: 1
+```
+
+```yaml
+spec:
+  selector:
+    app: case-api
+  ports:
+    - port: 80
+      targetPort: 4334
+```
+
+> **Say it in an interview:** A Deployment declares how many copies of an image to keep running; a Service sends traffic only to the ones that are ready.
+
+## 7. A rolling update replaces copies without a gap
+
+A **rolling update** starts a new copy, waits until it is ready, stops an old one, and repeats. Two limits steer it: `maxUnavailable`, how many copies below the desired count are allowed, and `maxSurge`, how many above. Reference values from the docs: both default to 25%, `maxUnavailable` rounds down, `maxSurge` rounds up, and they cannot both be 0.
+
+```yaml
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+```
+
+With 3 replicas, 25% rounds to 0 and 1, the same as above; writing it out shows the intent: capacity never drops below three. Per the docs, old copies are scaled down further only once new ones are ready. Readiness makes that safe.
+
+<BeG12Rollout />
+
+Each trap breaks a link:
+
+- **Readiness always 200:** a new copy gets traffic while warming up.
+- **Wait or drain too short:** requests in flight are cut off.
+- **Grace shorter than wait plus drain:** SIGKILL arrives mid-drain.
+- **A version that never becomes ready:** old copies stay, so users keep the old version while you fix it.
+
+> **Say it in an interview:** A rolling update never drops below the desired capacity: a new copy must be ready before an old one stops, and the old one drains within its grace period.
+
+## Remember this
+
+1. A service is a process the platform starts, stops and replaces; it must be safe to kill at any moment.
+2. Config comes from environment variables, read once; a missing one stops the process before it listens.
+3. A multi-stage build ships only the binary in a small image, as a non-root user.
+4. The platform asks with SIGTERM and kills with SIGKILL after the grace period.
+5. A shutdown is a budget: not ready, short wait, drain; wait plus drain below the grace period.
+6. Liveness decides restart, readiness decides traffic; neither calls a shared dependency.
+7. A rolling update readies a new copy before stopping an old one, so capacity never drops.
+
+## Asked in interviews
+
+<InterviewQ q="Why should a service read its config from the environment, and what happens when a value is missing?">
+- One build runs everywhere; secrets stay out of code and image.
+- Read once at start; a missing value stops the process with a message naming it.
+</InterviewQ>
+
+<InterviewQ q="What does the platform do when it stops your service, and how should the service respond?">
+- It sends a termination request, waits a grace period, then kills it.
+- Stop reporting ready, serve briefly, finish in-flight work, exit before the deadline.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between a liveness and a readiness check?">
+- Liveness failing restarts the copy; readiness failing stops its traffic.
+- A copy can be alive and not ready, while warming up or shutting down.
+</InterviewQ>
+
+<InterviewQ q="Why must a readiness check not call the database?">
+- A slow database makes every copy report not ready together, so none gets traffic.
+- The check causes the outage; report dependency health through alerts.
+</InterviewQ>
+
+<InterviewQ q="How does a rolling update avoid downtime?">
+- A new copy must be ready before an old one stops, within limits on extra and missing copies.
+- The old copy drains within its grace period.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một nền tảng khởi động service của bạn, dừng nó và thay nó, nhiều lần mỗi tuần. Sợi chỉ: **một service là một tiến trình mà người khác sẽ khởi động lại**.
+
+## 1. Nền tảng khởi động bạn, nên config đến từ bên ngoài
+
+Nền tảng khởi động tiến trình của bạn trên một máy bạn chưa từng thấy. Ba thứ đi qua ranh giới đó: biến môi trường vào, tín hiệu và health check từ nền tảng, exit code ra.
+
+<BeG12Owner />
+
+Quy tắc twelve-factor cho config: mọi thứ có thể khác giữa các lần deploy (host, credential, timeout) đến từ **biến môi trường**, để một bản build chạy được cả ở test lẫn production.
+
+Đọc môi trường một lần, lúc khởi động. **Fail fast**: thiếu một biến bắt buộc thì nêu tên nó và thoát trước khi lắng nghe, để rollout hỏng dừng ở bản đầu tiên.
+
+```go
+	var missing []string
+	need := func(name string) string {
+		v := getenv(name)
+		if v == "" {
+			missing = append(missing, name)
+		}
+		return v
+	}
+	cfg := Config{
+		Addr:        ":" + or(getenv("PORT"), "4334"),
+		ArchiveURL:  need("ARCHIVE_URL"),
+		ReportToken: need("REPORT_TOKEN"),
+	}
+```
+
+```go
+	slog.Info("config loaded", "addr", cfg.Addr, "archive_url", cfg.ArchiveURL, "report_token", "set")
+```
+
+Log chỉ nói token là `set`, không in giá trị; bí mật không nằm trong image, repository hay log.
+
+<TerminalOutput command="docker run --rm beg-p12-app    # no environment at all" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2" caption="Hai tên biến, một exit code, không có gì lắng nghe.">
+```text
+config error: missing required environment variables: ARCHIVE_URL, REPORT_TOKEN
+exit code: 1
+```
+</TerminalOutput>
+
+Deploy hỏng rất đắt: SEC cho biết Knight Capital deploy sai code mới lên bộ định tuyến lệnh hồi 7/2012; ngày 1/8, trong 45 phút, nó gửi hơn 4 triệu lệnh cho 212 lệnh của khách và lỗ hơn 460 triệu USD.
+
+> **Điểm cần nhớ khi phỏng vấn:** Config differs between deploys, so it comes from environment variables, is read once at start, and a missing value stops the process immediately.
+
+## 2. Build ở một stage, giao từ stage khác
+
+Image là hệ thống file của tiến trình, đóng gói lại. Toolchain Go và mã nguồn cần để biên dịch, không cần để chạy. **Multi-stage build** biên dịch một binary tĩnh ở stage đầu có toolchain, rồi stage thứ hai bắt đầu từ image nhỏ và chỉ chép binary vào. Nó kéo về nhanh hơn trên mọi máy rollout chạm tới và có ít thứ để bị tấn công. Stage cuối còn chỉ định user không phải root.
+
+```dockerfile
+# Final stage: the binary and nothing else, running as a user that is not root.
+FROM alpine:3.22
+RUN adduser -D -u 10001 app
+USER 10001
+COPY --from=build /out/deploy-demo /deploy-demo
+EXPOSE 4334
+ENTRYPOINT ["/deploy-demo"]
+```
+
+Image gốc ghim theo tag: `golang:1.27.1-alpine` để build, `alpine:3.22` để giao. Tôi cũng build nó chỉ một stage:
+
+<TerminalOutput command="docker images; docker run --rm --entrypoint id beg-p12-single" label="Docker 29.8.2 · darwin/arm64" caption="1,02 GB so với 32,7 MB, nhỏ hơn khoảng 31 lần. Image một stage chở cả compiler và chạy bằng root.">
+```text
+REPOSITORY       TAG             SIZE
+beg-p12-app      latest          32.7MB
+beg-p12-single   latest          1.02GB
+alpine           3.22            14.4MB
+golang           1.27.1-alpine   367MB
+uid=0(root) gid=0(root) groups=0(root),0(root),1(bin),2(daemon),3(sys),4(adm),6(disk),10(wheel),11(floppy),20(dialout),26(tape),27(video)
+```
+</TerminalOutput>
+
+<BeG12Stages />
+
+> **Điểm cần nhớ khi phỏng vấn:** A multi-stage build compiles in a big image and ships only the result in a small one, as a non-root user.
+
+## 3. Một tiến trình mỗi container, và SIGTERM nghĩa là gì
+
+Một container chạy một tiến trình; muốn thêm công suất thì chạy thêm container, để nền tảng khởi động lại và thay từng cái. Khởi động lại là chuyện thường: mỗi lần deploy, rút tải một máy, crash.
+
+Để dừng một container, nền tảng gửi **SIGTERM**, lời yêu cầu "xong việc đi", tới tiến trình chính, chờ hết thời gian ân hạn, rồi gửi **SIGKILL**, thứ không bắt được. `ENTRYPOINT` ở trên là một danh sách, nên chính binary là tiến trình số 1 và nhận tín hiệu. Tiến trình phớt lờ SIGTERM bị giết sau thời gian ân hạn khi việc còn dang dở.
+
+> **Điểm cần nhớ khi phỏng vấn:** The platform asks with SIGTERM and kills with SIGKILL after a grace period, so the process must be ready to be stopped at any moment.
+
+## 4. Một lần tắt là một ngân sách vài giây
+
+Bài 7 đã drain các request đang chạy bằng `Shutdown`. Trong deploy, việc drain có hạn chót bạn không điều khiển: thời gian ân hạn, mặc định 30 giây (giá trị tham chiếu từ tài liệu Kubernetes), sau đó SIGKILL đến.
+
+Có một cuộc đua nữa. Tài liệu nói khi kubelet bắt đầu tắt một Pod, control plane cùng lúc đó quyết định có gỡ nó khỏi EndpointSlice của Service hay không, nên lưu lượng vẫn có thể đến ngay sau SIGTERM. Thứ tự: thôi báo "ready", phục vụ thêm một lúc ngắn, rồi ngừng nhận và drain.
+
+```go
+	ready.Store(false)
+	slog.Info("SIGTERM: not ready, still serving", "wait", cfg.PreStopWait.String())
+	time.Sleep(cfg.PreStopWait)
+	drain, cancelDrain := context.WithTimeout(context.Background(), cfg.DrainBudget)
+	defer cancelDrain()
+	if err := srv.Shutdown(drain); err != nil {
+		slog.Error("drain budget spent, exiting with work unfinished", "error", err.Error())
+		os.Exit(1)
+	}
+	slog.Info("drained, exiting")
+```
+
+Chờ cộng drain phải nhỏ hơn thời gian ân hạn: ở đây 2 s + 10 s = 12 s, trong 30 s. Capture ghép các dòng curl và log container từ một lần chạy: một request 4 s, SIGTERM gửi sau nửa giây.
+
+<TerminalOutput command="docker kill --signal=TERM beg-p12-run, while curl 'localhost:4354/slow?d=4s' runs (host port 4354 maps to 4334)" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2 · curl lines and container log of one run · log times are UTC" caption="Request chậm vẫn kết thúc với 200 sau 4,0 s; readiness xuống 503 ngay; tiến trình thoát sau khi drain xong.">
+```text
+{"status":"alive"} -> 200
+{"status":"not ready"} -> 503
+{"after":"4s","status":"finished"} -> 200 (slow request, 4.003883s)
+
+2026/12/15 07:09:22 INFO SIGTERM: not ready, still serving wait=2s
+2026/12/15 07:09:26 INFO drained, exiting
+```
+</TerminalOutput>
+
+Với `DRAIN_BUDGET=1s`:
+
+<TerminalOutput command="same run with PRESTOP_WAIT=0s DRAIN_BUDGET=1s" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2 · log times are UTC" caption="Client không nhận được câu trả lời (curl exit 52, phản hồi rỗng) và tiến trình thoát với mã 1.">
+```text
+2026/12/15 07:09:29 INFO SIGTERM: not ready, still serving wait=0s
+2026/12/15 07:09:30 ERROR drain budget spent, exiting with work unfinished error="context deadline exceeded"
+exit code: 1
+```
+</TerminalOutput>
+
+<BeG12Budget />
+
+> **Điểm cần nhớ khi phỏng vấn:** A shutdown has a deadline set by the platform; stop taking new traffic, finish in-flight work inside it, and make wait plus drain smaller than the grace period.
+
+## 5. Liveness hỏi "khởi động lại tôi?", readiness hỏi "gửi lưu lượng?"
+
+Hai câu hỏi, hai endpoint. **Liveness** (`/healthz`): tiến trình này có đáng giữ không? Probe liveness thất bại thì kubelet khởi động lại container. **Readiness** (`/readyz`): giờ nó nhận request được không? Probe readiness thất bại thì EndpointSlice controller gỡ Pod khỏi các Service khớp; không có gì khởi động lại (cả hai theo tài liệu).
+
+```go
+func livez(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"status": "alive"})
+}
+
+func readyz(c *gin.Context) {
+	if !ready.Load() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not ready"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ready"})
+}
+```
+
+Demo làm nóng một giây sau khi khởi động; khi tắt (mục 4) readiness xuống 503 còn liveness vẫn 200.
+
+<TerminalOutput command="curl -s -w ' -> %{http_code}\n' localhost:4354/healthz and /readyz, 0.3 s after start, then /readyz again 1.3 s later" label="Go 1.27.1 · Gin v1.12.0 · Docker 29.8.2" caption="Còn sống nhưng chưa sẵn sàng trong giây đầu.">
+```text
+{"status":"alive"} -> 200
+{"status":"not ready"} -> 503
+{"status":"ready"} -> 200
+```
+</TerminalOutput>
+
+<BeG12Probes />
+
+Lời cảnh báo ở bài 10 áp dụng hai lần. Check liveness gọi dependency dùng chung biến sự chậm của nó thành việc khởi động lại mọi bản. Check readiness gọi nó âm thầm mà tệ ngang: khi dependency chậm, mọi bản báo not ready cùng lúc, Service hết địa chỉ, và dịch vụ sập dù mọi tiến trình đều khỏe. Readiness trả lời từ trạng thái của chính tiến trình: đã làm nóng, chưa đang tắt.
+
+> **Điểm cần nhớ khi phỏng vấn:** Liveness decides whether to restart, readiness decides whether to send traffic; neither should depend on a shared dependency's answer.
+
+## 6. Kubernetes là chỉ dẫn của nền tảng, viết dưới dạng config
+
+Tôi không chạy Kubernetes cho bài này. Các manifest là file trong `demo-go/p12_deploy/k8s/`, chỉ parse như YAML, không apply. Mọi con số Kubernetes dưới đây là giá trị tham chiếu từ tài liệu Kubernetes, không phải số đo.
+
+**Deployment** nói: giữ ba bản của image này chạy, và thay chúng theo cách này. Nó tạo ReplicaSet, ReplicaSet tạo các Pod. **Service** là một địa chỉ ổn định chuyển lưu lượng tới các Pod đang ready khớp một label.
+
+<BeG12Chain />
+
+Deployment mang ngân sách của mục 4 và config của mục 1; token đến từ Secret tạo ngoài repository.
+
+```yaml
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: case-api
+          image: beg-p12-app:1
+          ports:
+            - containerPort: 4334
+          env:
+            - name: ARCHIVE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: case-api-config
+                  key: archive_url
+            - name: REPORT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: case-api-secret
+                  key: report_token
+            - name: PRESTOP_WAIT
+              value: "2s"
+            - name: DRAIN_BUDGET
+              value: "10s"
+```
+
+Các probe dùng hai endpoint ở mục 5; Service chọn các Pod:
+
+```yaml
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 4334
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 4334
+            periodSeconds: 2
+            failureThreshold: 1
+```
+
+```yaml
+spec:
+  selector:
+    app: case-api
+  ports:
+    - port: 80
+      targetPort: 4334
+```
+
+> **Điểm cần nhớ khi phỏng vấn:** A Deployment declares how many copies of an image to keep running; a Service sends traffic only to the ones that are ready.
+
+## 7. Rolling update thay các bản mà không để lại khoảng trống
+
+**Rolling update** khởi động một bản mới, chờ nó ready, dừng một bản cũ, rồi lặp lại. Hai giới hạn điều khiển nó: `maxUnavailable`, số bản được phép thiếu so với số mong muốn, và `maxSurge`, số bản được phép dư. Giá trị tham chiếu từ tài liệu: cả hai mặc định 25%, `maxUnavailable` làm tròn xuống, `maxSurge` làm tròn lên, và không thể cùng bằng 0.
+
+```yaml
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+```
+
+Với 3 replica, 25% làm tròn thành 0 và 1, giống trên; viết rõ ra để lộ ý định: công suất không bao giờ tụt dưới ba. Theo tài liệu, bản cũ chỉ giảm tiếp khi bản mới đã ready. Readiness khiến điều đó an toàn.
+
+<BeG12Rollout />
+
+Mỗi cái bẫy làm đứt một mắt xích:
+
+- **Readiness luôn 200:** bản mới nhận lưu lượng khi đang làm nóng.
+- **Chờ hoặc drain quá ngắn:** request đang chạy bị cắt.
+- **Thời gian ân hạn ngắn hơn chờ cộng drain:** SIGKILL đến giữa lúc drain.
+- **Bản không bao giờ ready:** bản cũ ở lại, người dùng vẫn ở bản cũ trong lúc bạn sửa.
+
+> **Điểm cần nhớ khi phỏng vấn:** A rolling update never drops below the desired capacity: a new copy must be ready before an old one stops, and the old one drains within its grace period.
+
+## Cần nhớ
+
+1. Service là tiến trình mà nền tảng khởi động, dừng và thay; nó phải an toàn để bị giết bất cứ lúc nào.
+2. Config đến từ biến môi trường, đọc một lần; thiếu một biến thì tiến trình dừng trước khi lắng nghe.
+3. Multi-stage build chỉ giao binary trong image nhỏ, bằng user không phải root.
+4. Nền tảng hỏi bằng SIGTERM và giết bằng SIGKILL sau thời gian ân hạn.
+5. Tắt là một ngân sách: not ready, chờ ngắn, drain; chờ cộng drain nhỏ hơn thời gian ân hạn.
+6. Liveness quyết định khởi động lại, readiness quyết định lưu lượng; không cái nào gọi dependency dùng chung.
+7. Rolling update làm bản mới ready trước khi dừng bản cũ, nên công suất không tụt.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ label="Gợi ý trả lời" q="Vì sao service nên đọc config từ môi trường, và chuyện gì xảy ra khi thiếu một giá trị?">
+- Một bản build chạy mọi nơi; bí mật ở ngoài code và image.
+- Đọc một lần lúc khởi động; thiếu giá trị thì tiến trình dừng với thông báo nêu tên nó.
+</InterviewQ>
+
+<InterviewQ label="Gợi ý trả lời" q="Nền tảng làm gì khi dừng service của bạn, và service nên phản ứng thế nào?">
+- Nó gửi yêu cầu dừng, chờ hết thời gian ân hạn, rồi giết.
+- Thôi báo ready, phục vụ thêm ngắn, xong việc đang chạy, thoát trước hạn chót.
+</InterviewQ>
+
+<InterviewQ label="Gợi ý trả lời" q="Khác biệt giữa check liveness và readiness là gì?">
+- Liveness thất bại thì khởi động lại bản đó; readiness thất bại thì ngừng gửi lưu lượng.
+- Một bản có thể còn sống mà chưa ready, khi đang làm nóng hoặc đang tắt.
+</InterviewQ>
+
+<InterviewQ label="Gợi ý trả lời" q="Vì sao check readiness không nên gọi database?">
+- Database chậm khiến mọi bản báo not ready cùng lúc, nên không bản nào nhận lưu lượng.
+- Chính check gây sự cố; hãy báo sức khỏe dependency qua alert.
+</InterviewQ>
+
+<InterviewQ label="Gợi ý trả lời" q="Rolling update tránh downtime bằng cách nào?">
+- Bản mới phải ready trước khi dừng bản cũ, trong giới hạn số bản dư và thiếu.
+- Bản cũ drain trong thời gian ân hạn.
+</InterviewQ>
+
+</Vi>
