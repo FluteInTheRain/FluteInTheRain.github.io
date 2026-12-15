@@ -8,7 +8,7 @@ the work. Where this plan and the spec disagree, the spec wins; tell Khang.
 
 **Architecture:** Same machinery as the Go / Arch / DDIA series: MDX posts in `src/content/blog/`, a `Series` entry in
 `src/data/series.ts`, quiz data in `src/data/quiz/<slug>/set-0N.json` plus entries in `src/data/quiz/domains.ts`
-(`QUIZ_MATRIX`, `QUIZ_APPLIED`, domain `code`), SVG figures as Astro components, a ladder checker in `scripts/net/`.
+(`QUIZ_MATRIX`, `QUIZ_APPLIED`, domain `interview`), SVG figures as Astro components, a ladder checker in `scripts/net/`.
 
 **Tech stack:** Astro 7, React 19, MDX, `node:test`. No new dependencies.
 
@@ -24,9 +24,9 @@ the work. Where this plan and the spec disagree, the spec wins; tell Khang.
   Go ladder post such as `go-errors-defer-panic.mdx` before writing).
 - Ladder shape: numbered sections; first sentence of each section ties to the previous one; each section ends with
   `> **Say it in an interview:** ...` (English in both halves; VI label `> **Điểm cần nhớ khi phỏng vấn:** ...`);
-  `## Remember this / Cần nhớ` = numbered list of 5-6 points; `## Check yourself / Tự ôn`; `## Asked in interviews /
-  Câu hỏi phỏng vấn` = 5 `<InterviewQ>` with 3-point hints. No "prerequisites" or "next post" boxes, no "chapter N"
-  framing, no Go-style "Short answer" labels.
+  `## Remember this / Cần nhớ` = numbered list of 5-6 points; `## Asked in interviews / Câu hỏi phỏng vấn` = 5 `<InterviewQ>`
+  with 3-point hints. No `Check yourself / Tự ôn`, no "prerequisites" or "next post" boxes, no "chapter N" framing, no
+  Go-style "Short answer" labels.
 - **Concept ledger:** a concept is taught in exactly one post (spec table). Earlier posts do not use later terms beyond
   one plain clause. `node scripts/net/ladder.ts <slug> --strict` must pass.
 - **Real, sourced case per post** (verify from a primary write-up; drop what cannot be verified). Numbers come from a
@@ -57,7 +57,7 @@ lists the visual each section should have.
 
 | # | Slug | Sections (ladder order) | Figures to draw |
 |---|---|---|---|
-| 1 | `net-what-the-network-is-for-a-programmer` | bytes between two machines; packets; layers (TCP/IP model, OSI as vocabulary only); address + port; socket; client/server in ~10 lines Python | two boxes with a wire; packet cut into pieces; layer stack with what each adds; address:port pairs; socket lifecycle diagram; annotated terminal output |
+| 1 | `net-what-the-network-is-for-a-programmer` | bytes between two machines; packets; layers (TCP/IP model, OSI as vocabulary only); address + port; socket; client/server in ~15 lines Go | two boxes with a wire; packet cut into pieces; layer stack with what each adds; address:port pairs; socket lifecycle diagram; annotated terminal output |
 | 2 | `net-ip-subnets-nat` | IPv4 address; CIDR and subnet; private vs public; NAT and what it hides; MTU; IPv6 in one short section | address bit layout; subnet split bar; home network with NAT table; packet vs MTU fragmentation; IPv4/IPv6 side by side |
 | 3 | `net-dns` | names vs addresses; resolver and recursion; record types; TTL and cache; UDP vs TCP; DNS as failure point | lookup sequence diagram; record table with examples; cache timeline with TTL; failure scenario map |
 | 4 | `net-udp-and-tcp-connections` | UDP: send and forget; why a connection; 3-way handshake and why not 2; connection states; 4-way close | UDP datagram vs TCP stream; handshake sequence; why-not-2 failure diagram; state machine; close sequence |
@@ -85,7 +85,7 @@ lists the visual each section should have.
       post for overlapping terms and record in the script what this series teaches (the old posts are not edited).
 - [ ] Add the `net` series to `src/data/series.ts` with 14 parts as drafts, per-part `topic`/`hook`, tagline and pitch in
       the same tone as other series (short, interview-oriented). Series id `net`.
-- [ ] Add placeholder entries in `QUIZ_MATRIX`/domain `code` only when each post lands, not now.
+- [ ] Add placeholder entries in `QUIZ_MATRIX`/domain `interview` only when each post lands, not now.
 - [ ] `npm run build` + `node --test` clean. Commit `feat(scripts): add networking ladder checker and series skeleton`.
 - [ ] Source the real cases: for each post, find one primary write-up, record title, author, URL and the one fact to use
       in `docs/superpowers/notes/net-cases.md`. Drop any that cannot be verified. Candidates (unverified): Facebook
@@ -93,17 +93,17 @@ lists the visual each section should have.
       2025, Cloudflare and GitHub post-mortems on connection/timeout failures.
 - [ ] Commit `docs: networking series case notes`.
 
-### Task 2: Pilot posts 1 and 4 (two agents, parallel)
+### Task 2: Pilot post 1 (one agent)
 
-- [ ] One owning agent per post, given: spec, the post brief row, the concept ledger, Task 1 notes, one Arch ladder post
+- [ ] One owning agent for post 1, given: spec, the post brief row, the concept ledger, Task 1 notes, one Arch ladder post
       and one Go ladder post as shape models.
-- [ ] Each writes: the MDX (EN + VI), figure components, the 5-set quiz (25 questions, five set-diagram figures), the
-      `QUIZ_MATRIX` / `QUIZ_APPLIED` / domain entries.
+- [ ] Writes: the MDX (EN + VI), figure components, the 5-set quiz (25 questions, five set-diagram figures), the
+      `QUIZ_MATRIX` / `QUIZ_APPLIED` / domain (`interview`) entries.
 - [ ] Gates: `node scripts/net/ladder.ts <slug> --strict`, `node scripts/go/prose-words.ts` shows 1,800-2,800 words,
       figure per section verified by reading the MDX, SVG overflow scan, `npm run check:quiz-mix <slug>` on target,
       `npm run build`, `node --test`, 360px and dark mode spot check.
-- [ ] One fact-only reviewer per post (Sonnet). Fix; max 3 rounds.
-- [ ] **Stop and ask Khang to review posts 1 and 4 on the local dev server.** After approval the shape is frozen;
+- [ ] One fact-only reviewer (Sonnet). Fix; max 3 rounds.
+- [ ] **Stop and ask Khang to review post 1 on the local dev server.** After approval the shape is frozen;
       later change requests apply to all posts in one pass.
 
 ### Task 3: Remaining posts (waves of at most 8-10)

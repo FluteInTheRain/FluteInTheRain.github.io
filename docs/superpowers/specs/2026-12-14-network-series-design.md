@@ -1,6 +1,6 @@
 # Computer Networking series for Senior SWE interviews: 14 posts, one ladder
 
-Date: 2026-12-14. Status: **draft, waiting for Khang's approval.**
+Date: 2026-12-14. Status: **approved (2026-12-15: Go samples, 2-section end block, `interview` quiz domain, Post 1 pilot first).**
 Follows the ladder shape of `2026-12-14-go-series-ladder-rewrite-design.md` and `2026-12-14-arch-series-ladder-rewrite-design.md`,
 and the post-end block and quiz standard of `2026-12-04-review-block-and-applied-quiz-template.md`. Everything in those
 documents holds unless this one changes it.
@@ -32,8 +32,7 @@ operations together, rather than two series or a short 9-post series.
 - **No concept is used before it is taught; a concept is taught in exactly one post** (concept ledger below, enforced by
   a checker script).
 - A reader who finishes post 14 can answer, with numbers and failure modes, the questions in the survey above.
-- Every post ends with `Remember this / Cần nhớ`, `Check yourself / Tự ôn` and `Asked in interviews / Câu hỏi phỏng vấn`,
-  and has the 25-question applied quiz (5 sets), as the standard from 2026-12-04 requires.
+- Every post ends with `Remember this / Cần nhớ` (numbered list of 5-6 points) and `Asked in interviews / Câu hỏi phỏng vấn` (5 `<InterviewQ>` with 3-point hints), and has the 25-question applied quiz (5 sets, `interview` domain).
 
 ## Non-goals
 
@@ -115,9 +114,7 @@ As in the Go spec ("Section shape", "End of post"), with these differences:
 
 - Numbered headings name the topic, not a question. Link sentence first, plain explanation, then code/figure/table, then
   the trap, then `> **Say it in an interview:** ...` (English in both halves; VI label "Điểm cần nhớ khi phỏng vấn").
-- End block follows the 2026-12-04 standard: `## Remember this / Cần nhớ` (numbered list of 5-8 points, as the Go
-  ladder), `## Check yourself / Tự ôn` (review questions with links back to sections), `## Asked in interviews / Câu hỏi
-  phỏng vấn` (5 `<InterviewQ>`, 3-point hint each).
+- End block follows the Go/Arch/DDIA ladder 2-section shape: `## Remember this / Cần nhớ` (numbered list of 5-6 points) and `## Asked in interviews / Câu hỏi phỏng vấn` (5 `<InterviewQ>`, 3-point hint each). No `Check yourself / Tự ôn`.
 - **Short and easy to remember (Khang 2026-12-14).** Length target **1,800 to 2,800 prose words** (EN + VI, code
   excluded), well under the Go/DDIA posts. Short sentences, one idea per section, at most 6-7 numbered sections. Cut a
   trap or detail rather than run long; depth comes from the series, not from one post.
@@ -138,7 +135,7 @@ As in the Go spec ("Section shape", "End of post"), with these differences:
 ## Code and measurements
 
 - Tools shown are shell tools (`curl -v`, `curl -w`, `dig`, `ss`, `tcpdump`, `openssl s_client`). Small socket and
-  server samples are in **Python** (AI's call: the site's backend series is Python, and it has no dependency cost).
+  server samples are in **Go** (stdlib `net`, ~15 lines, matching the Backend-Go and Go series, with no dependency cost).
 - Any number in a post (RTT, handshake count, timeouts, connections) comes from a real run on the author's machine or a
   cited source. Runs go through the scratchpad, results are pasted as terminal output. No invented benchmarks.
 - No new dependencies.
@@ -148,9 +145,8 @@ As in the Go spec ("Section shape", "End of post"), with these differences:
 - 25 questions, 5 sets of 5, each set opens with a system diagram of its situation (as the 2026-12-04 standard and the
   Arch 5-set work). All situations are **outside** the post and outside the series: no renamed post case, no "what does
   the post say". Four or more different settings per post.
-- Each question has `level` and `kind` (basic/why/predict/diagnose/whatif) per the quiz-matrix v2. Domain `code` in
-  `src/data/quiz/domains.ts` (human skill tracks do not apply: networking is system knowledge, so `track: ai` questions
-  on judging AI output are allowed; they are written by the same rules as other code posts).
+- Each question has `level` and `kind` (basic/why/predict/diagnose/whatif) per the quiz-matrix v2. Domain **`interview`** in
+  `src/data/quiz/domains.ts` (all 25 questions `track: 'interview'`, no `track: 'ai'` questions, matching the Go and Backend-Go series).
 - `QUIZ_MATRIX` and `QUIZ_APPLIED` entries per post; `npm run check:quiz-mix <slug>` says "on target" and `node --test`
   is clean. Read the text of every option to confirm `answer` matches `whyRight`/`whyWrong`.
 - Questions link into sections through `explanation.reread.anchor` (checked by `src/utils/quiz.test.ts`).
@@ -176,8 +172,7 @@ As in the Go spec ("Section shape", "End of post"), with these differences:
    the full concept ledger and the real-case candidates sourced.
 2. `scripts/net/ladder.ts` with tests, and the `series.ts` entry with 14 parts as **drafts** (Astro dev shows drafts, so
    counts differ from the built site; KB note `portfolio-astro-dev-shows-drafts`).
-3. **Pilot: post 1** and **post 4** (one easy, one with the most concepts), written by one owning agent each, reviewed by
-   Khang on the local dev server. After approval the shape is frozen.
+3. **Pilot: post 1 only** (`net-what-the-network-is-for-a-programmer`), reviewed by Khang on the local dev server. After approval the shape is frozen.
 4. Remaining posts in waves of at most 8-10, one owning Sonnet subagent per post (memory rule), each given the ledger,
    this spec and the pilot as the model. Reviews are fact-only: ladder, sources and numbers, EN/VI parity, quiz on
    target. Round limits follow the project's review rules (max 3 rounds, new diff only).
@@ -188,8 +183,8 @@ As in the Go spec ("Section shape", "End of post"), with these differences:
 ## Decisions that are AI's calls (Khang to correct)
 
 - Slug prefix `net-`, 14 posts in the order above.
-- Python for socket and server samples; shell tools for everything observable.
-- Domain `code` for the quiz (so `track: ai` questions are allowed).
+- Go (stdlib `net`) for socket and server samples; shell tools for everything observable.
+- Domain `interview` for the quiz (all 25 questions `track: 'interview'`, no `track: 'ai'`).
 - Post 2 includes a short IPv6 section and MTU, post 6 owns TIME_WAIT/backlog, post 9 owns QUIC, post 12 owns epoll.
 - Out of scope: routing/BGP internals, wireless, firewall products, security attacks.
 - The existing two networking-adjacent posts are linked, not edited.
