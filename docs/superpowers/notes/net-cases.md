@@ -55,5 +55,38 @@ Verified primary write-ups and specifications for the 14-post `net-*` series. Ca
   - **URL:** `https://www.rfc-editor.org/rfc/rfc9293` (verified HTTP 200)
   - **Fact used in Post 4:** Consolidates the TCP 3-way handshake (`SYN`, `SYN-ACK`, `ACK`), connection state machine (`LISTEN`, `SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, `FIN-WAIT-1`, `FIN-WAIT-2`, `CLOSE-WAIT`, `TIME-WAIT`), and 4-way connection termination.
 
-## Candidates for Posts 5–14 (verify before writing each post)
+## Verified for Post 5 (`net-tcp-reliability`)
+
+- **RFC 5681 (TCP Congestion Control)**
+  - **Title:** RFC 5681: TCP Congestion Control
+  - **Author:** M. Allman, V. Paxson, E. Blanton (IETF)
+  - **URL:** `https://www.rfc-editor.org/rfc/rfc5681` (verified HTTP 200)
+  - **Fact used in Post 5:** Defines `cwnd` (congestion window), slow start (exponential growth per RTT), congestion avoidance (AIMD linear increase), fast retransmit (3 duplicate ACKs), and fast recovery.
+- **RFC 896 (Congestion Control in IP/TCP Internetworks — Nagle's algorithm)**
+  - **Title:** RFC 896: Congestion Control in IP/TCP Internetworks
+  - **Author:** J. Nagle (IETF)
+  - **URL:** `https://www.rfc-editor.org/rfc/rfc896` (verified HTTP 200)
+  - **Fact used in Post 5:** Explains Nagle's algorithm (buffering small writes while unacknowledged data is in flight) and why combining it with delayed ACK causes ~40–200 ms stalls on request/response writes (`TCP_NODELAY` disables it).
+
+## Verified for Post 6 (`net-tcp-in-production`)
+
+- **Cloudflare SYN packet handling & queues (2018)**
+  - **Title:** SYN packet handling in the wild
+  - **Author:** Marek Majkowski (Cloudflare)
+  - **URL:** `https://blog.cloudflare.com/syn-packet-handling-in-the-wild/` (verified HTTP 200)
+  - **Fact used in Post 6:** Explains the two kernel queues on Linux (`SYN` queue for half-open connections and `accept` queue capped by `listen()` backlog / `somaxconn`), and how full accept queues drop or stall incoming connections.
+- **Cloudflare ephemeral ports & long-lived connections (2022)**
+  - **URL:** `https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/` (verified HTTP 200)
+  - **Fact used in Post 6:** `TIME_WAIT` locks 4-tuples for 2×MSL (~60s–120s), so short-lived outbound connections exhaust `ip_local_port_range` unless pooled.
+
+## Verified for Post 7 (`net-http-1-1`)
+
+- **RFC 9110 (HTTP Semantics) & RFC 9112 (HTTP/1.1)**
+  - **URLs:** `https://www.rfc-editor.org/rfc/rfc9110` and `https://www.rfc-editor.org/rfc/rfc9112` (both verified HTTP 200)
+  - **Fact used in Post 7:** Defines HTTP/1.1 message syntax, persistent connections by default, chunked transfer encoding, caching (`Cache-Control`, `ETag`, `304 Not Modified`), and method semantics.
+- **MDN Web Docs — CORS**
+  - **URL:** `https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS` (verified HTTP 200)
+  - **Fact used in Post 7:** Explains Same-Origin Policy, `Access-Control-Allow-Origin`, and `OPTIONS` preflight requests for non-simple requests (e.g., `Content-Type: application/json` or custom headers).
+
+## Candidates for Posts 8–14 (verify before writing each post)
 - **Post 7–14:** HTTP/2 Rapid Reset (CVE-2023-44487), TLS certificate expiration outages (e.g., Let's Encrypt DST Root CA X3), GitHub/Cloudflare retry-storm postmortems.
