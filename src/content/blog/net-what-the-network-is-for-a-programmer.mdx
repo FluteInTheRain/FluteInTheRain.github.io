@@ -1,0 +1,329 @@
+---
+title: "What the network is for a programmer"
+title_vi: "Mạng máy tính là gì dưới góc nhìn lập trình viên"
+description: "Bytes on a wire, packets, the four TCP/IP layers, IP and port 4-tuples, OS sockets, and a minimal Go client/server you can run locally."
+description_vi: "Dòng byte trên dây, gói tin, bốn tầng TCP/IP, bộ 4 IP-port, socket của hệ điều hành và một cặp client/server Go tối giản chạy thử ngay trên máy."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "golang", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "How to stop running out of ephemeral ports and start to love long-lived connections", author: "Marek Majkowski (Cloudflare)", url: "https://blog.cloudflare.com/how-to-stop-running-out-of-ephemeral-ports-and-start-to-love-long-lived-connections/" }
+  - { title: "net package — Go standard library", author: "The Go Authors", url: "https://pkg.go.dev/net" }
+  - { title: "RFC 1122: Requirements for Internet Hosts — Communication Layers", author: "IETF", url: "https://www.rfc-editor.org/rfc/rfc1122" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net01AddressPort from '../../components/mdx/Net01AddressPort.astro';
+import Net01GoEcho from '../../components/mdx/Net01GoEcho.astro';
+import Net01Layers from '../../components/mdx/Net01Layers.astro';
+import Net01Packet from '../../components/mdx/Net01Packet.astro';
+import Net01Socket from '../../components/mdx/Net01Socket.astro';
+import Net01Wire from '../../components/mdx/Net01Wire.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Everything your backend sends—JSON, protobuf, SQL rows—leaves your process as raw bytes on a wire. This post climbs from two programs exchanging bytes to a working Go client and server.
+
+## 1. Two programs, one wire
+
+At the bottom, two programs on different machines can only push bytes back and forth. The network knows nothing about structs, JSON, or function calls; it moves a flat stream of bytes.
+
+<Net01Wire />
+
+Because the wire carries a raw byte stream, it has no message boundaries. If a client writes `"ping\n"` and `"pong\n"`, the server's `Read()` may receive `"ping\npong\n"` at once, or `"pi"` then `"ng\npong\n"`.
+
+**The trap:** Assuming one `Write()` equals one `Read()`. Your app must add framing—a delimiter, fixed size, or length prefix—so the receiver knows where each message ends.
+
+> **Say it in an interview:** The network only moves raw bytes with no message boundaries, so the application must frame its own messages.
+
+## 2. Packets
+
+Sending a 5 MB file in one unbroken chunk would stall every other program sharing that wire. So the OS chops data into small **packets**, each with a **header** (delivery info) and a **payload** (a slice of bytes).
+
+<Net01Packet />
+
+Packets let routers interleave traffic from millions of connections on one cable. They also isolate damage: if noise corrupts one packet, only that packet is resent rather than the whole 5 MB file.
+
+**The trap:** Treating a packet as your application message. One HTTP request can span ten packets, and one packet can hold parts of two small writes.
+
+> **Say it in an interview:** Data is split into packets so traffic can share links and recover from single-packet loss without resending the whole transfer.
+
+## 3. Layers: TCP/IP vs OSI
+
+Networking stacks split the work of hardware, routing, process delivery, and data formatting into **layers**. RFC 1122 defines the 4-layer **TCP/IP model** that operating systems actually run.
+
+<Net01Layers />
+
+Going down the stack, each layer wraps the layer above with its own header (**encapsulation**); going up, each layer strips its header. Engineers often use the 7-layer **OSI model** as vocabulary ("L3" for Internet/IP, "L4" for Transport, "L7" for Application), even though OS kernels run TCP/IP.
+
+**The trap:** Looking for OSI layers 5 and 6 (Session and Presentation) in the OS. In practice, your app and protocols handle those inside the TCP/IP Application layer.
+
+> **Say it in an interview:** Real systems run the 4-layer TCP/IP stack where each layer encapsulates the one above, while engineers use OSI numbers like L4 and L7 as shorthand.
+
+## 4. Address and port
+
+Once packets reach a machine, two questions remain: which host and which program? An **IP address** picks the machine, and a 16-bit **port** (0–65535) picks the program.
+
+<Net01AddressPort />
+
+Servers bind a known port (`:8080` for an API, `:5432` for Postgres). Outbound clients get a temporary **ephemeral port** from the OS. Together, `(src IP, src port, dst IP, dst port)` form a **4-tuple** that uniquely names one connection.
+
+In a 2022 Cloudflare post, Marek Majkowski showed how this limit breaks proxies: opening many short-lived connections to one `IP:port` exhausts Linux's finite `ip_local_port_range` (~20,000–30,000 ports), causing `Cannot assign requested address` errors; reusing long-lived connections avoids burning a fresh port per request.
+
+**The trap:** Confusing `127.0.0.1` with `0.0.0.0`. `127.0.0.1:8080` (loopback) only accepts local traffic; `0.0.0.0:8080` listens on all interfaces on that host, while binding to one interface IP (such as `10.8.4.20:8080`) exposes the port only on that network.
+
+> **Say it in an interview:** An IP address picks the host and a port picks the process; together, the source and destination IP:port 4-tuple uniquely identifies each connection.
+
+## 5. The socket
+
+Your code never builds raw IP headers by hand. It asks the OS for a **socket**—a file-descriptor handle between user space and the kernel's network stack.
+
+<Net01Socket />
+
+A server uses a **listening socket** to wait for clients, and `Accept()` returns a separate **connected socket** per client. That split lets one port (`:8080`) serve thousands of clients concurrently without mixing streams—as long as the server hands each accepted socket to a concurrent worker so the `Accept()` loop does not block waiting for one client to finish.
+
+**The trap:** Leaking sockets by forgetting `Close()`. Every open socket holds a kernel file descriptor and buffers; leaking them exhausts the process limit (`too many open files`) and blocks new connections.
+
+> **Say it in an interview:** A socket is the OS file-descriptor handle to the kernel's network stack; `Accept()` creates a new connected socket per client while the listening socket stays open.
+
+## 6. A minimal client and server in Go
+
+Everything above—bytes, IP, ports, and sockets—comes together in ~15 lines of Go using the `net` package. We pass `"tcp"` here (reliable ordered streams; post 4 covers how TCP opens and closes).
+
+```go
+ln, _ := net.Listen("tcp", "127.0.0.1:0") // bind loopback, OS picks free port
+defer ln.Close()
+
+go func() {
+	conn, _ := ln.Accept() // blocks until a client connects
+	defer conn.Close()
+	buf := make([]byte, 64)
+	n, _ := conn.Read(buf)
+	io.WriteString(conn, "pong\n")
+}()
+
+client, _ := net.Dial("tcp", ln.Addr().String())
+defer client.Close()
+io.WriteString(client, "ping\n")
+reply, _ := io.ReadAll(client)
+```
+
+Running this on `darwin/arm64` with Go 1.27.1 prints the exact addresses and byte counts:
+
+<TerminalOutput command="go run net01_demo.go" label="Go 1.27.1 · darwin/arm64" caption="The server binds :49632, and the OS assigns the client ephemeral port :49633.">
+```text
+server listening on 127.0.0.1:49632
+client local addr: 127.0.0.1:49633 -> remote: 127.0.0.1:49632
+server accepted from 127.0.0.1:49633
+server read 5 bytes: "ping\n"
+client read 5 bytes: "pong\n"
+```
+</TerminalOutput>
+
+<Net01GoEcho />
+
+Even over loopback (`127.0.0.1`), the OS assigns the client an ephemeral port (`49633`) so the 4-tuple `127.0.0.1:49633 -> 127.0.0.1:49632` stays unique. Binding `:0` is handy in local tests to let the OS pick any free port, whereas production servers bind a fixed known port.
+
+**The trap:** Calling `io.ReadAll(client)` when the server never closes `conn`. `ReadAll` waits for EOF; if the server keeps `conn` open, `ReadAll` hangs forever.
+
+> **Say it in an interview:** In Go, `net.Listen` + `Accept()` and `net.Dial` both return a `net.Conn`, which is a byte-stream socket handle implementing `io.ReadWriteCloser`.
+
+## Remember this
+
+1. The network moves a flat byte stream with no boundaries; framing is the application's job.
+2. Data is split into packets (header + payload) to share links and resend single lost packets.
+3. OS kernels run the 4-layer TCP/IP stack (RFC 1122); OSI layers are interview shorthand ("L4", "L7").
+4. IP picks the host, 16-bit port picks the process; the 4-tuple `(src IP, src port, dst IP, dst port)` names a connection.
+5. Exhausting ephemeral ports on outbound connections causes `Cannot assign requested address`.
+6. `net.Listen` + `Accept()` gives each client its own `net.Conn` socket.
+
+## Asked in interviews
+
+<InterviewQ q="If two processes on the same host talk over 127.0.0.1, do they still use ports and sockets?">
+- Yes: loopback (`127.0.0.1`) skips physical hardware but still goes through the OS network stack.
+- The server binds a listening port (e.g. `:8080`), and the OS gives the client an ephemeral source port.
+- Both sides still have a 4-tuple and a socket file descriptor.
+</InterviewQ>
+
+<InterviewQ q="Why can one Write() require multiple Read() calls, or two writes merge into one Read()?">
+- The byte stream has no built-in message boundaries.
+- The OS buffers, splits, or coalesces bytes based on packet sizes and timing.
+- Applications must add framing (newline, fixed size, or length prefix).
+</InterviewQ>
+
+<InterviewQ q="What is the difference between binding to 127.0.0.1:8080 versus 0.0.0.0:8080?">
+- `127.0.0.1:8080` accepts connections only from the same host (loopback).
+- `0.0.0.0:8080` listens on all IPv4 interfaces on that machine.
+- Binding to `127.0.0.1` inside a container makes the service unreachable from outside.
+</InterviewQ>
+
+<InterviewQ q="How can a proxy run out of ports when talking to a single backend IP and port?">
+- Outbound connections are keyed by the 4-tuple `(src IP, src port, dst IP, dst port)`.
+- With one local IP and one backend `IP:port`, only `src port` varies.
+- Rapid short-lived connections exhaust `ip_local_port_range`, failing with `Cannot assign requested address`.
+</InterviewQ>
+
+<InterviewQ q="Why do engineers say L4 and L7 if the Internet runs 4-layer TCP/IP?">
+- OSI (7 layers) is common vocabulary; TCP/IP (4 layers, RFC 1122) is what OS kernels implement.
+- "L4" means Transport (ports, byte streams); "L7" means Application (HTTP, gRPC).
+- It is shorthand, not a claim that the OS has separate Session/Presentation layers.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Mọi thứ backend của bạn gửi—JSON, protobuf, dòng SQL—đều rời tiến trình dưới dạng các byte thô trên dây mạng. Bài này đi từ hai chương trình trao đổi byte cho tới một cặp client/server viết bằng Go chạy thật.
+
+## 1. Hai chương trình, một sợi dây
+
+Ở tầng thấp nhất, hai chương trình trên hai máy khác nhau chỉ có thể đẩy byte qua lại. Mạng không biết struct, JSON hay lời gọi hàm; nó chỉ chuyển một dòng byte phẳng.
+
+<Net01Wire />
+
+Vì sợi dây chở một dòng byte thô, nó không có ranh giới bản tin sẵn. Nếu client ghi `"ping\n"` rồi `"pong\n"`, hàm `Read()` ở server có thể nhận `"ping\npong\n"` một lượt, hoặc nhận `"pi"` rồi mới tới `"ng\npong\n"`.
+
+**Cái bẫy:** Nghĩ rằng một lần `Write()` bằng một lần `Read()`. Ứng dụng phải tự chia khung (framing)—bằng dấu xuống dòng, kích thước cố định, hoặc độ dài đầu gói—để bên nhận biết chỗ ngắt.
+
+> **Điểm cần nhớ khi phỏng vấn:** The network only moves raw bytes with no message boundaries, so the application must frame its own messages.
+
+## 2. Gói tin (packet)
+
+Gửi một file 5 MB nguyên cục sẽ làm mọi chương trình khác dùng chung dây bị đứng chờ. Vì vậy OS cắt dữ liệu thành các **gói tin (packet)** nhỏ, mỗi gói gồm **header** (thông tin giao nhận) và **payload** (một lát byte).
+
+<Net01Packet />
+
+Gói tin giúp router xen kẽ lưu lượng của hàng triệu kết nối trên cùng một sợi cáp. Chúng cũng cô lập lỗi: nếu nhiễu làm hỏng một gói, chỉ cần gửi lại đúng gói đó thay vì cả file 5 MB.
+
+**Cái bẫy:** Xem một packet như một bản tin của ứng dụng. Một request HTTP có thể trải trên mười packet, và một packet có thể chứa mảnh của hai lần ghi nhỏ.
+
+> **Điểm cần nhớ khi phỏng vấn:** Data is split into packets so traffic can share links and recover from single-packet loss without resending the whole transfer.
+
+## 3. Phân tầng: TCP/IP và OSI
+
+Hệ thống mạng chia việc phần cứng, định tuyến, giao đúng tiến trình và định dạng dữ liệu thành các **tầng (layer)**. RFC 1122 định nghĩa **mô hình TCP/IP 4 tầng** mà hệ điều hành chạy thật.
+
+<Net01Layers />
+
+Khi đi xuống, mỗi tầng bọc thêm header quanh tầng trên (**đóng gói**); khi đi lên, mỗi tầng bóc header của mình. Kỹ sư hay mượn **mô hình OSI 7 tầng** làm từ vựng ("L3" là Internet/IP, "L4" là Transport, "L7" là Application), dù nhân OS chạy theo TCP/IP.
+
+**Cái bẫy:** Cố tìm tầng 5 và 6 của OSI (Session và Presentation) trong OS. Thực tế, app và giao thức của bạn làm luôn phần đó bên trong tầng Application của TCP/IP.
+
+> **Điểm cần nhớ khi phỏng vấn:** Real systems run the 4-layer TCP/IP stack where each layer encapsulates the one above, while engineers use OSI numbers like L4 and L7 as shorthand.
+
+## 4. Địa chỉ và cổng (port)
+
+Khi gói tin tới máy, còn hai câu hỏi: máy nào và chương trình nào? **Địa chỉ IP** chọn máy, còn **port** 16-bit (0–65535) chọn chương trình.
+
+<Net01AddressPort />
+
+Server giữ một port cố định (`:8080` cho API, `:5432` cho Postgres). Client kết nối đi ra được OS cấp một **cổng tạm (ephemeral port)**. Cả bốn thông số `(IP nguồn, port nguồn, IP đích, port đích)` tạo thành **bộ 4 (4-tuple)** định danh duy nhất một kết nối.
+
+Bài viết năm 2022 của Marek Majkowski (Cloudflare) chỉ ra giới hạn này ngoài thực tế: mở quá nhiều kết nối ngắn tới một cặp `IP:port` đích sẽ làm cạn dải `ip_local_port_range` (~20.000–30.000 cổng trên Linux), gây lỗi `Cannot assign requested address`; dùng lại kết nối giữ lâu giúp tránh đốt thêm cổng mới cho mỗi request.
+
+**Cái bẫy:** Nhầm `127.0.0.1` với `0.0.0.0`. `127.0.0.1:8080` (loopback) chỉ nhận kết nối nội bộ máy; `0.0.0.0:8080` lắng nghe trên mọi giao diện mạng của máy đó, còn bind đích danh một IP (như `10.8.4.20:8080`) chỉ mở cổng trên đúng card mạng đó.
+
+> **Điểm cần nhớ khi phỏng vấn:** An IP address picks the host and a port picks the process; together, the source and destination IP:port 4-tuple uniquely identifies each connection.
+
+## 5. Socket
+
+Code của bạn không tự dựng header IP bằng tay. Nó xin OS một **socket**—tay cầm gắn với file descriptor nối giữa user space và bộ máy mạng trong nhân.
+
+<Net01Socket />
+
+Server dùng một **listening socket** để chờ khách, còn `Accept()` trả về một **connected socket** riêng cho mỗi client. Nhờ vậy một cổng `:8080` phục vụ được hàng nghìn client cùng lúc mà không trộn dòng byte—miễn là server giao mỗi socket vừa nhận cho một luồng xử lý song song để vòng lặp `Accept()` không bị chặn chờ một client chạy xong.
+
+**Cái bẫy:** Quên gọi `Close()` gây rò rỉ socket. Mỗi socket giữ một file descriptor và bộ đệm trong nhân; rò rỉ sẽ làm cạn giới hạn tiến trình (`too many open files`) và chặn kết nối mới.
+
+> **Điểm cần nhớ khi phỏng vấn:** A socket is the OS file-descriptor handle to the kernel's network stack; `Accept()` creates a new connected socket per client while the listening socket stays open.
+
+## 6. Client và server tối giản bằng Go
+
+Tất cả mảnh ghép trên—byte, IP, port và socket—gộp lại trong ~15 dòng Go với gói `net`. Ta truyền `"tcp"` ở đây (dòng byte tin cậy, có thứ tự; bài 4 sẽ giải thích cách TCP mở và đóng kết nối).
+
+```go
+ln, _ := net.Listen("tcp", "127.0.0.1:0") // bind loopback, OS tự chọn port trống
+defer ln.Close()
+
+go func() {
+	conn, _ := ln.Accept() // chặn cho tới khi có client kết nối
+	defer conn.Close()
+	buf := make([]byte, 64)
+	n, _ := conn.Read(buf)
+	io.WriteString(conn, "pong\n")
+}()
+
+client, _ := net.Dial("tcp", ln.Addr().String())
+defer client.Close()
+io.WriteString(client, "ping\n")
+reply, _ := io.ReadAll(client)
+```
+
+Chạy trên `darwin/arm64` với Go 1.27.1 cho ra chính xác địa chỉ và số byte sau:
+
+<TerminalOutput command="go run net01_demo.go" label="Go 1.27.1 · darwin/arm64" caption="Server lắng nghe ở :49632, còn hệ điều hành cấp cho client cổng tạm :49633.">
+```text
+server listening on 127.0.0.1:49632
+client local addr: 127.0.0.1:49633 -> remote: 127.0.0.1:49632
+server accepted from 127.0.0.1:49633
+server read 5 bytes: "ping\n"
+client read 5 bytes: "pong\n"
+```
+</TerminalOutput>
+
+<Net01GoEcho />
+
+Ngay cả trên loopback (`127.0.0.1`), OS vẫn cấp cho client cổng tạm (`49633`) để bộ 4 `127.0.0.1:49633 -> 127.0.0.1:49632` là duy nhất. Bind `:0` tiện cho bài test nội bộ để OS tự chọn cổng trống, còn server production phải bind cổng cố định biết trước.
+
+**Cái bẫy:** Gọi `io.ReadAll(client)` khi server không đóng `conn`. `ReadAll` đợi EOF; nếu server giữ `conn` mở, `ReadAll` sẽ treo mãi.
+
+> **Điểm cần nhớ khi phỏng vấn:** In Go, `net.Listen` + `Accept()` and `net.Dial` both return a `net.Conn`, which is a byte-stream socket handle implementing `io.ReadWriteCloser`.
+
+## Cần nhớ
+
+1. Mạng chuyển dòng byte phẳng không có ranh giới; chia khung (framing) là việc của ứng dụng.
+2. Dữ liệu cắt thành packet (header + payload) để chia sẻ dây và chỉ gửi lại gói bị mất.
+3. Nhân OS chạy TCP/IP 4 tầng (RFC 1122); số tầng OSI chỉ là từ vựng nói tắt ("L4", "L7").
+4. IP chọn máy, port 16-bit chọn tiến trình; bộ 4 `(IP nguồn, port nguồn, IP đích, port đích)` định danh kết nối.
+5. Cạn ephemeral port trên kết nối đi ra gây lỗi `Cannot assign requested address`.
+6. `net.Listen` + `Accept()` cấp cho mỗi client một socket `net.Conn` riêng.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Hai tiến trình trên cùng máy nói chuyện qua 127.0.0.1 thì có còn dùng port và socket không?">
+- Có: loopback (`127.0.0.1`) bỏ qua card mạng vật lý nhưng vẫn đi qua tầng mạng của OS.
+- Server bind một port lắng nghe (như `:8080`), còn OS cấp cho client một cổng tạm.
+- Cả hai phía vẫn có bộ 4 định danh và file descriptor riêng.
+</InterviewQ>
+
+<InterviewQ q="Vì sao một lần Write() có thể cần nhiều lần Read(), hoặc hai lần Write() gộp vào một Read()?">
+- Dòng byte không có ranh giới bản tin sẵn.
+- OS đệm, cắt hoặc gộp byte tùy kích thước packet và thời điểm gửi.
+- Ứng dụng phải tự thêm framing (xuống dòng, kích thước cố định, hoặc độ dài đầu gói).
+</InterviewQ>
+
+<InterviewQ q="Bind vào 127.0.0.1:8080 khác gì 0.0.0.0:8080?">
+- `127.0.0.1:8080` chỉ nhận kết nối từ chính máy đó (loopback).
+- `0.0.0.0:8080` lắng nghe trên mọi giao diện IPv4 của máy.
+- Bind nhầm `127.0.0.1` trong container khiến bên ngoài không gọi vào được.
+</InterviewQ>
+
+<InterviewQ q="Vì sao proxy có thể cạn port khi chỉ gọi tới một IP và port backend?">
+- Kết nối đi ra định danh bằng bộ 4 `(IP nguồn, port nguồn, IP đích, port đích)`.
+- Với một IP nội bộ và một `IP:port` backend, chỉ `port nguồn` thay đổi được.
+- Mở đóng kết nối ngắn liên tục làm cạn `ip_local_port_range`, báo lỗi `Cannot assign requested address`.
+</InterviewQ>
+
+<InterviewQ q="Vì sao kỹ sư hay nói L4 và L7 nếu Internet chạy TCP/IP 4 tầng?">
+- OSI (7 tầng) là từ vựng phổ biến; TCP/IP (4 tầng, RFC 1122) là thứ nhân OS cài đặt thật.
+- "L4" chỉ Transport (port, dòng byte); "L7" chỉ Application (HTTP, gRPC).
+- Đó là cách gọi tắt, không phải OS có tầng Session/Presentation riêng.
+</InterviewQ>
+
+</Vi>

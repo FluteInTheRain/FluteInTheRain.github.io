@@ -19,6 +19,27 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Reviewer bắt được:** capture shutdown của bài 7 sai dấu thời gian và thiếu cờ; capture loạt 8 request không thể ra từ code theo thứ tự đó; bài 5 kiểm cùng một luật 409 ở ba tầng test trái với luận điểm của bài, `spyRepo` thực ra là spy chứ không phải mock; bài 6 giải thích sai bộ đếm `waited` của pgxpool và vài câu quiz sai chi tiết.
 - **Ai quyết:** Khang duyệt đợt 1 và cho tiếp. AI chọn Postgres chạy ở cổng host 5543 để không đụng DB của máy, và thay "queue" bằng "bounded channel" ở bài 7 vì `queue` thuộc bài 9.
 - **Chưa chốt:** chưa ai xem hình bằng mắt; tiếng Việt chưa có người đọc; agent bài 6 đã chạy lệnh nói chuyện với Postgres bằng `dangerouslyDisableSandbox` vì sandbox chặn loopback; prose bài 7 (3.447) và bài 6 (3.363) cao hơn mục tiêu 3.000–3.300 nhưng dưới trần 3.500.
+## 2026-12-15 — Series Mạng máy tính (`net`): đợt 1 (bài 2–4, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave1`):**
+  - Kiểm chứng nguồn thực tế tại `docs/superpowers/notes/net-cases.md`: Cloudflare Path MTU Discovery (2015) + RFC 1918 cho bài 2, Dyn DNS outage (10/2016) + RFC 1035 + kết quả `dig` thật trên máy cho bài 3, RFC 9293 cho bài 4.
+  - Viết 3 bài bậc thang (`draft: true`, mỗi bài 6 mục + 6 hình SVG `Net02*`..`Net04*`, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`):
+    - Bài 2 `net-ip-subnets-nat` (2.395 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng kiến thức bắt buộc, `set-03`..`05` tình huống kèm `NetQ02Set3`..`5`).
+    - Bài 3 `net-dns` (2.356 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ03Set3`..`5`).
+    - Bài 4 `net-udp-and-tcp-connections` (2.621 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ04Set3`..`5`).
+  - Đăng ký cả 3 slug vào `src/data/quiz/domains.ts` (`interview`, `v2`, `QUIZ_APPLIED: 2`).
+- **Ai quyết:** Khang yêu cầu làm tiếp mỗi lần 3 bài theo chuẩn bài mẫu số 1.
+- **Chưa chốt:** chờ Khang xem 3 bài 2–4 và quiz trên local trước khi merge PR và chạy tiếp đợt 2 (bài 5–7).
+
+## 2026-12-15 — Series Mạng máy tính (`net`): công cụ bậc thang, khung series và bài mẫu số 1
+
+- **Đã làm (nhánh `feat/network-series`, worktree `.claude/worktrees/network-series`):**
+  - Rebase nhánh `feat/network-series` lên `main` mới nhất; cập nhật spec (`docs/superpowers/specs/2026-12-14-network-series-design.md`) và plan (`docs/superpowers/plans/2026-12-14-network-series.md`) theo quyết định mới của Khang.
+  - Thêm `scripts/net/ladder.ts` + `scripts/net/ladder.test.ts` (7 test kiểm sổ khái niệm 14 bài và đối xứng EN/VI + khuôn 2 mục cuối bài), khung series `net` 14 phần trong `src/data/series.ts`, và ghi chú nguồn kiểm chứng ở `docs/superpowers/notes/net-cases.md`.
+  - Viết bài mẫu số 1 `net-what-the-network-is-for-a-programmer` (`draft: true`, 6 mục, 6 hình SVG `Net01*`, output thật chạy bằng Go 1.27.1 `net.Listen`/`net.Dial`, case thật Cloudflare 2022 về cạn ephemeral port, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`).
+  - Tạo quiz 5 bộ / 25 câu (`src/data/quiz/net-what-the-network-is-for-a-programmer/`, gồm **2 bộ đầu — 10 câu hỏi thẳng kiến thức bắt buộc nắm** ở `set-01`..`02` + **3 bộ tình huống ngoài bài** ở `set-03`..`05` kèm 3 sơ đồ `NetQ01Set3`..`5`), đăng ký `domain: 'interview'`, `QUIZ_MATRIX: 'v2'`, `QUIZ_APPLIED: 2` trong `src/data/quiz/domains.ts`. Toàn bộ 25 câu thuần kiến thức mạng và socket của OS, không phụ thuộc ngôn ngữ Go.
+- **Ai quyết:** Khang chốt dùng **Go** cho code mẫu minh họa trong bài (không kiểm tra API Go trong quiz), khối cuối bài **2 mục** (`Remember this` + `Asked in interviews`, bỏ `Check yourself`), quiz domain **`interview`** (10 câu đầu hỏi thẳng kiến thức bắt buộc nắm + 3 bộ tình huống thuần mạng), và làm **riêng bài 1** trước để duyệt.
+- **Chưa chốt:** chờ Khang xem bài 1 và quiz trên local dev server trước khi viết tiếp các bài 2–14; chưa chụp/xem bằng mắt các hình `Net01*` và `NetQ01Set*` ở 360px và dark mode.
 
 ## 2026-12-15 — Backend với Go và Gin: đợt 1 (bài 2–4, chưa lên site)
 
@@ -36,6 +57,12 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
   - Đổi toàn bộ 10 quiz từ 8 bộ / 40 câu sang chuẩn **5 bộ / 25 câu** (`MATRIX_V2[25]`, `domain: 'human'`: 12 `interview` lý thuyết/cơ chế + 13 `case` tình huống thực tế, 3 `multi`), không lấy lại ví dụ trong bài. Thêm `SbqFrame.astro` và 100 hình SVG (`Sbq01*`..`Sbq10*`, mỗi bài 5 sơ đồ bối cảnh + 5 hình câu hỏi). Đăng ký cả 10 slug vào `QUIZ_APPLIED` (v2).
 - **Ai quyết:** Khang chốt đổi thứ tự bài 5–7, khuôn `Quy tắc bỏ túi` + `Tự kiểm tra`, quiz 5 bộ / 25 câu, rút gọn bài cho dễ đọc dễ nhớ, và duyệt bài mẫu số 1 trên local (sau khi sửa 4 lỗi SVG từ vòng kiểm tra trình duyệt).
 - **Chưa chốt:** chưa mở trình duyệt kiểm tra mắt cho các bài 2–10 và 90 hình SVG `Sbq02*`..`Sbq10*`; chờ Khang xem và merge PR vào `main`.
+
+## 2026-12-14 — Series Mạng máy tính (Senior SWE): spec và plan, chưa viết bài
+
+- **Đã làm (nhánh `feat/network-series`, spec `docs/superpowers/specs/2026-12-14-network-series-design.md`, plan `docs/superpowers/plans/2026-12-14-network-series.md`):** khảo sát tài liệu tiếng Việt (Viblo, ITViec, KungFuTech, GitBook `come-to-senior-backend`) rồi viết spec và plan cho series 14 bài `net-*` theo khuôn bậc thang: socket, IP/NAT, DNS, UDP/TCP, độ tin cậy TCP, TCP trong production, HTTP/1.1, TLS, HTTP/2-3/QUIC, proxy và load balancer, WebSocket/SSE/gRPC, I/O server và epoll, hệ thống tin cậy trên mạng không tin cậy, debug và phỏng vấn tổng hợp. Có sổ khái niệm (mỗi khái niệm dạy đúng một bài), checker `scripts/net/ladder.ts` dự kiến, quiz 25 câu / 5 bộ theo chuẩn 2026-12-04.
+- **Ai quyết:** Khang chọn cách A (một series 14 bài, giao thức và vận hành chung), yêu cầu mỗi bài ngắn gọn dễ học dễ nhớ và mỗi mục có hình/sơ đồ minh họa (spec: 1.800–2.800 từ, mỗi mục đánh số có ít nhất một hình). AI chọn slug `net-`, Python cho mẫu socket, domain quiz `code`, phạm vi loại trừ (không routing/BGP, wireless, firewall, tấn công).
+- **Chưa chốt:** chưa viết bài nào; các case thật (ví dụ AWS us-east-1 DNS 10/2025) chưa kiểm chứng nguồn; chưa khảo sát câu hỏi thực tế của từng công ty Việt Nam. Phiên sau làm theo plan, bắt đầu từ Task 1.
 
 ## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
 

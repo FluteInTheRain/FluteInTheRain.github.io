@@ -2053,6 +2053,270 @@ const softwareArchitecture: Series = {
   ],
 };
 
+const N = {
+  wire: 'net-what-the-network-is-for-a-programmer',
+  ip: 'net-ip-subnets-nat',
+  dns: 'net-dns',
+  udpTcp: 'net-udp-and-tcp-connections',
+  tcpRel: 'net-tcp-reliability',
+  tcpProd: 'net-tcp-in-production',
+  http1: 'net-http-1-1',
+  tls: 'net-tls-and-https',
+  http23: 'net-http-2-http-3-quic',
+  proxies: 'net-proxies-and-load-balancers',
+  realtime: 'net-websocket-sse-grpc',
+  epoll: 'net-server-io-epoll',
+  reliable: 'net-reliable-systems-on-unreliable-networks',
+  debug: 'net-debugging-and-mock-interview',
+};
+
+const net: Series = {
+  id: 'net',
+  title: {
+    en: 'Computer networking for Senior SWE interviews',
+    vi: 'Mạng máy tính cho phỏng vấn Senior SWE',
+  },
+  kicker: { en: 'A 14-part series', vi: 'Series 14 bài' },
+  tagline: {
+    en: 'From raw bytes on a socket to production outages and "what happens when you type a URL", one rung at a time.',
+    vi: 'Từ từng byte trên socket tới sự cố production và câu hỏi "gõ một URL chuyện gì xảy ra", đi từng bậc một.',
+  },
+  pitch: [
+    {
+      en: 'Senior backend interviews rarely ask you to recite OSI layer numbers. They ask why a request took three round trips, why TIME_WAIT piled up on your proxy, or why HTTP/2 stalls when a single packet drops.',
+      vi: 'Phỏng vấn Senior backend ít khi hỏi thuộc lòng 7 tầng OSI. Người ta hỏi vì sao một request tốn 3 vòng khứ hồi, vì sao TIME_WAIT chất đống trên proxy, hay vì sao HTTP/2 khựng lại khi rớt một gói tin.',
+    },
+    {
+      en: 'Each post is short, visual, and stands on the one before it: no concept is used before it is taught. Small socket examples run in Go, and real measurements come from shell tools you can run yourself.',
+      vi: 'Mỗi bài ngắn gọn, có hình minh họa cho từng mục, và đứng trên bài trước: không dùng khái niệm trước khi dạy. Ví dụ socket viết bằng Go, số đo lấy từ lệnh shell chạy thật.',
+    },
+  ],
+  credit: {
+    en: 'Drawn from RFCs, Linux kernel networking documentation, and verified production postmortems.',
+    vi: 'Tổng hợp từ RFC, tài liệu mạng của nhân Linux và các phân tích sự cố production đã kiểm chứng.',
+  },
+  cover: {
+    title: { lead: 'Computer ', accent: 'Networking', rest: ' for Engineers' },
+    tagline: 'Bytes, round trips and what breaks in production',
+    hue: 205,
+    image: coverBackend,
+    alt: 'Blue and yellow network cables running into a rack of servers in a data center.',
+    position: '50% 50%',
+    credit: {
+      title: 'IBM Portable Modular Data Center',
+      author: 'Raysonho @ Open Grid Scheduler / Grid Engine',
+      url: 'https://commons.wikimedia.org/wiki/File:IBMPortableModularDataCenter3.jpg',
+      license: 'CC BY 3.0',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Trace "what happens when you type a URL" end-to-end with exact round-trip costs and failure modes.',
+      vi: 'Lần theo toàn bộ hành trình khi gõ một URL, kèm số vòng khứ hồi và các điểm hay hỏng.',
+    },
+    {
+      en: 'Explain TCP states, TIME_WAIT, backlog queues, and HTTP/2 vs HTTP/3 head-of-line blocking.',
+      vi: 'Giải thích trạng thái TCP, TIME_WAIT, hàng đợi backlog và head-of-line blocking giữa HTTP/2 với HTTP/3.',
+    },
+    {
+      en: 'Diagnose latency, resets, and connection exhaustion using dig, curl -w, ss, and tcpdump.',
+      vi: 'Khoanh vùng độ trễ, reset kết nối và cạn cổng bằng dig, curl -w, ss và tcpdump.',
+    },
+  ],
+  acts: [
+    {
+      id: 'wire',
+      label: { en: '1. Wire & addresses', vi: '1. Dây mạng & địa chỉ' },
+      blurb: {
+        en: 'Bytes, packets, IP addresses, NAT, and turning names into addresses.',
+        vi: 'Byte, gói tin, địa chỉ IP, NAT và đổi tên miền sang địa chỉ.',
+      },
+    },
+    {
+      id: 'transport',
+      label: { en: '2. Transport', vi: '2. Tầng vận chuyển' },
+      blurb: {
+        en: 'UDP vs TCP, reliability, congestion control, and production socket limits.',
+        vi: 'UDP với TCP, độ tin cậy, kiểm soát nghẽn và giới hạn socket ngoài production.',
+      },
+    },
+    {
+      id: 'app',
+      label: { en: '3. Web & TLS', vi: '3. Web & TLS' },
+      blurb: {
+        en: 'HTTP/1.1, TLS 1.3, HTTP/2, QUIC/HTTP/3, proxies, and streaming protocols.',
+        vi: 'HTTP/1.1, TLS 1.3, HTTP/2, QUIC/HTTP/3, proxy và các giao thức stream.',
+      },
+    },
+    {
+      id: 'ops',
+      label: { en: '4. Servers & ops', vi: '4. Server & vận hành' },
+      blurb: {
+        en: 'epoll, resilient retries, debugging tools, and mock interview walkthrough.',
+        vi: 'epoll, retry an toàn, công cụ debug và luyện trả lời phỏng vấn.',
+      },
+    },
+  ],
+  parts: [
+    {
+      slug: N.wire,
+      topic: { en: 'Bytes, packets & sockets', vi: 'Byte, gói tin & socket' },
+      hook: {
+        en: 'Two programs only exchange raw bytes; packets, layers, ports, and sockets make that usable.',
+        vi: 'Hai chương trình chỉ trao đổi byte thô; gói tin, phân tầng, cổng và socket biến nó thành công cụ lập trình.',
+      },
+      act: 'wire',
+      builds: [],
+    },
+    {
+      slug: N.ip,
+      topic: { en: 'IP, subnets & NAT', vi: 'IP, subnet & NAT' },
+      hook: {
+        en: 'CIDR blocks, private vs public ranges, NAT translation, MTU fragmentation, and IPv6.',
+        vi: 'Dải CIDR, IP riêng với công cộng, NAT, phân mảnh theo MTU và IPv6.',
+      },
+      act: 'wire',
+      builds: [N.wire],
+    },
+    {
+      slug: N.dns,
+      topic: { en: 'DNS & caching', vi: 'DNS & bộ nhớ đệm' },
+      hook: {
+        en: 'Recursive resolution, record types, TTL trade-offs, UDP vs TCP, and DNS outages.',
+        vi: 'Phân giải đệ quy, các loại bản ghi, đánh đổi TTL, UDP với TCP và sự cố DNS.',
+      },
+      act: 'wire',
+      builds: [N.ip],
+    },
+    {
+      slug: N.udpTcp,
+      topic: { en: 'UDP & TCP connections', vi: 'UDP & kết nối TCP' },
+      hook: {
+        en: 'Send-and-forget datagrams vs 3-way handshake, connection state machine, and 4-way close.',
+        vi: 'Datagram gửi-rồi-quên đối chiếu bắt tay 3 bước, máy trạng thái và đóng 4 bước.',
+      },
+      act: 'transport',
+      builds: [N.wire, N.dns],
+    },
+    {
+      slug: N.tcpRel,
+      topic: { en: 'TCP reliability', vi: 'Độ tin cậy của TCP' },
+      hook: {
+        en: 'Sequence numbers, ACKs, retransmission, sliding window, congestion control, and Nagle.',
+        vi: 'Số thứ tự, ACK, gửi lại, cửa sổ trượt, kiểm soát nghẽn và thuật toán Nagle.',
+      },
+      act: 'transport',
+      builds: [N.udpTcp],
+    },
+    {
+      slug: N.tcpProd,
+      topic: { en: 'TCP in production', vi: 'TCP ngoài production' },
+      hook: {
+        en: 'TIME_WAIT, SYN/accept backlogs, keep-alive, RST, connection pooling, and ss.',
+        vi: 'TIME_WAIT, hàng đợi SYN/accept, keep-alive, RST, connection pool và lệnh ss.',
+      },
+      act: 'transport',
+      builds: [N.tcpRel],
+    },
+    {
+      slug: N.http1,
+      topic: { en: 'HTTP/1.1', vi: 'HTTP/1.1' },
+      hook: {
+        en: 'Request/response anatomy, methods, status codes, persistent connections, caching, and CORS.',
+        vi: 'Cấu trúc bản tin, method, mã trạng thái, giữ kết nối, cache và CORS.',
+      },
+      act: 'app',
+      builds: [N.tcpProd],
+    },
+    {
+      slug: N.tls,
+      topic: { en: 'TLS & HTTPS', vi: 'TLS & HTTPS' },
+      hook: {
+        en: 'Certificates, trust chains, TLS 1.2 vs 1.3 round trips, resumption, SNI, and mTLS.',
+        vi: 'Chứng chỉ, chuỗi tin cậy, số vòng TLS 1.2 vs 1.3, resumption, SNI và mTLS.',
+      },
+      act: 'app',
+      builds: [N.http1],
+    },
+    {
+      slug: N.http23,
+      topic: { en: 'HTTP/2, HTTP/3 & QUIC', vi: 'HTTP/2, HTTP/3 & QUIC' },
+      hook: {
+        en: 'Multiplexing, HTTP vs TCP head-of-line blocking, QUIC over UDP, and 0-RTT.',
+        vi: 'Ghép kênh, tắc đầu hàng ở HTTP vs TCP, QUIC trên UDP và 0-RTT.',
+      },
+      act: 'app',
+      builds: [N.tls],
+    },
+    {
+      slug: N.proxies,
+      topic: { en: 'Proxies & load balancers', vi: 'Proxy & cân bằng tải' },
+      hook: {
+        en: 'Forward vs reverse proxy, L4 vs L7, health checks, X-Forwarded-For, TLS termination, and CDN.',
+        vi: 'Forward với reverse proxy, L4 với L7, health check, X-Forwarded-For, ngắt TLS và CDN.',
+      },
+      act: 'app',
+      builds: [N.http23],
+    },
+    {
+      slug: N.realtime,
+      topic: { en: 'WebSocket, SSE & gRPC', vi: 'WebSocket, SSE & gRPC' },
+      hook: {
+        en: 'Long-lived traffic shapes, HTTP/1.1 upgrades, server-sent events, and gRPC over HTTP/2.',
+        vi: 'Kết nối giữ lâu, nâng cấp WebSocket, SSE và gRPC chạy trên HTTP/2.',
+      },
+      act: 'app',
+      builds: [N.proxies],
+    },
+    {
+      slug: N.epoll,
+      topic: { en: 'Server I/O & epoll', vi: 'I/O server & epoll' },
+      hook: {
+        en: 'Blocking vs non-blocking I/O, select/poll/epoll, event loops, C10K, and file descriptor limits.',
+        vi: 'I/O chặn với không chặn, select/poll/epoll, event loop, bài toán C10K và giới hạn fd.',
+      },
+      act: 'ops',
+      builds: [N.tcpProd, N.realtime],
+    },
+    {
+      slug: N.reliable,
+      topic: { en: 'Resilience on bad networks', vi: 'Hệ thống bền trên mạng lỗi' },
+      hook: {
+        en: 'Timeouts, exponential backoff with jitter, idempotency, circuit breakers, and backpressure.',
+        vi: 'Timeout, retry có backoff + jitter, idempotency, circuit breaker và backpressure.',
+      },
+      act: 'ops',
+      builds: [N.proxies, N.epoll],
+    },
+    {
+      slug: N.debug,
+      topic: { en: 'Debugging & mock interview', vi: 'Debug & phỏng vấn tổng hợp' },
+      hook: {
+        en: 'Isolating failures layer by layer with ping, dig, curl -w, ss, and tcpdump; typing a URL end-to-end.',
+        vi: 'Khoanh vùng lỗi từng tầng bằng ping, dig, curl -w, ss, tcpdump và trả lời trọn vẹn "gõ một URL".',
+      },
+      act: 'ops',
+      builds: [N.reliable],
+    },
+  ],
+  paths: [
+    {
+      id: 'full',
+      label: { en: 'Read it all', vi: 'Đọc hết series' },
+      order: Object.values(N),
+    },
+    {
+      id: 'interview',
+      label: { en: 'Senior backend interview sprint', vi: 'Ôn nhanh phỏng vấn Senior' },
+      who: {
+        en: 'Focus on the questions interviewers dig into most: DNS, TCP production limits, TLS, HTTP/2-3, and debugging.',
+        vi: 'Tập trung vào các phần hay bị hỏi sâu: DNS, giới hạn TCP, TLS, HTTP/2-3 và debug.',
+      },
+      order: [N.wire, N.dns, N.udpTcp, N.tcpProd, N.tls, N.http23, N.proxies, N.debug],
+    },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -2061,6 +2325,7 @@ export const SERIES: Record<string, Series> = {
   [backend.id]: backend,
   [stocksBasics.id]: stocksBasics,
   [softwareArchitecture.id]: softwareArchitecture,
+  [net.id]: net,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 

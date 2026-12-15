@@ -1,0 +1,327 @@
+---
+title: "DNS: how names become IP addresses"
+title_vi: "DNS: cách tên miền biến thành địa chỉ IP"
+description: "How DNS turns hostnames into IPs: recursive vs authoritative servers, A/AAAA/CNAME/MX/TXT records, TTL caching, UDP/TCP port 53, and outages."
+description_vi: "Cách DNS dịch tên miền thành IP: recursive và authoritative resolver, các bản ghi A/AAAA/CNAME/MX/TXT, cơ chế cache TTL, cổng 53 UDP/TCP và bài học sự cố."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "dns", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "RFC 1035: Domain Names — Implementation and Specification", author: "P. Mockapetris (IETF)", url: "https://www.rfc-editor.org/rfc/rfc1035" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net03Failure from '../../components/mdx/Net03Failure.astro';
+import Net03Names from '../../components/mdx/Net03Names.astro';
+import Net03Records from '../../components/mdx/Net03Records.astro';
+import Net03Recursion from '../../components/mdx/Net03Recursion.astro';
+import Net03TtlCache from '../../components/mdx/Net03TtlCache.astro';
+import Net03UdpTcp from '../../components/mdx/Net03UdpTcp.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Before your app can open a socket to `api.example.com`, it needs an IP address. **DNS (Domain Name System)**, defined in RFC 1035, is the distributed directory that turns names into IP addresses.
+
+## 1. Names vs addresses
+
+Humans remember `example.com`; routers only read numeric IP headers. Early networks kept a single flat file (`HOSTS.TXT`), which still survives locally as `/etc/hosts`.
+
+<Net03Names />
+
+The OS checks `/etc/hosts` before querying the network, which works for `127.0.0.1 localhost` or local overrides. Across millions of domains, copying one file to every host breaks immediately. DNS replaces it with a **hierarchical, delegated** tree where each owner manages its own zone.
+
+**The trap:** Leaving a stale override in `/etc/hosts` on a dev machine or container. That host routes to an old IP while every other machine resolves live DNS.
+
+> **Say it in an interview:** DNS replaced static host files with a hierarchical, delegated directory so domain owners can update IP mappings without redistributing a global file.
+
+## 2. Recursive vs authoritative resolvers
+
+Apps rarely contact a domain's nameserver directly. The OS **stub resolver** sends one query to a **recursive resolver** (your ISP or public resolver like `1.1.1.1` or `8.8.8.8`).
+
+<Net03Recursion />
+
+On a cache miss, the recursive resolver walks the tree with **iterative queries**:
+
+1. Ask a **Root** server (`.`) for the `.com` **TLD (Top-Level Domain)** servers.
+2. Ask the `.com` TLD server for `example.com`'s `NS` records.
+3. Ask `example.com`'s **authoritative nameserver**, which owns the zone and returns the IP.
+
+The recursive resolver caches the result and replies to the stub resolver. The stub asks once; the recursive resolver does the legwork.
+
+**The trap:** Confusing recursive resolvers with authoritative servers. Recursive resolvers fetch and cache answers for clients; authoritative servers hold source-of-truth records for their own zones.
+
+> **Say it in an interview:** A stub resolver sends one recursive query to a recursive resolver, which iteratively queries Root, TLD, and the authoritative nameserver on cache misses.
+
+## 3. Record types
+
+DNS stores typed records for different questions:
+
+- **`A` / `AAAA`:** Map a hostname to an IPv4 (32-bit) or IPv6 (128-bit) address.
+- **`CNAME`:** Aliases one hostname (`www.shop.vn`) to another (`edge.provider.net`), requiring a follow-up lookup for the target's `A`/`AAAA`.
+- **`NS`:** Names the authoritative nameservers for a zone.
+- **`MX`:** Names the mail servers for a domain, ordered by priority.
+- **`TXT`:** Stores arbitrary text (domain verification, SPF email rules).
+
+<Net03Records />
+
+Querying `example.com` with `dig` shows real `A` and `AAAA` records, remaining TTLs, and wire sizes:
+
+<TerminalOutput command="dig example.com A +noall +answer +stats && dig example.com AAAA +noall +answer +stats" label="dig · real measurement" caption="A returns two IPv4 addresses (72 bytes, 44 msec); AAAA returns two IPv6 addresses (96 bytes, 132 msec).">
+```text
+example.com.		101	IN	A	172.66.147.243
+example.com.		101	IN	A	104.20.23.154
+;; Query time: 44 msec
+;; MSG SIZE  rcvd: 72
+
+example.com.		29	IN	AAAA	2606:4700:10::6814:179a
+example.com.		29	IN	AAAA	2606:4700:10::ac42:93f3
+;; Query time: 132 msec
+;; MSG SIZE  rcvd: 96
+```
+</TerminalOutput>
+
+**The trap:** Putting a `CNAME` at the **zone apex** (`shop.vn`). RFC 1035 forbids `CNAME` from sharing a name with other records, and the apex must publish `NS` and `SOA` (breaking `MX` or resolution if violated). Use `A`/`AAAA` or provider flattening (`ALIAS`/`ANAME`) at the apex.
+
+> **Say it in an interview:** `A`/`AAAA` return IPs while `CNAME` aliases another name—and `CNAME` cannot sit at the zone apex because the apex must hold `NS` and `SOA`.
+
+## 4. TTL and caching
+
+Every record carries a **TTL (Time To Live)** in seconds (`101`s and `29`s above). Resolvers cache answers until TTL hits zero.
+
+<Net03TtlCache />
+
+Caches stack across browser, OS stub, and ISP/public resolvers. Updating the authoritative zone does not clear downstream caches: a `3600`s TTL keeps old IPs alive for up to an hour.
+
+Before an IP cutover, lower the TTL (e.g., `3600`s → `60`s) **at least one old TTL ahead of time** so every cache refreshes to `60`s before the IP changes.
+
+**The trap:** Lowering TTL five minutes before switching IPs. Caches holding the old `3600`s record will not see `60`s until their old timer expires.
+
+> **Say it in an interview:** DNS caches obey TTL across browser, OS, and recursive resolvers, so lower TTL at least one old-TTL window before migrating IPs.
+
+## 5. Why DNS uses UDP and when it switches to TCP
+
+Most lookups fit in one small packet, so RFC 1035 defaults to **UDP port 53**—one request, one reply, no connection setup overhead.
+
+<Net03UdpTcp />
+
+Classic RFC 1035 caps UDP responses at **512 bytes** (EDNS0 negotiates larger payloads, though oversized packets risk fragmentation near the path `MTU`). When many `TXT` or `A` records overflow UDP, the server sets the **TC (Truncated)** bit (`TC=1`), and the resolver immediately retries over **TCP port 53**.
+
+DNS also uses **TCP port 53** for **zone transfers (`AXFR`/`IXFR`)** between primary and secondary nameservers.
+
+**The trap:** Blocking TCP port 53 on a firewall while allowing UDP port 53. Small `A` lookups work, but large `TXT` or multi-IP responses fail silently when TCP fallback is blocked.
+
+> **Say it in an interview:** DNS uses UDP port 53 for single-packet speed and switches to TCP port 53 when `TC=1` signals truncation (>512 bytes classic limit) or for zone transfers.
+
+## 6. DNS as a failure point
+
+Because DNS runs before almost every connection, an authoritative outage makes healthy backends unreachable.
+
+<Net03Failure />
+
+On **October 21, 2016**, the **Mirai** IoT botnet hit **Dyn**'s authoritative nameservers on port 53 in three waves (~11:10 UTC) at **40–50× normal packet rates**. As lookups timed out and cached TTLs expired, recursive resolvers hammered Dyn with retries—a **retry storm** that took down Twitter, Netflix, Spotify, Reddit, GitHub, and Airbnb across North America and Europe.
+
+Internal routing mistakes can also isolate nameservers—see [our breakdown of the October 2021 BGP and DNS outage](/blog/backend-http-request-lifecycle/).
+
+**The trap:** Setting ultra-low TTLs (`5`s) everywhere "just in case." Tiny TTLs strip away cache protection during outages and turn minor hiccups into retry storms.
+
+> **Say it in an interview:** An authoritative outage plus recursive retry storms (like Dyn in 2016) makes healthy backends unreachable as soon as cached TTLs expire.
+
+## Remember this
+
+1. DNS replaces `/etc/hosts` with a hierarchical, delegated directory from names to IPs.
+2. Stub resolvers send one recursive query; recursive resolvers iteratively walk Root → TLD → Authoritative on misses.
+3. `A`/`AAAA` map to IPs, `CNAME` aliases a hostname, and `CNAME` cannot sit at the zone apex alongside `NS`/`SOA`.
+4. Browser, OS, and recursive caches obey `TTL`; lower `TTL` at least one old-TTL window before an IP cutover.
+5. DNS defaults to UDP port 53 and switches to TCP port 53 on `TC=1` truncation (>512 bytes classic) or zone transfers.
+6. Authoritative outages (Dyn Oct 2016) plus retry storms sever healthy backends once TTLs expire.
+
+## Asked in interviews
+
+<InterviewQ q="Walk through what happens when a client resolves api.example.com on a cold cache.">
+- Stub resolver checks `/etc/hosts` and local cache, then queries its recursive resolver.
+- Recursive resolver iteratively queries Root (`.`) → `.com` TLD → `example.com` authoritative NS for `A`/`AAAA`.
+- Recursive resolver caches the answer for `TTL` seconds and returns it to the client.
+</InterviewQ>
+
+<InterviewQ q="Why can't you place a CNAME record on a bare domain apex like example.com?">
+- RFC 1035 forbids `CNAME` from coexisting with any other record on the same name.
+- A zone apex must publish `NS` and `SOA` records, so `CNAME` breaks resolution.
+- Use `A`/`AAAA` or provider flattening (`ALIAS`/`ANAME`) at the apex.
+</InterviewQ>
+
+<InterviewQ q="How do you handle DNS TTL when migrating example.com to a new IP?">
+- Lower `TTL` (e.g., `3600`s → `60`s) at least one full old `TTL` window ahead of cutover.
+- Wait for existing caches to expire and pick up `60`s, then switch the `A`/`AAAA` IP.
+- Raise `TTL` back up once the new IP is verified.
+</InterviewQ>
+
+<InterviewQ q="Why does DNS run over UDP port 53, and when does it switch to TCP port 53?">
+- UDP avoids connection setup overhead for single-packet queries.
+- When responses exceed 512 bytes (classic) or EDNS0 size, `TC=1` triggers a TCP port 53 retry.
+- Zone transfers (`AXFR`/`IXFR`) also use TCP port 53.
+</InterviewQ>
+
+<InterviewQ q="Why can a short TTL make an authoritative DNS outage worse?">
+- Cached records shield users while authoritative servers are down.
+- Ultra-short TTLs expire immediately, forcing recursive resolvers to flood the struggling servers.
+- That retry storm amplifies port 53 load (as in Dyn 2016).
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Trước khi ứng dụng mở socket tới `api.example.com`, nó cần địa chỉ IP. **DNS (Domain Name System)** (RFC 1035) là danh bạ phân tán dịch tên miền sang IP.
+
+## 1. Tên miền và địa chỉ IP
+
+Con người nhớ `example.com`; router chỉ đọc IP dạng số. Mạng sơ khai dùng một file phẳng (`HOSTS.TXT`), nay vẫn còn trên từng máy là `/etc/hosts`.
+
+<Net03Names />
+
+OS kiểm tra `/etc/hosts` trước khi hỏi mạng, tiện cho `127.0.0.1 localhost` hay ghi đè cục bộ. Nhưng với hàng triệu tên miền, chép một file tới mọi máy là bất khả thi. DNS thay bằng cây **phân cấp và ủy quyền**, mỗi chủ sở hữu tự quản lý vùng (zone) của mình.
+
+**Cái bẫy:** Quên bản ghi ghi đè cũ trong `/etc/hosts` trên máy dev hoặc container, khiến máy đó âm thầm gọi vào IP cũ.
+
+> **Điểm cần nhớ khi phỏng vấn:** DNS replaced static host files with a hierarchical, delegated directory so domain owners can update IP mappings without redistributing a global file.
+
+## 2. Recursive resolver và authoritative resolver
+
+Ứng dụng hiếm khi hỏi thẳng nameserver của tên miền. **Stub resolver** của OS gửi một truy vấn tới **recursive resolver** (ISP hoặc `1.1.1.1`, `8.8.8.8`).
+
+<Net03Recursion />
+
+Khi trượt cache, recursive resolver tự đi dò bằng **truy vấn lặp (iterative queries)**:
+
+1. Hỏi **Root** (`.`) để lấy danh sách máy chủ **TLD (Top-Level Domain)** `.com`.
+2. Hỏi TLD `.com` để lấy bản ghi `NS` của `example.com`.
+3. Hỏi **authoritative nameserver** của `example.com` để nhận IP cuối cùng.
+
+Recursive resolver lưu cache rồi trả về cho stub resolver. Stub hỏi một lần; recursive resolver làm toàn bộ phần dò cây.
+
+**Cái bẫy:** Nhầm recursive resolver (đi hỏi hộ và cache) với authoritative server (giữ dữ liệu gốc của đúng zone mình quản lý).
+
+> **Điểm cần nhớ khi phỏng vấn:** A stub resolver sends one recursive query to a recursive resolver, which iteratively queries Root, TLD, and the authoritative nameserver on cache misses.
+
+## 3. Các loại bản ghi (record)
+
+DNS lưu các bản ghi theo loại:
+
+- **`A` / `AAAA`:** Ánh xạ tên sang IPv4 (32-bit) hoặc IPv6 (128-bit).
+- **`CNAME`:** Trỏ bí danh (`www.shop.vn`) sang tên khác (`edge.provider.net`), cần tra tiếp `A`/`AAAA` của tên đích.
+- **`NS`:** Chỉ định authoritative nameserver cho zone.
+- **`MX`:** Chỉ định máy chủ nhận email theo độ ưu tiên.
+- **`TXT`:** Chuỗi văn bản tự do (xác minh tên miền, quy tắc SPF).
+
+<Net03Records />
+
+Dùng `dig` tra `example.com` cho thấy `A`, `AAAA`, TTL còn lại và kích thước gói tin thật:
+
+<TerminalOutput command="dig example.com A +noall +answer +stats && dig example.com AAAA +noall +answer +stats" label="dig · đo thực tế" caption="Bản ghi A trả về hai IPv4 (72 byte, 44 msec); AAAA trả về hai IPv6 (96 byte, 132 msec).">
+```text
+example.com.		101	IN	A	172.66.147.243
+example.com.		101	IN	A	104.20.23.154
+;; Query time: 44 msec
+;; MSG SIZE  rcvd: 72
+
+example.com.		29	IN	AAAA	2606:4700:10::6814:179a
+example.com.		29	IN	AAAA	2606:4700:10::ac42:93f3
+;; Query time: 132 msec
+;; MSG SIZE  rcvd: 96
+```
+</TerminalOutput>
+
+**Cái bẫy:** Đặt `CNAME` ở **tên miền gốc (zone apex)** như `shop.vn`. RFC 1035 cấm `CNAME` đứng chung với bản ghi khác trên cùng tên, mà tên gốc bắt buộc có `NS` và `SOA` (sẽ làm hỏng `MX` hoặc hỏng phân giải). Hãy dùng `A`/`AAAA` hoặc `ALIAS`/`ANAME`.
+
+> **Điểm cần nhớ khi phỏng vấn:** `A`/`AAAA` return IPs while `CNAME` aliases another name—and `CNAME` cannot sit at the zone apex because the apex must hold `NS` and `SOA`.
+
+## 4. TTL và cơ chế cache
+
+Mỗi bản ghi mang **TTL (Time To Live)** tính bằng giây (`101`s và `29`s ở trên). Resolver lưu cache tới khi TTL về 0.
+
+<Net03TtlCache />
+
+Cache xếp chồng ở trình duyệt, OS stub và recursive resolver. Đổi zone gốc không xóa ngay cache phía dưới: TTL `3600`s giữ IP cũ tối đa một giờ.
+
+Trước khi đổi IP, hãy hạ TTL (ví dụ `3600`s → `60`s) **sớm ít nhất một chu kỳ TTL cũ** để mọi cache cập nhật mức `60`s trước giờ chuyển.
+
+**Cái bẫy:** Hạ TTL chỉ năm phút trước giờ chuyển IP; cache đang giữ `3600`s sẽ không thấy mức `60`s cho tới khi tự hết hạn.
+
+> **Điểm cần nhớ khi phỏng vấn:** DNS caches obey TTL across browser, OS, and recursive resolvers, so lower TTL at least one old-TTL window before migrating IPs.
+
+## 5. Vì sao DNS dùng UDP và khi nào chuyển sang TCP
+
+Đa số truy vấn vừa một gói nhỏ nên RFC 1035 mặc định dùng **UDP cổng 53**—một gói hỏi, một gói đáp, không tốn công thiết lập kết nối.
+
+<Net03UdpTcp />
+
+RFC 1035 cổ điển giới hạn gói UDP **512 byte** (EDNS0 cho phép lớn hơn nhưng dễ phân mảnh quanh `MTU`). Khi nhiều bản ghi `TXT`/`A` vượt ngưỡng UDP, server bật cờ **TC (Truncated)** (`TC=1`) để resolver hỏi lại qua **TCP cổng 53**.
+
+DNS cũng dùng **TCP cổng 53** cho **truyền zone (`AXFR`/`IXFR`)** giữa các nameserver.
+
+**Cái bẫy:** Mở UDP cổng 53 mà chặn TCP cổng 53 trên tường lửa. Truy vấn `A` nhỏ vẫn chạy, nhưng `TXT` dài hoặc nhiều IP bị lỗi âm thầm.
+
+> **Điểm cần nhớ khi phỏng vấn:** DNS uses UDP port 53 for single-packet speed and switches to TCP port 53 when `TC=1` signals truncation (>512 bytes classic limit) or for zone transfers.
+
+## 6. DNS như một điểm nghẽn và sự cố thực tế
+
+Vì DNS chạy trước hầu hết mọi kết nối, sập authoritative DNS khiến backend khỏe vẫn mất kết nối.
+
+<Net03Failure />
+
+Ngày **21/10/2016**, botnet IoT **Mirai** đánh vào authoritative nameserver của **Dyn** trên cổng 53 qua ba đợt (~11:10 UTC) với lưu lượng **gấp 40–50 lần bình thường**. Khi TTL hết hạn, recursive resolver dồn dập hỏi lại tạo thành **bão thử lại (retry storm)**, đánh sập Twitter, Netflix, Spotify, Reddit, GitHub và Airbnb tại Bắc Mỹ và châu Âu.
+
+Lỗi định tuyến nội bộ cũng có thể cô lập nameserver—xem [bài phân tích sự cố BGP và DNS tháng 10/2021](/blog/backend-http-request-lifecycle/).
+
+**Cái bẫy:** Đặt TTL siêu thấp (`5`s) ở mọi nơi để "phòng hờ". TTL quá nhỏ làm mất lớp đệm cache khi có sự cố và biến trục trặc nhỏ thành bão truy vấn.
+
+> **Điểm cần nhớ khi phỏng vấn:** An authoritative outage plus recursive retry storms (like Dyn in 2016) makes healthy backends unreachable as soon as cached TTLs expire.
+
+## Cần nhớ
+
+1. DNS thay `/etc/hosts` bằng danh bạ phân cấp, ủy quyền từ tên miền sang IP.
+2. Stub resolver hỏi một lần; recursive resolver hỏi lặp Root → TLD → Authoritative khi trượt cache.
+3. `A`/`AAAA` trỏ IP, `CNAME` trỏ bí danh, và không đặt `CNAME` ở zone apex chung với `NS`/`SOA`.
+4. Cache ở trình duyệt, OS và recursive đều theo `TTL`; hạ `TTL` sớm ít nhất một chu kỳ TTL cũ trước khi đổi IP.
+5. DNS mặc định dùng UDP cổng 53 và chuyển sang TCP cổng 53 khi `TC=1` (>512 byte cổ điển) hoặc truyền zone.
+6. Sự cố authoritative (Dyn 10/2016) cộng bão thử lại làm backend khỏe mất kết nối khi TTL hết hạn.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Mô tả quá trình phân giải api.example.com khi mọi cache đều trống.">
+- Stub resolver kiểm tra `/etc/hosts` và cache cục bộ, rồi hỏi recursive resolver.
+- Recursive resolver hỏi lặp Root (`.`) → TLD `.com` → authoritative NS của `example.com` lấy `A`/`AAAA`.
+- Recursive resolver cache kết quả trong `TTL` giây và trả về cho client.
+</InterviewQ>
+
+<InterviewQ q="Vì sao không được đặt bản ghi CNAME ở tên miền gốc như example.com?">
+- RFC 1035 cấm `CNAME` đứng chung với bản ghi khác trên cùng một tên.
+- Zone apex bắt buộc phải có `NS` và `SOA`, nên `CNAME` làm hỏng phân giải.
+- Hãy dùng `A`/`AAAA` hoặc `ALIAS`/`ANAME` ở tên miền gốc.
+</InterviewQ>
+
+<InterviewQ q="Xử lý DNS TTL thế nào khi chuyển example.com sang IP mới?">
+- Hạ `TTL` (ví dụ `3600`s → `60`s) sớm ít nhất một chu kỳ `TTL` cũ trước giờ chuyển.
+- Chờ cache cũ hết hạn để nhận mức `60`s, rồi mới đổi IP trong `A`/`AAAA`.
+- Tăng `TTL` trở lại sau khi IP mới chạy ổn định.
+</InterviewQ>
+
+<InterviewQ q="Vì sao DNS dùng UDP cổng 53, và khi nào chuyển sang TCP cổng 53?">
+- UDP tránh chi phí thiết lập kết nối cho các truy vấn một gói nhỏ.
+- Khi phản hồi vượt 512 byte (cổ điển) hoặc ngưỡng EDNS0, cờ `TC=1` buộc resolver hỏi lại qua TCP cổng 53.
+- Truyền zone (`AXFR`/`IXFR`) cũng dùng TCP cổng 53.
+</InterviewQ>
+
+<InterviewQ q="Vì sao TTL quá ngắn có thể làm sự cố authoritative DNS nặng hơn?">
+- Cache giúp che chắn cho người dùng khi authoritative server gặp sự cố.
+- TTL quá ngắn hết hạn ngay lập tức, ép recursive resolver dồn truy vấn vào server đang quá tải.
+- Bão thử lại này khuếch đại lưu lượng cổng 53 (như sự cố Dyn 2016).
+</InterviewQ>
+
+</Vi>
