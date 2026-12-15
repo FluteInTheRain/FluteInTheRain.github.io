@@ -10,8 +10,8 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
   - Rebase nhánh `feat/network-series` lên `main` mới nhất; cập nhật spec (`docs/superpowers/specs/2026-12-14-network-series-design.md`) và plan (`docs/superpowers/plans/2026-12-14-network-series.md`) theo quyết định mới của Khang.
   - Thêm `scripts/net/ladder.ts` + `scripts/net/ladder.test.ts` (7 test kiểm sổ khái niệm 14 bài và đối xứng EN/VI + khuôn 2 mục cuối bài), khung series `net` 14 phần trong `src/data/series.ts`, và ghi chú nguồn kiểm chứng ở `docs/superpowers/notes/net-cases.md`.
   - Viết bài mẫu số 1 `net-what-the-network-is-for-a-programmer` (`draft: true`, 6 mục, 6 hình SVG `Net01*`, output thật chạy bằng Go 1.27.1 `net.Listen`/`net.Dial`, case thật Cloudflare 2022 về cạn ephemeral port, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`).
-  - Tạo quiz 5 bộ / 25 câu (`src/data/quiz/net-what-the-network-is-for-a-programmer/`, 5 bối cảnh riêng + 5 hình `NetQ01Set1`..`5`), đăng ký `domain: 'interview'`, `QUIZ_MATRIX: 'v2'`, `QUIZ_APPLIED: 2` trong `src/data/quiz/domains.ts`.
-- **Ai quyết:** Khang chốt dùng **Go** cho code mẫu (thay Python), khối cuối bài **2 mục** (`Remember this` + `Asked in interviews`, bỏ `Check yourself`), quiz domain **`interview`**, và làm **riêng bài 1** trước để duyệt.
+  - Tạo quiz 5 bộ / 25 câu (`src/data/quiz/net-what-the-network-is-for-a-programmer/`, gồm **1 bộ hỏi thẳng kiến thức bắt buộc nắm** ở `set-01` + **4 bộ tình huống ngoài bài** ở `set-02`..`05` kèm 4 sơ đồ `NetQ01Set2`..`5`), đăng ký `domain: 'interview'`, `QUIZ_MATRIX: 'v2'`, `QUIZ_APPLIED: 2` trong `src/data/quiz/domains.ts`.
+- **Ai quyết:** Khang chốt dùng **Go** cho code mẫu (thay Python), khối cuối bài **2 mục** (`Remember this` + `Asked in interviews`, bỏ `Check yourself`), quiz domain **`interview`** (1 bộ hỏi thẳng kiến thức bắt buộc + 4 bộ tình huống), và làm **riêng bài 1** trước để duyệt.
 - **Chưa chốt:** chờ Khang xem bài 1 và quiz trên local dev server trước khi viết tiếp các bài 2–14; chưa chụp/xem bằng mắt các hình `Net01*` và `NetQ01Set*` ở 360px và dark mode.
 
 ## 2026-12-15 — Backend với Go và Gin: đợt 1 (bài 2–4, chưa lên site)
