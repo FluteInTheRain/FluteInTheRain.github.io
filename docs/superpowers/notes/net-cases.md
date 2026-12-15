@@ -88,5 +88,43 @@ Verified primary write-ups and specifications for the 14-post `net-*` series. Ca
   - **URL:** `https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS` (verified HTTP 200)
   - **Fact used in Post 7:** Explains Same-Origin Policy, `Access-Control-Allow-Origin`, and `OPTIONS` preflight requests for non-simple requests (e.g., `Content-Type: application/json` or custom headers).
 
-## Candidates for Posts 8–14 (verify before writing each post)
-- **Post 7–14:** HTTP/2 Rapid Reset (CVE-2023-44487), TLS certificate expiration outages (e.g., Let's Encrypt DST Root CA X3), GitHub/Cloudflare retry-storm postmortems.
+## Verified for Post 8 (`net-tls-and-https`)
+
+- **Let's Encrypt DST Root CA X3 expiration (September 30, 2021)**
+  - **Title:** DST Root CA X3 Expiration (September 2021)
+  - **Author:** Let's Encrypt (Jacob Hoffman-Andrews et al.)
+  - **URL:** `https://letsencrypt.org/docs/dst-root-ca-x3-expiration-september-2021/` (verified HTTP 200)
+  - **Fact used in Post 8:** The cross-sign from DST Root CA X3 expired on 2021-09-30 14:01:15 GMT; clients that only trusted that root (Android < 7.1.1 without updates, OpenSSL 1.0.x with its chain-verification quirk) started failing on otherwise-valid certificates, while an extended cross-sign kept old Android working past the root's own expiry. Trust = a chain from the leaf to a root inside the client's own store; when that root expires, valid certificates become unverifiable. (Also usable: OpenSSL 1.0.2 always preferred the expired untrusted path — `https://openssl.org/blog/blog/2021/09/13/LetsEncryptRootCertExpire/`, verified HTTP 200.)
+- **RFC 8446 (The Transport Layer Security (TLS) Protocol Version 1.3)** — `https://www.rfc-editor.org/rfc/rfc8446` (verified, 301 → info page, HTTP 200). One-RTT handshake, 0-RTT early data.
+- **RFC 6066 (TLS Extensions: Extension Definitions)** — `https://www.rfc-editor.org/rfc/rfc6066` (verified HTTP 200). SNI in the ClientHello.
+- **Real local measurements (2026-12-15):**
+  - `openssl s_client -connect example.com:443 -servername example.com` → chain of 4: leaf `CN=example.com` ← `Cloudflare TLS Issuing ECC CA 3` ← `SSL.com TLS Transit ECC CA R2` ← `SSL.com TLS ECC Root CA 2022` cross-signed by `AAA Certificate Services` (Comodo); negotiated `New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384`, `Verification: OK`.
+  - `curl -w` on `https://example.com/`: `dns=0.0028s connect=0.0588s tls=0.1487s ttfb=0.3019s` — the TLS exchange added ~90 ms after the TCP connect (about one extra round trip).
+
+## Verified for Post 9 (`net-http-2-http-3-quic`)
+
+- **HTTP/2 Rapid Reset (CVE-2023-44487, disclosed 2023-10-10)**
+  - **Title:** HTTP/2 Rapid Reset: deconstructing the record-breaking attack
+  - **Author:** Lucas Pardue, Julien Desgats (Cloudflare)
+  - **URL:** `https://blog.cloudflare.com/technical-breakdown-http2-rapid-reset-ddos-attack/` (verified HTTP 200)
+  - **Facts used in Post 9:** A ~20,000-machine botnet peaked just above **201 million requests per second** (~3× the previous record) by sending `HEADERS` then immediately `RST_STREAM` on each stream: a canceled stream no longer counts toward `SETTINGS_MAX_CONCURRENT_STREAMS`, so one connection churns requests unbounded — the concurrency limit alone cannot stop it. Default concurrency is effectively unlimited (spec recommends ≥ 100; clients don't wait for SETTINGS and assume 100). Impacts: Cloudflare's TLS-decryption proxy saturated the pipe to its business-logic proxy → bare `502 Bad Gateway` (~1% of requests impacted in the first wave, brief peaks ~12% on Aug 29); HTTP/1.x was immune (no multiplexing), HTTP/3 likely vulnerable too. Mitigation: count client-sent `RST_STREAM` frames per connection and close abusive ones (GOAWAY).
+- **RFC 9113 (HTTP/2), RFC 9114 (HTTP/3), RFC 9000 (QUIC)** — `https://www.rfc-editor.org/rfc/rfc9113`, `.../rfc9114`, `.../rfc9000` (all verified, 301 → info page, HTTP 200).
+- **Real local measurements (2026-12-15):**
+  - `curl -w` on `https://example.com/` reports `http_version=2`.
+  - `curl -sI https://www.cloudflare.com/` → `HTTP/2 103` Early Hints then `HTTP/2 200`, plus `alt-svc: h3=":443"; ma=86400` advertising HTTP/3 on the same origin.
+
+## Verified for Post 10 (`net-proxies-and-load-balancers`)
+
+- **Cloudflare regex/WAF global outage (July 2, 2019)**
+  - **Title:** Details of the Cloudflare outage on July 2, 2019
+  - **Author:** John Graham-Cumming (Cloudflare CTO)
+  - **URL:** `https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/` (verified HTTP 200)
+  - **Facts used in Post 10:** One WAF managed-rule regex (core `.*.*=.*`, catastrophic backtracking: 20 `x`'s → 555 steps, a failing non-match → 4,067 steps) deployed globally in seconds (Quicksilver config distribution p99 = 2.29 s) exhausted CPU on every HTTP/HTTPS core worldwide: **27-minute global outage** of proxying, CDN and WAF; visitors saw **502** from frontline web servers that could still answer but couldn't reach the WAF/worker processes; a `global terminate` of the WAF at 14:07 UTC, traffic normal by 14:09. Lesson: everything placed in front of the origin is on the critical path, and emergency tooling must not depend on the system it rescues (Cloudflare's own dashboard and API sat behind the same edge, so engineers couldn't get in).
+- **Rapid Reset proxy-chain 502s (2023, links to Post 9):** the 502s came from the TLS-termination proxy failing to reach its upstream business-logic proxy when request throughput exceeded pipe capacity — L7 proxy chain behavior under load.
+- **Real local measurements (2026-12-15):**
+  - `curl -sI https://www.cloudflare.com/` → `server: cloudflare`, `cf-ray: a6a397f8bf40db41-**SIN**`; seconds later `curl -sI https://blog.cloudflare.com/` → `cf-ray: a6a397f9fe3f84f1-**HKG**` — two different anycast PoPs (Singapore, Hong Kong) answered from the same machine.
+  - `dig +short www.cloudflare.com A` → `104.16.123.96`, `104.16.124.96`.
+  - `curl -sI https://blog.cloudflare.com/` → `cf-cache-status: UPDATING`, `age: 303` on the edge cache.
+
+## Candidates for Posts 11–14 (verify before writing each post)
+- **Post 11–14:** GitHub/Cloudflare retry-storm postmortems; AWS us-east-1 DNS outage (October 2025); 2012 Linux leap-second incidents; the October 2021 Facebook outage (link to `/blog/backend-http-request-lifecycle/` instead of retelling).
