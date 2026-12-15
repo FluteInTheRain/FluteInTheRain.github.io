@@ -28,11 +28,11 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-A handler that works on day one can still be a bad place to put your product. This post climbs from a single fat handler to three small layers, and each step answers a problem the step before it created. The thread through all of it is one sentence: **a handler should only translate HTTP**.
+A handler that works on day one can still be a bad place to put your product. This post climbs from one fat handler to three small layers, each step answering a problem the last one created. The thread is one sentence: **a handler should only translate HTTP**.
 
 ## 1. A handler only translates HTTP
 
-Here is the first version most people write. Closing a case means: find it, check a rule, change it, store it, answer. All five jobs sit in one function.
+Closing a case means: find it, check a rule, change it, store it, answer. The first version most people write puts all five jobs in one function.
 
 ```go
 func fatClose(c *gin.Context) {
@@ -51,17 +51,15 @@ func fatClose(c *gin.Context) {
 }
 ```
 
-It works. The demo service runs it next to the layered version, and both answer with the same 409 (the rule: a case closes only with a detective). This is the fat one:
+It works: the demo service runs it next to the layered version, and both answer 409 (a case closes only with a detective):
 
-<TerminalOutput command="curl -s -X POST localhost:4326/fat/cases/c-1/close -w ' -> %{http_code}\n'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="The fat handler passes its own check. Nothing in the output shows where the rule is checked, because it is checked inside the one function that does everything.">
+<TerminalOutput command="curl -s -X POST localhost:4326/fat/cases/c-1/close -w ' -> %{http_code}\n'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Nothing in the output shows where the rule is checked: it is inside the one function that does everything.">
 ```text
 {"status":409,"title":"a case needs a detective before it can close"} -> 409
 ```
 </TerminalOutput>
 
-The trouble starts with the first change that is not an endpoint. A nightly job needs to close cases too, so it copies the rule or forgets it. Checking the rule needs an HTTP request. Swapping the map for a database means editing the function that holds the rule. Fowler's catalogue entry on the service layer names the disease in one line: "Encoding the logic of the interactions separately in each interface causes a lot of duplication." Here is one interface so far; the duplication is waiting.
-
-The map is also shared by every request goroutine with no lock, so a data race hides in it too. A function with five jobs has five ways to be wrong.
+The trouble starts with the first change that is not an endpoint. A nightly job must close cases too, so it copies the rule or forgets it. Testing the rule needs an HTTP request. Swapping the map for a database means editing the function that holds the rule. Fowler's entry on the service layer names the disease: "Encoding the logic of the interactions separately in each interface causes a lot of duplication."
 
 <BeG04Fat />
 
@@ -69,21 +67,21 @@ The map is also shared by every request goroutine with no lock, so a data race h
 
 ## 2. Three layers, one job each
 
-Give each job a home and the handler gets small. Three layers, and each one has a single reason to change.
+Give each job a home and the handler gets small. Each layer has a single reason to change.
 
-- The **handler** translates: it reads the path, the body and the query, calls the layer below with plain Go values, and turns the answer into a status code and JSON.
+- The **handler** translates: it reads the request, calls the layer below with plain Go values, and turns the answer into a status code and JSON.
 - The **service layer** holds the rules of the product: a case closes only with a detective on it; only an open case can be assigned. It knows nothing about HTTP.
-- The **repository** hides storage: add, get, save. Today a map; tomorrow something else, and nobody above notices.
+- The **repository** hides storage: add, get, save. Today a map; tomorrow something else.
 
 <BeG04Layers />
 
-The calls go one way, downward. The handler calls the service, the service calls the repository. The repository never calls the service, and the service never imports Gin or `net/http`. You can check this in the file itself: `service.go` has no imports at all.
+Calls go one way, downward: handler to service to repository. The repository never calls the service, and the service never imports Gin or `net/http`; `service.go` has no imports at all.
 
 > **Say it in an interview:** Handler translates HTTP, service holds the business rules, repository hides storage; calls go down only, and the service imports no web framework.
 
 ## 3. The seam is an interface
 
-The service needs a repository, but it should not care which one. So the service describes what it needs, in its own words, as an interface:
+The service needs a repository but not a particular one, so it describes what it needs, in its own words, as an interface:
 
 ```go
 // CaseRepository is the seam: the service says what it needs from storage, in its own words.
@@ -94,9 +92,7 @@ type CaseRepository interface {
 }
 ```
 
-That small interface is the **seam**: a place where one piece can be replaced by another without touching the code on either side of it. `memoryRepo` never mentions `CaseRepository`. It simply has the three methods, and Go interfaces are satisfied by shape, so it fits. The Go wiki's code review comments say where it belongs: "Go interfaces generally belong in the package that uses values of the interface type, not the package that implements those types." The service owns the idea of "what I need from storage", so the interface lives with the service.
-
-Keep seams small: three methods are easy to replace later. The handler has a seam too, to the service below it, with only the four methods it calls:
+That small interface is the **seam**: a place where one piece can be replaced by another without touching the code on either side. `memoryRepo` never mentions `CaseRepository`; it just has the three methods, and Go interfaces are satisfied by shape. The Go wiki's code review comments say where the interface belongs: "Go interfaces generally belong in the package that uses values of the interface type, not the package that implements those types." The service owns the idea of "what I need from storage", so the interface lives with the service, and is easy to replace later. The handler has a seam too, with only the four methods it calls:
 
 ```go
 // caseService is what the handler needs from the layer below, nothing more.
@@ -108,15 +104,15 @@ type caseService interface {
 }
 ```
 
-It has one implementation here and is kept only to show a seam declared by its user.
+It has one implementation here, kept only to show a seam declared by its user.
 
 <BeG04Seam />
 
-> **Say it in an interview:** An interface at the seam is declared by the code that uses it and kept small, so any type with those methods fits and either side can change without the other noticing.
+> **Say it in an interview:** The seam is declared by the code that uses it and kept small, so storage can change without the service noticing.
 
 ## 4. Constructor injection: main wires the pieces
 
-Who creates the repository? Not the service: if it called `newMemoryRepo()` itself, the choice would be hard-coded and the seam decorative. Instead it receives the repository as an argument:
+Who creates the repository? Not the service: calling `newMemoryRepo()` itself would hard-code the choice and make the seam decorative. It receives the repository as an argument:
 
 ```go
 // CaseService holds the rules of the product. It imports no Gin and no net/http.
@@ -129,7 +125,7 @@ func NewCaseService(repo CaseRepository) *CaseService {
 }
 ```
 
-This is **constructor injection**, the plain form of dependency injection: a piece declares what it needs as constructor parameters, and someone else supplies it. No framework, just a function call. That someone is `main`, the only place that knows which concrete piece sits under which:
+This is **constructor injection**: a piece declares what it needs as constructor parameters and someone else supplies it. No framework, just a function call. That someone is `main`, the only place that knows which concrete piece sits under which:
 
 ```go
 	// Wiring: the only place that knows which concrete piece sits under which.
@@ -138,15 +134,15 @@ This is **constructor injection**, the plain form of dependency injection: a pie
 	handler := NewCaseHandler(svc)
 ```
 
-Read it as a build order: storage, then the service on top of it, then the handler. There is one of each for the whole process, shared by all requests, which is why the repository guards its map with a lock. Swapping storage later changes one line here and nothing else. Post 5 uses exactly this to put a stand-in under the service.
+It is a build order: storage, service, handler. One of each serves all requests, so the repository guards its map with a lock. Swapping storage changes one line here; post 5 uses this to put a stand-in under the service.
 
 <BeG04Wiring />
 
-> **Say it in an interview:** With constructor injection each piece receives its dependencies as arguments and `main` builds the graph, so a different implementation is a one-line change and nothing is hard-coded inside.
+> **Say it in an interview:** Each piece receives its dependencies as arguments and `main` builds the graph, so swapping an implementation is a one-line change.
 
 ## 5. Where each rule lives
 
-With three layers you can ask of any rule: which layer owns it? A useful test is to ask who would change it.
+For any rule, ask which layer owns it. A useful test is who would change it.
 
 | The rule | Who asks for the change | Lives in |
 |---|---|---|
@@ -155,7 +151,7 @@ With three layers you can ask of any rule: which layer owns it? A useful test is
 | Case ids look like `c-1`, `c-2` | the storage design | repository |
 | "Rule broken" becomes status 409 | the API contract | handler (`reply`) |
 
-The business rule is the one to protect. It reads like the sentence the product owner said:
+The business rule is the one to protect; it reads like the product owner's sentence:
 
 ```go
 // Close ends a case. Rule: a case closes only with a detective on it.
@@ -169,9 +165,9 @@ func (s *CaseService) Close(id string) (Case, error) {
 	}
 ```
 
-Run the whole flow. The 400 comes from the handler's binding, before the service is called. The 409s come from the service's rules. The 404 comes from the repository, which knows whether an id exists:
+Run the whole flow. The 400 comes from the handler's binding, before the service is called; the 409s from the service's rules; the 404 from the repository, which knows whether an id exists:
 
-<TerminalOutput command="go run ./p04_layers, then one curl per line" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Each failure has a different owner: a rule refusing (409 twice), a missing case (404), a bad body (400). -w prints the status code after the body.">
+<TerminalOutput command="go run ./p04_layers, then one curl per line" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Each failure has a different owner: a rule (409 twice), a missing case (404), a bad body (400).">
 ```text
 $ curl -s -w ' -> %{http_code}\n' -X POST localhost:4326/cases -H 'Content-Type: application/json' -d '{"title":"The missing gnome"}'
 {"id":"c-1","title":"The missing gnome","status":"open"} -> 201
@@ -194,7 +190,7 @@ $ curl -s -w ' -> %{http_code}\n' -X POST localhost:4326/cases -H 'Content-Type:
 
 ## 6. Errors travel up, calls travel down
 
-The service cannot write a 409, because it has no idea HTTP exists. So how does the client learn that a rule was broken? The lower layers return **sentinel errors**: named values that say what happened in the product's words.
+The service cannot write a 409, because it has no idea HTTP exists. So the lower layers return **sentinel errors**: named values that say what happened in the product's words.
 
 ```go
 var (
@@ -204,7 +200,7 @@ var (
 )
 ```
 
-Each layer returns them and the next one up passes them along. Only the handler turns them into status codes, and it does that in one place:
+Each layer passes them up. Only the handler turns them into status codes, in one place:
 
 ```go
 // reply is the one place where a service error becomes an HTTP status.
@@ -222,77 +218,75 @@ func reply(c *gin.Context, okStatus int, body Case, err error) {
 }
 ```
 
-`errors.Is` matches an error even when a layer in between wrapped it with extra context, so a repository can say `fmt.Errorf("load case: %w", ErrNotFound)` and the handler still answers 404. Anything it does not recognise becomes a 500 with a generic body, never the raw error text.
+A layer in between may add context to an error (`fmt.Errorf("load case: %w", ErrNotFound)`) and the handler still recognises it and answers 404. Anything unrecognised becomes a 500 with a generic body, never the raw error text.
 
 <BeG04Walk />
 
-> **Say it in an interview:** Calls go down through the layers and errors come back up as sentinel errors; only the handler maps them to status codes, using `errors.Is`, and unknown errors become a generic 500.
+> **Say it in an interview:** Calls go down through the layers and errors come back up as named errors; only the handler maps them to status codes, in one place, and unknown errors become a generic 500.
 
 ## 7. When the split is too much
 
-Layers are a cost, not a goal. Each one adds a file, a type and a call that may only pass arguments along. Look at `Get` in the service: it just forwards. That is fine because the layer exists for the rules next to it.
+Layers are a cost, not a goal: each adds a file, a type and a call that may only forward arguments. `Get` in the service just forwards, which is fine because the layer exists for the rules next to it. Four smells:
 
-Four smells to watch for:
-
-- **A service that only forwards.** If no rule ever lived in it, the layer is ceremony.
-- **HTTP in the service.** A `*gin.Context` in a service method means the arrow went the wrong way, and the nightly job cannot use it.
-- **A repository that decides.** A product rule inside storage code is a rule in the wrong home.
-- **An interface for everything.** Add one where a second implementation is plausible; otherwise it is noise.
+- **A service that only forwards.** With no rule in it, the layer is ceremony.
+- **HTTP in the service.** A `*gin.Context` in a service method means the arrow went the wrong way; the nightly job cannot call it.
+- **A repository that decides.** A product rule in storage code is in the wrong home.
+- **An interface for everything.** Add one only where a second implementation is plausible.
 
 > **Say it in an interview:** Layers are worth their cost when each one has a job; a service that only forwards, HTTP types inside the service and a repository that enforces product rules are the signs to simplify.
 
 ## Remember this
 
-1. A handler should only translate HTTP: read the request, call down, write the response.
+1. A handler only translates HTTP: read the request, call down, write the response.
 2. The service layer holds the product's rules and imports no web framework.
-3. The repository hides storage behind a few methods; today a map, later something else.
-4. The seam is a small interface declared by the code that uses it; any type with the methods fits.
-5. Constructor injection: a piece takes its dependencies as arguments and `main` builds the graph.
-6. Calls go down, errors come back up as sentinel errors, and only the handler maps them to status codes with `errors.Is`.
-7. To place a rule, ask who would change it: the API contract, the product or the storage design.
-8. A layer with no job of its own is ceremony; add one when a rule or a second caller appears.
+3. The repository hides storage behind a few methods.
+4. The seam is a small interface declared by the code that uses it.
+5. A piece takes its dependencies as arguments and `main` builds the graph.
+6. Calls go down, errors come back up as named errors, and only the handler maps them to status codes.
+7. To place a rule, ask who would change it: the API contract, the product or the storage.
+8. A layer with no job of its own is ceremony.
 
 ## Asked in interviews
 
 <InterviewQ q="Why not put the business logic in the handler?">
-- The handler is tied to HTTP: a second caller such as a job or a command cannot reuse the rule, and checking it needs a request.
-- Rules, parsing and storage change for different reasons, so one function that holds all three breaks for all three.
+- The handler is tied to HTTP: a job or a command cannot reuse the rule, and testing it needs a request.
+- Rules, parsing and storage change for different reasons, so one function holding all three breaks for all three.
 - Say the split: handler translates, service decides, repository stores.
 </InterviewQ>
 
 <InterviewQ q="What is a repository, and why put an interface in front of it?">
-- A repository hides how data is stored behind methods such as `Get` and `Save`, in the product's words.
+- A repository hides how data is stored behind methods such as `Get` and `Save`.
 - The interface is the seam: the service depends on three methods, not on a map or a database.
-- Say that the interface is declared where it is used and kept small.
+- Say that it is declared by the service, in its own words, and kept small.
 </InterviewQ>
 
-<InterviewQ q="How do you wire dependencies in Go without a framework?">
-- Constructors take what they need as parameters: `NewCaseService(repo)`.
-- `main` creates the pieces in order, storage, service, handler, and passes each one up.
-- Mention that nothing inside builds its own dependencies, so replacing one is a one-line change.
+<InterviewQ q="How do you keep the service independent of the storage, and who decides which storage is used?">
+- The service receives its repository as a constructor argument instead of building it: `NewCaseService(repo)`.
+- `main` creates the pieces in order, storage, service, handler, and is the only place that knows the concrete choice.
+- Mention that replacing storage is then a one-line change.
 </InterviewQ>
 
 <InterviewQ q="The service returns an error. How does the client get the right status code?">
 - The service returns sentinel errors such as `ErrNotFound`; it never writes HTTP.
-- The handler maps them in one place with `errors.Is`: not found to 404, rule broken to 409.
+- The handler maps them in one place: not found to 404, rule broken to 409.
 - Unknown errors become a generic 500, never the raw error text.
 </InterviewQ>
 
 <InterviewQ q="Where would you put the rule that a case needs a detective before closing?">
-- In the service, because it is a product rule that every caller must obey.
-- Not in the handler (other callers skip it) and not in the repository (storage should not decide).
-- Add how the handler learns about it: `ErrNeedsDetective` mapped to 409.
+- In the service: it is a product rule every caller must obey.
+- Not in the handler (other callers skip it) or the repository (storage should not decide).
+- Add that `ErrNeedsDetective` reaches the client as a 409.
 </InterviewQ>
 
 </En>
 
 <Vi>
 
-Một handler chạy được ngày đầu vẫn có thể là chỗ tồi để đặt sản phẩm của bạn. Bài này đi từ một handler béo lên ba tầng nhỏ, và mỗi bước giải quyết một vấn đề mà bước trước tạo ra. Sợi chỉ xuyên suốt là một câu: **handler chỉ nên dịch HTTP**.
+Một handler chạy được ngày đầu vẫn có thể là chỗ tồi để đặt sản phẩm của bạn. Bài này đi từ một handler béo lên ba tầng nhỏ, mỗi bước giải quyết vấn đề bước trước tạo ra. Sợi chỉ xuyên suốt là một câu: **handler chỉ nên dịch HTTP**.
 
 ## 1. Handler chỉ dịch HTTP
 
-Đây là phiên bản đầu tiên hầu hết mọi người viết. Đóng một case nghĩa là: tìm nó, kiểm tra một quy tắc, sửa nó, lưu nó, trả lời. Cả năm việc nằm trong một hàm.
+Đóng một case nghĩa là: tìm nó, kiểm tra một quy tắc, sửa nó, lưu nó, trả lời. Phiên bản đầu hầu hết mọi người viết dồn cả năm việc vào một hàm.
 
 ```go
 func fatClose(c *gin.Context) {
@@ -311,17 +305,15 @@ func fatClose(c *gin.Context) {
 }
 ```
 
-Nó chạy được. Service demo chạy nó cạnh bản chia tầng, và cả hai trả cùng một mã 409 (quy tắc: một case chỉ đóng được khi có thám tử). Đây là bản béo:
+Nó chạy được: service demo chạy nó cạnh bản chia tầng, và cả hai trả 409 (case chỉ đóng được khi có thám tử):
 
-<TerminalOutput command="curl -s -X POST localhost:4326/fat/cases/c-1/close -w ' -> %{http_code}\n'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Handler béo vượt qua phép thử của chính nó. Output không cho thấy quy tắc được kiểm tra ở đâu, vì nó nằm trong cái hàm duy nhất làm mọi việc.">
+<TerminalOutput command="curl -s -X POST localhost:4326/fat/cases/c-1/close -w ' -> %{http_code}\n'" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Output không cho thấy quy tắc được kiểm tra ở đâu: nó nằm trong cái hàm duy nhất làm mọi việc.">
 ```text
 {"status":409,"title":"a case needs a detective before it can close"} -> 409
 ```
 </TerminalOutput>
 
-Rắc rối bắt đầu ở thay đổi đầu tiên không phải là một endpoint. Một job chạy hằng đêm cũng cần đóng case, nên nó chép lại quy tắc hoặc quên mất. Muốn kiểm tra quy tắc phải gửi một request HTTP. Muốn đổi cái map thành database phải sửa đúng hàm đang giữ quy tắc. Mục Service Layer trong danh mục của Fowler gọi tên căn bệnh này trong một câu: "Encoding the logic of the interactions separately in each interface causes a lot of duplication." Ở đây mới có một interface, và sự trùng lặp đã chực sẵn.
-
-Cái map còn bị mọi goroutine của request dùng chung mà không có lock, nên một data race cũng nằm sẵn đó. Một hàm có năm việc thì có năm cách để sai.
+Rắc rối bắt đầu ở thay đổi đầu tiên không phải là một endpoint. Một job hằng đêm cũng phải đóng case, nên nó chép lại quy tắc hoặc quên mất. Muốn thử quy tắc phải gửi một request HTTP. Muốn đổi cái map thành database phải sửa đúng hàm đang giữ quy tắc. Mục Service Layer của Fowler gọi tên căn bệnh này: "Encoding the logic of the interactions separately in each interface causes a lot of duplication."
 
 <BeG04Fat />
 
@@ -329,21 +321,21 @@ Cái map còn bị mọi goroutine của request dùng chung mà không có lock
 
 ## 2. Ba tầng, mỗi tầng một việc
 
-Cho mỗi việc một chỗ ở thì handler nhỏ lại. Ba tầng, mỗi tầng chỉ có một lý do để thay đổi.
+Cho mỗi việc một chỗ ở thì handler nhỏ lại. Mỗi tầng chỉ có một lý do để thay đổi.
 
-- **Handler** dịch: nó đọc đường dẫn, body và query, gọi tầng dưới bằng các giá trị Go thuần, rồi biến câu trả lời thành status code và JSON.
+- **Handler** dịch: nó đọc request, gọi tầng dưới bằng các giá trị Go thuần, rồi biến câu trả lời thành status code và JSON.
 - **Service layer** giữ quy tắc của sản phẩm: case chỉ đóng được khi có thám tử; chỉ case đang mở mới giao được. Nó không biết gì về HTTP.
-- **Repository** giấu việc lưu trữ: thêm, lấy, lưu. Hôm nay là một cái map; mai là thứ khác, và không ai ở trên hay biết.
+- **Repository** giấu việc lưu trữ: thêm, lấy, lưu. Hôm nay là một cái map; mai là thứ khác.
 
 <BeG04Layers />
 
-Lời gọi đi một chiều, xuống dưới. Handler gọi service, service gọi repository. Repository không bao giờ gọi ngược service, và service không bao giờ import Gin hay `net/http`. Bạn kiểm tra được ngay trong file: `service.go` không import gì cả.
+Lời gọi đi một chiều, xuống dưới: handler gọi service, service gọi repository. Repository không bao giờ gọi ngược service, và service không bao giờ import Gin hay `net/http`; `service.go` không import gì cả.
 
 > **Điểm cần nhớ khi phỏng vấn:** Handler translates HTTP, service holds the business rules, repository hides storage; calls go down only, and the service imports no web framework.
 
 ## 3. Đường nối là một interface
 
-Service cần một repository, nhưng không nên quan tâm đó là cái nào. Vì vậy service mô tả thứ nó cần, bằng lời của chính nó, dưới dạng một interface:
+Service cần một repository chứ không cần một cái cụ thể, nên nó mô tả thứ cần, bằng lời của chính nó, dưới dạng một interface:
 
 ```go
 // CaseRepository is the seam: the service says what it needs from storage, in its own words.
@@ -354,9 +346,7 @@ type CaseRepository interface {
 }
 ```
 
-Interface nhỏ đó là **seam** (đường nối): chỗ mà một mảnh có thể được thay bằng mảnh khác mà không đụng tới code ở hai bên. `memoryRepo` không hề nhắc tới `CaseRepository`. Nó chỉ có ba phương thức đó, và interface trong Go được thỏa mãn theo hình dạng, nên nó vừa. Các ghi chú review code của Go wiki nói nó nên đặt ở đâu: "Go interfaces generally belong in the package that uses values of the interface type, not the package that implements those types." Service sở hữu ý niệm "tôi cần gì từ nơi lưu trữ", nên interface nằm cùng service.
-
-Giữ seam nhỏ: ba phương thức dễ thay về sau. Handler cũng có một seam xuống service, chỉ gồm bốn phương thức nó gọi:
+Interface nhỏ đó là **seam** (đường nối): chỗ mà một mảnh có thể được thay bằng mảnh khác mà không đụng tới code ở hai bên. `memoryRepo` không hề nhắc tới `CaseRepository`; nó chỉ có ba phương thức đó, và interface trong Go được thỏa mãn theo hình dạng. Các ghi chú review code của Go wiki nói interface nên đặt ở đâu: "Go interfaces generally belong in the package that uses values of the interface type, not the package that implements those types." Service sở hữu ý niệm "tôi cần gì từ nơi lưu trữ", nên interface nằm cùng service, và dễ thay về sau. Handler cũng có một seam, chỉ gồm bốn phương thức nó gọi:
 
 ```go
 // caseService is what the handler needs from the layer below, nothing more.
@@ -368,15 +358,15 @@ type caseService interface {
 }
 ```
 
-Ở đây nó chỉ có một bản cài đặt và được giữ để minh họa seam do bên dùng khai báo.
+Ở đây nó chỉ có một bản cài đặt, giữ để minh họa seam do bên dùng khai báo.
 
 <BeG04Seam />
 
-> **Điểm cần nhớ khi phỏng vấn:** An interface at the seam is declared by the code that uses it and kept small, so any type with those methods fits and either side can change without the other noticing.
+> **Điểm cần nhớ khi phỏng vấn:** The seam is declared by the code that uses it and kept small, so storage can change without the service noticing.
 
 ## 4. Constructor injection: main nối các mảnh lại
 
-Ai tạo repository? Không phải service: nếu nó tự gọi `newMemoryRepo()` thì lựa chọn bị cố định và seam chỉ để trang trí. Thay vào đó nó nhận repository như một tham số:
+Ai tạo repository? Không phải service: tự gọi `newMemoryRepo()` sẽ cố định lựa chọn và biến seam thành đồ trang trí. Nó nhận repository như một tham số:
 
 ```go
 // CaseService holds the rules of the product. It imports no Gin and no net/http.
@@ -389,7 +379,7 @@ func NewCaseService(repo CaseRepository) *CaseService {
 }
 ```
 
-Đây là **constructor injection**, dạng đơn giản của dependency injection: một mảnh khai báo thứ nó cần thành tham số của hàm khởi tạo, và người khác cung cấp. Không framework, chỉ là một lời gọi hàm. Người khác đó là `main`, nơi duy nhất biết mảnh cụ thể nào nằm dưới mảnh nào:
+Đây là **constructor injection**: một mảnh khai báo thứ nó cần thành tham số của hàm khởi tạo và người khác cung cấp. Không framework, chỉ là một lời gọi hàm. Người đó là `main`, nơi duy nhất biết mảnh cụ thể nào nằm dưới mảnh nào:
 
 ```go
 	// Wiring: the only place that knows which concrete piece sits under which.
@@ -398,15 +388,15 @@ func NewCaseService(repo CaseRepository) *CaseService {
 	handler := NewCaseHandler(svc)
 ```
 
-Đọc nó như thứ tự xây: lưu trữ, rồi service đặt lên trên, rồi handler. Mỗi thứ có một cái cho cả tiến trình, dùng chung cho mọi request, nên repository bảo vệ cái map bằng một lock. Sau này đổi nơi lưu trữ chỉ đổi một dòng ở đây. Bài 5 dùng chính điều này để đặt một vật thay thế dưới service.
+Đó là thứ tự xây: lưu trữ, service, handler. Mỗi thứ chỉ có một cái phục vụ mọi request, nên repository bảo vệ cái map bằng một lock. Đổi nơi lưu trữ chỉ đổi một dòng ở đây; bài 5 dùng chính điều này để đặt một vật thay thế dưới service.
 
 <BeG04Wiring />
 
-> **Điểm cần nhớ khi phỏng vấn:** With constructor injection each piece receives its dependencies as arguments and `main` builds the graph, so a different implementation is a one-line change and nothing is hard-coded inside.
+> **Điểm cần nhớ khi phỏng vấn:** Each piece receives its dependencies as arguments and `main` builds the graph, so swapping an implementation is a one-line change.
 
 ## 5. Mỗi quy tắc nằm ở đâu
 
-Có ba tầng rồi, với bất kỳ quy tắc nào bạn đều hỏi được: tầng nào sở hữu nó? Phép thử hữu ích là hỏi ai sẽ yêu cầu đổi nó.
+Với bất kỳ quy tắc nào, hãy hỏi tầng nào sở hữu nó. Phép thử hữu ích là hỏi ai sẽ yêu cầu đổi nó.
 
 | Quy tắc | Ai yêu cầu đổi | Nằm ở |
 |---|---|---|
@@ -415,7 +405,7 @@ Có ba tầng rồi, với bất kỳ quy tắc nào bạn đều hỏi được
 | Id của case dạng `c-1`, `c-2` | thiết kế lưu trữ | repository |
 | "Vi phạm quy tắc" thành status 409 | hợp đồng của API | handler (`reply`) |
 
-Quy tắc nghiệp vụ là thứ cần bảo vệ. Nó đọc lên giống câu mà chủ sản phẩm đã nói:
+Quy tắc nghiệp vụ là thứ cần bảo vệ, và nó đọc lên giống câu của chủ sản phẩm:
 
 ```go
 // Close ends a case. Rule: a case closes only with a detective on it.
@@ -429,9 +419,9 @@ func (s *CaseService) Close(id string) (Case, error) {
 	}
 ```
 
-Chạy cả luồng. Mã 400 đến từ phần binding của handler, trước khi service được gọi. Hai mã 409 đến từ quy tắc của service. Mã 404 đến từ repository, nơi biết một id có tồn tại hay không:
+Chạy cả luồng. Mã 400 đến từ phần binding của handler, trước khi service được gọi; hai mã 409 từ quy tắc của service; mã 404 từ repository, nơi biết một id có tồn tại hay không:
 
-<TerminalOutput command="go run ./p04_layers, then one curl per line" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Mỗi lỗi có một chủ khác nhau: một quy tắc từ chối (409 hai lần), một case không có (404), một body hỏng (400). -w in status code sau body.">
+<TerminalOutput command="go run ./p04_layers, then one curl per line" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Mỗi lỗi có một chủ khác nhau: một quy tắc (409 hai lần), một case không có (404), một body hỏng (400).">
 ```text
 $ curl -s -w ' -> %{http_code}\n' -X POST localhost:4326/cases -H 'Content-Type: application/json' -d '{"title":"The missing gnome"}'
 {"id":"c-1","title":"The missing gnome","status":"open"} -> 201
@@ -454,7 +444,7 @@ $ curl -s -w ' -> %{http_code}\n' -X POST localhost:4326/cases -H 'Content-Type:
 
 ## 6. Lỗi đi lên, lời gọi đi xuống
 
-Service không viết được mã 409, vì nó không biết HTTP tồn tại. Vậy client biết một quy tắc bị vi phạm bằng cách nào? Các tầng dưới trả về **sentinel error**: những giá trị có tên, nói chuyện gì đã xảy ra bằng lời của sản phẩm.
+Service không viết được mã 409, vì nó không biết HTTP tồn tại. Nên các tầng dưới trả về **sentinel error**: những giá trị có tên, nói chuyện gì đã xảy ra bằng lời của sản phẩm.
 
 ```go
 var (
@@ -464,7 +454,7 @@ var (
 )
 ```
 
-Mỗi tầng trả chúng về và tầng trên chuyển tiếp. Chỉ handler biến chúng thành status code, và làm việc đó ở đúng một chỗ:
+Mỗi tầng chuyển chúng lên. Chỉ handler biến chúng thành status code, ở đúng một chỗ:
 
 ```go
 // reply is the one place where a service error becomes an HTTP status.
@@ -482,66 +472,64 @@ func reply(c *gin.Context, okStatus int, body Case, err error) {
 }
 ```
 
-`errors.Is` khớp một lỗi ngay cả khi một tầng ở giữa đã bọc nó thêm ngữ cảnh, nên repository có thể viết `fmt.Errorf("load case: %w", ErrNotFound)` mà handler vẫn trả 404. Thứ gì nó không nhận ra sẽ thành 500 với body chung chung, không bao giờ là nguyên văn lỗi.
+Một tầng ở giữa có thể thêm ngữ cảnh cho lỗi (`fmt.Errorf("load case: %w", ErrNotFound)`) mà handler vẫn nhận ra và trả 404. Thứ không nhận ra sẽ thành 500 với body chung chung, không bao giờ là nguyên văn lỗi.
 
 <BeG04Walk />
 
-> **Điểm cần nhớ khi phỏng vấn:** Calls go down through the layers and errors come back up as sentinel errors; only the handler maps them to status codes, using `errors.Is`, and unknown errors become a generic 500.
+> **Điểm cần nhớ khi phỏng vấn:** Calls go down through the layers and errors come back up as named errors; only the handler maps them to status codes, in one place, and unknown errors become a generic 500.
 
 ## 7. Khi nào tách là thừa
 
-Tầng là một chi phí, không phải mục tiêu. Mỗi tầng thêm một file, một kiểu và một lời gọi có thể chỉ chuyển tiếp tham số. Hãy nhìn `Get` trong service: nó chỉ chuyển tiếp. Vẫn ổn vì tầng đó tồn tại cho các quy tắc bên cạnh.
+Tầng là một chi phí, không phải mục tiêu: mỗi tầng thêm một file, một kiểu và một lời gọi có thể chỉ chuyển tiếp tham số. `Get` trong service chỉ chuyển tiếp, vẫn ổn vì tầng đó tồn tại cho các quy tắc bên cạnh. Bốn dấu hiệu:
 
-Bốn dấu hiệu cần để ý:
-
-- **Service chỉ chuyển tiếp.** Nếu chưa từng có quy tắc nào nằm trong nó thì tầng đó là nghi thức.
-- **HTTP trong service.** Một `*gin.Context` trong phương thức của service nghĩa là mũi tên đã đi sai hướng, và job chạy đêm không dùng được nó.
-- **Repository đi quyết định.** Quy tắc sản phẩm nằm trong code lưu trữ là quy tắc sai chỗ.
-- **Interface cho mọi thứ.** Chỉ thêm khi có khả năng có bản cài đặt thứ hai; không thì chỉ là nhiễu.
+- **Service chỉ chuyển tiếp.** Không có quy tắc nào trong nó thì tầng đó là nghi thức.
+- **HTTP trong service.** Một `*gin.Context` trong phương thức của service nghĩa là mũi tên đã đi sai hướng; job chạy đêm không gọi được nó.
+- **Repository đi quyết định.** Quy tắc sản phẩm trong code lưu trữ là sai chỗ.
+- **Interface cho mọi thứ.** Chỉ thêm khi có khả năng có bản cài đặt thứ hai.
 
 > **Điểm cần nhớ khi phỏng vấn:** Layers are worth their cost when each one has a job; a service that only forwards, HTTP types inside the service and a repository that enforces product rules are the signs to simplify.
 
 ## Cần nhớ
 
-1. Handler chỉ nên dịch HTTP: đọc request, gọi xuống, viết response.
+1. Handler chỉ dịch HTTP: đọc request, gọi xuống, viết response.
 2. Service layer giữ quy tắc của sản phẩm và không import web framework nào.
-3. Repository giấu việc lưu trữ sau vài phương thức; hôm nay là map, sau này là thứ khác.
-4. Seam là một interface nhỏ do code sử dụng nó khai báo; kiểu nào có đủ phương thức đều vừa.
-5. Constructor injection: một mảnh nhận dependency qua tham số và `main` dựng đồ thị.
-6. Lời gọi đi xuống, lỗi đi lên dưới dạng sentinel error, và chỉ handler ánh xạ chúng thành status code bằng `errors.Is`.
-7. Để đặt một quy tắc, hỏi ai sẽ đổi nó: hợp đồng API, sản phẩm hay thiết kế lưu trữ.
-8. Một tầng không có việc riêng là nghi thức; thêm tầng khi có quy tắc hoặc người gọi thứ hai.
+3. Repository giấu việc lưu trữ sau vài phương thức.
+4. Seam là một interface nhỏ do code sử dụng nó khai báo.
+5. Một mảnh nhận dependency qua tham số và `main` dựng đồ thị.
+6. Lời gọi đi xuống, lỗi đi lên dưới dạng lỗi có tên, và chỉ handler ánh xạ chúng thành status code.
+7. Để đặt một quy tắc, hỏi ai sẽ đổi nó: hợp đồng API, sản phẩm hay lưu trữ.
+8. Một tầng không có việc riêng là nghi thức.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="Why not put the business logic in the handler?" label="Gợi ý trả lời">
-- Handler gắn với HTTP: người gọi thứ hai như một job hay lệnh không dùng lại được quy tắc, và kiểm tra nó phải có request.
+- Handler gắn với HTTP: một job hay lệnh không dùng lại được quy tắc, và thử nó phải có request.
 - Quy tắc, parsing và lưu trữ đổi vì những lý do khác nhau, nên một hàm giữ cả ba sẽ hỏng vì cả ba.
 - Nêu cách tách: handler dịch, service quyết định, repository lưu.
 </InterviewQ>
 
 <InterviewQ q="What is a repository, and why put an interface in front of it?" label="Gợi ý trả lời">
-- Repository giấu cách dữ liệu được lưu sau các phương thức như `Get` và `Save`, bằng lời của sản phẩm.
+- Repository giấu cách dữ liệu được lưu sau các phương thức như `Get` và `Save`.
 - Interface là seam: service phụ thuộc ba phương thức, không phụ thuộc một map hay một database.
-- Nói rằng interface được khai báo ở nơi dùng nó và giữ nhỏ.
+- Nói rằng service tự khai báo nó, bằng lời của mình, và giữ nhỏ.
 </InterviewQ>
 
-<InterviewQ q="How do you wire dependencies in Go without a framework?" label="Gợi ý trả lời">
-- Hàm khởi tạo nhận thứ cần dùng qua tham số: `NewCaseService(repo)`.
-- `main` tạo các mảnh theo thứ tự, lưu trữ, service, handler, và đưa từng cái lên trên.
-- Nhắc rằng không mảnh nào bên trong tự dựng dependency của mình, nên thay một cái chỉ là đổi một dòng.
+<InterviewQ q="How do you keep the service independent of the storage, and who decides which storage is used?" label="Gợi ý trả lời">
+- Service nhận repository qua tham số của hàm khởi tạo thay vì tự dựng: `NewCaseService(repo)`.
+- `main` tạo các mảnh theo thứ tự, lưu trữ, service, handler, và là nơi duy nhất biết lựa chọn cụ thể.
+- Nhắc rằng đổi nơi lưu trữ khi đó chỉ là đổi một dòng.
 </InterviewQ>
 
 <InterviewQ q="The service returns an error. How does the client get the right status code?" label="Gợi ý trả lời">
 - Service trả sentinel error như `ErrNotFound`; nó không bao giờ viết HTTP.
-- Handler ánh xạ ở một chỗ bằng `errors.Is`: không thấy thì 404, vi phạm quy tắc thì 409.
+- Handler ánh xạ ở một chỗ: không thấy thì 404, vi phạm quy tắc thì 409.
 - Lỗi lạ thành 500 chung chung, không bao giờ là nguyên văn lỗi.
 </InterviewQ>
 
 <InterviewQ q="Where would you put the rule that a case needs a detective before closing?" label="Gợi ý trả lời">
-- Trong service, vì đó là quy tắc sản phẩm mà mọi người gọi đều theo.
+- Trong service: đó là quy tắc sản phẩm mọi người gọi đều theo.
 - Không ở handler (người gọi khác bỏ qua nó) và không ở repository (lưu trữ không nên quyết định).
-- Thêm cách handler biết về nó: `ErrNeedsDetective` ánh xạ sang 409.
+- Thêm rằng `ErrNeedsDetective` tới client dưới dạng 409.
 </InterviewQ>
 
 </Vi>
