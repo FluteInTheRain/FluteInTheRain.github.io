@@ -14,6 +14,7 @@ from inside another worktree).
 
 ## Lessons from waves 0–1 (apply from the first brief)
 
+- **Khang, 2026-12-15: no reviewer agents.** Skip Task 4 (fact review) from now on; Khang reviews himself. The lead runs the mechanical checks and tells Khang what nobody has checked.
 - **Khang, 2026-12-15:** posts a little shorter (prose 2,400–3,000 words EN+VI, `--max 3000`) and quiz/`InterviewQ` on core backend knowledge, not Go syntax or Gin API trivia (see the spec section "Quiz and interview focus").
 - Description ≤ 180 characters (schema). Prose ceiling 3,500 words is tight: aim for 3,000–3,300 so fixes do not force cuts.
 - Quiz settings must not repeat across posts. Settings already used: concert tickets, weather stations, library, parcel tracker,
