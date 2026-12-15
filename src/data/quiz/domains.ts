@@ -130,6 +130,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'backend-go-caching-queues': 'interview',
   'backend-go-observability': 'interview',
   'backend-go-performance-p99': 'interview',
+  'backend-go-production-deploy': 'interview',
   'net-what-the-network-is-for-a-programmer': 'interview',
   'net-ip-subnets-nat': 'interview',
   'net-dns': 'interview',
@@ -226,6 +227,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'backend-go-caching-queues': 'v2', // 25 questions
   'backend-go-observability': 'v2', // 25 questions
   'backend-go-performance-p99': 'v2', // 25 questions
+  'backend-go-production-deploy': 'v2', // 25 questions
   'net-what-the-network-is-for-a-programmer': 'v2', // 25 questions
   'net-ip-subnets-nat': 'v2', // 25 questions
   'net-dns': 'v2', // 25 questions
@@ -296,6 +298,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'backend-go-caching-queues': 2, // Backend with Go series, post 9
   'backend-go-observability': 2, // Backend with Go series, post 10
   'backend-go-performance-p99': 2, // Backend with Go series, post 11
+  'backend-go-production-deploy': 2, // Backend with Go series, post 12
   // stocks-basics: ladder rewrite with 5-set / 25-question applied + theory quizzes (2026-12-14)
   'what-is-a-stock-ownership-dividends': 2, // pilot, 2026-12-14
   'vietnam-stock-market-venues-open-account': 2,
