@@ -11,3 +11,14 @@ Gin v1.12.0, Go 1.27.1, captured 2026-12-14. Code shown in a post is byte-identi
 | `p03_validation` | 3 validation and one error shape | `go run ./p03_validation` (listens on `:4343`) then `curl -si -X POST localhost:4343/cases -H 'content-type: application/json' -d '{"title":"??","priority":9}'` |
 | `p04_layers` | 4 layered architecture | `go run ./p04_layers` (port 4326) then `curl -s -X POST localhost:4326/cases/c-1/close` |
 | `p05_testing` | 5 testing strategy | `go test -v ./p05_testing` (port 4325 for `go run ./p05_testing`); `-tags brittle` and `-tags lazy` run the two tests that fail on purpose |
+| `p06_database` | 6 database access layer | `docker compose up -d --wait`, then `go run ./p06_database migrate`, `go run ./p06_database seed`, `go run ./p06_database` (port 4327; `POOL_MAX=4`, `REPO=gorm` optional); integration tests: `go test -tags integration -v ./p06_database` |
+
+## Database for post 6 onward
+
+`docker-compose.yml` starts PostgreSQL on `127.0.0.1:5543` (user, password and database are all `demo`; project name `beg-demo-go-p06`, named volume
+`beg_demo_pgdata`). `docker compose up -d --wait`, and `docker compose down -v` erases it. Right after the first start the host port can take a few
+seconds longer than the container's health check to accept connections; retry if the first `go run` cannot connect.
+
+Pinned versions (captured 2026-12-15): PostgreSQL 17.6 (`postgres:17.6-alpine`), `github.com/jackc/pgx/v5` v5.13.0, `gorm.io/gorm` v1.31.2,
+`gorm.io/driver/postgres` v1.6.3. `p06_database/case.go`, `service.go` and `handler.go` are byte-for-byte copies of `p04_layers`; the new
+repository plugs into the same `CaseRepository`.
