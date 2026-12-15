@@ -190,7 +190,11 @@ func deleteCase(c *gin.Context) {
 
 // getCaseV2 renames priority to urgency. Old clients would break, so it lives under /v2.
 func getCaseV2(c *gin.Context) {
-	id, _ := strconv.Atoi(c.Param("id"))
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "id must be a number")
+		return
+	}
 	found, ok := db.get(id)
 	if !ok {
 		fail(c, http.StatusNotFound, "case not found")
