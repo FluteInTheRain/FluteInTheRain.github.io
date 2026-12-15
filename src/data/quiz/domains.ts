@@ -120,6 +120,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'go-interview-questions-output-live-coding': 'interview',
   'go-optimization-when-and-how': 'interview',
   'backend-go-http-request-lifecycle': 'interview',
+  'backend-go-layered-architecture': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -199,6 +200,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'ai-trading-agents': 'v2', // 40 questions
   'ai-trading-investment-os': 'v2', // 40 questions
   'backend-go-http-request-lifecycle': 'v2', // 25 questions
+  'backend-go-layered-architecture': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
@@ -252,6 +254,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'arch-fitness-functions-governance': 2,
   'arch-characteristics-defining-and-finding': 2,
   'backend-go-http-request-lifecycle': 2, // Backend with Go series, post 1
+  'backend-go-layered-architecture': 2, // Backend with Go series, post 4
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
