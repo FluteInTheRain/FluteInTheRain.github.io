@@ -159,9 +159,9 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'vietnam-stock-market-venues-open-account': 'v2', // 25 questions
   'vietnam-order-types-order-book-ato-atc': 'v2', // 25 questions
   'stock-fees-taxes-settlement-t2-vsd': 'v2', // 25 questions
-  'shareholder-rights-dividends-corporate-actions': 'v2', // 40 questions
-  'reading-financial-statements-investors-5-minutes': 'v2', // 40 questions
-  'pe-pb-roe-valuation-ratios-in-context': 'v2', // 40 questions
+  'shareholder-rights-dividends-corporate-actions': 'v2', // 25 questions
+  'reading-financial-statements-investors-5-minutes': 'v2', // 25 questions
+  'pe-pb-roe-valuation-ratios-in-context': 'v2', // 25 questions
   'macro-industry-what-moves-stock-prices': 'v2', // 40 questions
   'margin-trading-risks-beginner-psychology': 'v2', // 40 questions
   'portfolio-dca-first-investment-plan': 'v2', // 40 questions
@@ -254,6 +254,9 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'vietnam-stock-market-venues-open-account': 2,
   'vietnam-order-types-order-book-ato-atc': 2,
   'stock-fees-taxes-settlement-t2-vsd': 2,
+  'reading-financial-statements-investors-5-minutes': 2,
+  'pe-pb-roe-valuation-ratios-in-context': 2,
+  'shareholder-rights-dividends-corporate-actions': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
