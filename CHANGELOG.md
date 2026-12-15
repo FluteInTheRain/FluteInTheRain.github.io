@@ -4,6 +4,17 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Chứng khoán cơ bản (`stocks-basics`): viết lại 10 bài thành bậc thang, quiz 5 bộ / 25 câu
+
+- **Đã làm (nhánh `feat/stocks-ladder`, spec `docs/superpowers/specs/2026-12-14-stocks-basics-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-14-stocks-basics-ladder-rewrite.md`):**
+  - Đổi thứ tự bậc thang trong `src/data/series.ts`: đẩy Đọc BCTC (bài 5) và P/E, P/B, ROE (bài 6) lên trước Cổ tức & quyền cổ đông (bài 7) để người đọc hiểu vốn chủ, EPS, giá trị sổ sách trước khi học mệnh giá, ngày GDKHQ, cổ tức cổ phiếu, quyền mua và ESOP.
+  - Viết lại cả 10 bài ngắn gọn, đi từ dễ → khó (giữ nguyên số liệu thật HOSE/HNX/VSDC, ảnh và demo tương tác). Mỗi mục đánh số có câu nối từ mục trước và kết bằng `> **Rule of thumb:**` / `> **Quy tắc bỏ túi:**`. Cuối mỗi bài thay `Key takeaways` + `Review questions` bằng `Remember this / Cần nhớ` (5–8 ý đánh số) và `Check yourself / Tự kiểm tra` (5 `<InterviewQ>` trộn lý thuyết + tình huống mới, không lặp ví dụ trong bài).
+  - Thêm `scripts/stocks/ladder.ts` (+ test) kiểm sổ khái niệm (loại trừ `gross/net/operating/profit margin` khỏi `margin` giao dịch), đồng bộ mục EN/VI, `Rule of thumb` và khối cuối bài.
+  - Đổi toàn bộ 10 quiz từ 8 bộ / 40 câu sang chuẩn **5 bộ / 25 câu** (`MATRIX_V2[25]`, `domain: 'human'`: 12 `interview` lý thuyết/cơ chế + 13 `case` tình huống thực tế, 3 `multi`), không lấy lại ví dụ trong bài. Thêm `SbqFrame.astro` và 100 hình SVG (`Sbq01*`..`Sbq10*`, mỗi bài 5 sơ đồ bối cảnh + 5 hình câu hỏi). Đăng ký cả 10 slug vào `QUIZ_APPLIED` (v2).
+- **Ai quyết:** Khang chốt đổi thứ tự bài 5–7, khuôn `Quy tắc bỏ túi` + `Tự kiểm tra`, quiz 5 bộ / 25 câu, rút gọn bài cho dễ đọc dễ nhớ, và duyệt bài mẫu số 1 trên local (sau khi sửa 4 lỗi SVG từ vòng kiểm tra trình duyệt).
+- **Chưa chốt:** chưa mở trình duyệt kiểm tra mắt cho các bài 2–10 và 90 hình SVG `Sbq02*`..`Sbq10*`; chờ Khang xem và merge PR vào `main`.
+
+
 ## 2026-12-14 — DDIA: viết lại 14 bài thành bậc thang (bài sau đứng trên bài trước)
 
 - **Đã làm (nhánh `feat/ddia-ladder`, spec `docs/superpowers/specs/2026-12-14-ddia-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-14-ddia-series-ladder-rewrite.md`):** cả 14 bài theo khuôn "chương bậc thang" như Go và Architecture: mục đánh số, câu đầu mỗi mục nối với mục trước, cuối mỗi mục một câu phỏng vấn tiếng Anh (cả EN và VI), `Cần nhớ` là danh sách 5–8 ý, giữ 5 `InterviewQ`, bỏ `Tự ôn`, bảng Remember, Rules of thumb, TL;DR. Giữ nguyên thứ tự sách và URL (không dời bài nào). Mỗi ý có thêm vì sao có, giúp gì, dùng thế nào, chữ thường trước thuật ngữ sau. Idempotence / exactly-once do bài 8 sở hữu, các bài khác chỉ nhắc một mệnh đề và link về. `builds` và pitch trong `src/data/series.ts` khớp thứ tự.
