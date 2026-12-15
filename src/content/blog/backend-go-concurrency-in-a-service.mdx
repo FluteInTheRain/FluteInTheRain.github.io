@@ -33,7 +33,7 @@ A Gin service is a concurrent program before you write a single `go` statement. 
 
 ## 1. Every request already runs in its own goroutine
 
-The `net/http` server accepts connections and, in the words of its docs, creates "a new service goroutine for each". Your handler runs on that goroutine. On a plain HTTP/1.1 connection requests arrive one at a time, so each request in flight has a goroutine of its own, and your handler is code that runs many times at once.
+The `net/http` server accepts connections and, in the words of its docs, creates "a new service goroutine for each". Your handler runs on that goroutine. Go handles the requests of one HTTP/1.1 connection one after another, so each request in flight has a goroutine of its own, and your handler is code that runs many times at once.
 
 Two things follow. Shared state needs protection: post 4's in-memory repository locks its map for this reason. And a slow request does not stop the others. The demo adds `GET /cases/:id/history`, which asks a slow archive (it answers after 2 seconds). Two calls at the same moment:
 
@@ -74,7 +74,7 @@ and the call out waits for either the answer or the signal:
 
 Now the client gives up after one second:
 
-<TerminalOutput command="curl -s --max-time 1 localhost:4328/cases/c-1/history, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="curl quits at one second (exit code 28). The archive stops at the same moment instead of finishing a two-second job for nobody.">
+<TerminalOutput command="go run ./p07_concurrency -timeout 5s; then curl -s --max-time 1 localhost:4328/cases/c-1/history, and the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="curl quits at one second (exit code 28). The archive stops at the same moment instead of finishing a two-second job for nobody.">
 ```text
 $ curl -s --max-time 1 localhost:4328/cases/c-1/history; echo "curl exit $?"
 curl exit 28
@@ -104,7 +104,7 @@ func (s *CaseService) History(ctx context.Context, id string) ([]string, error) 
 }
 ```
 
-It derives a child of the request's context, so either signal stops the call: the client leaving, or the 300 ms deadline passing. `defer cancel()` releases the timer when the function returns. The error tells the two apart, and the handler answers each in its own way: `context.Canceled` means nobody is there (nothing to write), `context.DeadlineExceeded` means we waited too long and the client gets a 504:
+It derives a child of the request's context, so either signal stops the call: the client leaving, or the 300 ms deadline passing. `defer cancel()` releases the timer when the function returns; without it the timer and the context stay alive until the deadline fires. The error tells the two apart, and the handler answers each in its own way: `context.Canceled` means nobody is there (nothing to write), `context.DeadlineExceeded` means we waited too long and the client gets a 504:
 
 ```go
 	case errors.Is(err, context.DeadlineExceeded):
@@ -137,14 +137,14 @@ func badReport(c *gin.Context) {
 
 Gin reuses its `*gin.Context` objects for later requests, and resets one when the next request takes it. The goroutine then reads another request's data. Ten requests, `n1` to `n10`, each answered at once and each worker reading `c.Param("id")` 300 ms later:
 
-<TerminalOutput command="curl -X POST localhost:4328/bad/cases/n1/report ... n10/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ten reports were requested and each id should appear once. n9 and n10 appear several times and n1 to n6 never: the workers read a context that already belonged to a later request.">
+<TerminalOutput command="curl -X POST localhost:4328/bad/cases/n1/report ... n10/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ten reports were requested and each id should appear once. n1 to n6 and n8 never appear; n7, n9 and n10 repeat: the workers read a context that already belonged to a later request.">
 ```text
 bad worker: building report for "n10"
 bad worker: building report for "n9"
-bad worker: building report for "n7"
 bad worker: building report for "n9"
 bad worker: building report for "n9"
 bad worker: building report for "n9"
+bad worker: building report for "n10"
 bad worker: building report for "n7"
 bad worker: building report for "n10"
 bad worker: building report for "n9"
@@ -254,14 +254,14 @@ func (r *Reporter) Submit(job ReportJob) bool {
 	c.JSON(http.StatusAccepted, gin.H{"status": "accepted", "case": found.ID})
 ```
 
-Refusing early is **backpressure**: the overloaded part tells its callers to slow down instead of absorbing work until it breaks. `Retry-After` says when to try again. In the demo one worker needs 0.5 seconds per report and `-buffer` is 2 (these are the demo's own assumptions). Eight requests, 20 ms apart:
+Refusing early is **backpressure**: the overloaded part tells its callers to slow down instead of absorbing work until it breaks. `Retry-After` says when to try again. In the demo one worker needs 0.5 seconds per report and `-buffer` is 2 (these are the demo's own assumptions). Eight requests, one after another:
 
-<TerminalOutput command="eight POSTs to /cases/c-1/report, 20 ms apart, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Three reports were accepted and built one after another; the other five were refused at once with 503 instead of waiting.">
+<TerminalOutput command="go run ./p07_concurrency, then eight POSTs to /cases/c-1/report, one after another" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Run with the default flags (one worker, buffer 2), eight POSTs sent one after another. Three reports were accepted and built in turn; the other five were refused at once with 503.">
 ```text
 request 1 -> 202
 request 2 -> 202
-request 3 -> 503
-request 4 -> 202
+request 3 -> 202
+request 4 -> 503
 request 5 -> 503
 request 6 -> 503
 request 7 -> 503
@@ -277,7 +277,7 @@ worker 1: report for c-1 done
 
 <BeG07Handoff />
 
-Request 3 was refused before any job finished: the first job had not yet left the channel, so two were waiting. Timing decides, so the bound is a number you pick on purpose, from what you can afford to hold.
+The idle worker took request 1 directly; requests 2 and 3 filled the two slots; request 4 found the channel full. So the service holds up to three jobs here, one running and two waiting. The bound is a number you pick on purpose, from what you can afford to hold.
 
 > **Say it in an interview:** A bounded channel with a non-blocking send gives backpressure: when it is full the handler answers 503 with `Retry-After` instead of piling up work or blocked requests.
 
@@ -303,18 +303,21 @@ A deploy sends the process `SIGTERM`. By default Go exits at once, cutting every
 
 `srv.Shutdown` closes the listeners and waits for active requests to finish, or for its context to expire. `ListenAndServe` returns `http.ErrServerClosed` the moment `Shutdown` is called, so `main` must wait for `Shutdown`, not for `ListenAndServe`. The channel is closed only once the server is quiet, because a handler sending on a closed channel would panic. Then `reporter.Stop` lets the workers finish what is waiting. Here a two-second request is running and three reports are accepted when the signal arrives:
 
-<TerminalOutput command="curl history (in flight) and three report POSTs, then kill -TERM, then a new curl" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="The new connection is refused (exit code 7) while the old request still finishes with 200. The workers complete all three reports before the process exits.">
+<TerminalOutput command="go run ./p07_concurrency -timeout 5s; then: history call in the background, three report POSTs, kill -TERM, a new curl" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 · server log lines trimmed" caption="The history request began before the signal and still ends with 200; the new connection is refused (exit code 7). Every report accepted before the signal is built before the process exits. The first report's lines are trimmed from the server log.">
 ```text
+$ curl -s -w ' -> %{http_code} in %{time_total}s\n' localhost:4328/cases/c-1/history &
+$ curl -s -o /dev/null -X POST localhost:4328/cases/c-1/report   # three times
+$ kill -TERM <server pid>
 $ curl -s -w ' -> %{http_code}\n' localhost:4328/cases/c-1; echo "curl exit $?"
  -> 000
 curl exit 7
-{"history":["opened","assigned to wren"],"id":"c-1"} -> 200 in 2.003331s
-10:13:24.704507 shutdown: signal received, closing the door
-10:13:24.840122 worker 1: report for c-1 done
-10:13:25.344838 worker 1: report for c-1 done
-10:13:25.845493 worker 1: report for c-1 done
-10:13:26.850639 shutdown: no request is running
-10:13:26.850688 shutdown: workers finished, exiting
+{"history":["opened","assigned to wren"],"id":"c-1"} -> 200 in 2.002444s
+10:26:45.858440 shutdown: signal received, closing the door
+10:26:46.020663 worker 1: report for c-1 done
+10:26:46.521150 worker 1: building report for c-1
+10:26:47.022270 worker 1: report for c-1 done
+10:26:47.466363 shutdown: no request is running
+10:26:47.466421 shutdown: workers finished, exiting
 ```
 </TerminalOutput>
 
@@ -384,7 +387,7 @@ Một service Gin là chương trình concurrent trước cả khi bạn viết 
 
 ## 1. Mỗi request đã chạy trong goroutine riêng
 
-Server `net/http` nhận kết nối và, theo lời tài liệu của nó, tạo "một goroutine phục vụ mới cho mỗi" kết nối. Handler của bạn chạy trên goroutine đó. Trên một kết nối HTTP/1.1 thường, các request đến lần lượt từng cái, nên mỗi request đang xử lý có goroutine riêng, và handler là đoạn code chạy nhiều lần cùng lúc.
+Server `net/http` nhận kết nối và, theo lời tài liệu của nó, tạo "một goroutine phục vụ mới cho mỗi" kết nối. Handler của bạn chạy trên goroutine đó. Go xử lý các request của một kết nối HTTP/1.1 lần lượt từng cái, nên mỗi request đang xử lý có goroutine riêng, và handler là đoạn code chạy nhiều lần cùng lúc.
 
 Hai hệ quả. Trạng thái dùng chung cần được bảo vệ: repository trong bộ nhớ ở bài 4 khóa map vì lý do này. Và một request chậm không chặn các request khác. Demo thêm `GET /cases/:id/history`, gọi một archive chậm (trả lời sau 2 giây). Hai lời gọi cùng lúc:
 
@@ -425,7 +428,7 @@ và lời gọi ra ngoài đợi một trong hai: câu trả lời hoặc tín h
 
 Giờ client bỏ cuộc sau một giây:
 
-<TerminalOutput command="curl -s --max-time 1 localhost:4328/cases/c-1/history, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="curl thoát ở giây thứ một (mã thoát 28). Archive dừng cùng lúc thay vì làm nốt việc hai giây cho một người không còn đó.">
+<TerminalOutput command="go run ./p07_concurrency -timeout 5s; then curl -s --max-time 1 localhost:4328/cases/c-1/history, and the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="curl thoát ở giây thứ một (mã thoát 28). Archive dừng cùng lúc thay vì làm nốt việc hai giây cho một người không còn đó.">
 ```text
 $ curl -s --max-time 1 localhost:4328/cases/c-1/history; echo "curl exit $?"
 curl exit 28
@@ -455,7 +458,7 @@ func (s *CaseService) History(ctx context.Context, id string) ([]string, error) 
 }
 ```
 
-Nó tạo một context con của context request, nên một trong hai tín hiệu đều dừng được lời gọi: client bỏ đi, hoặc deadline 300 ms trôi qua. `defer cancel()` giải phóng bộ đếm giờ khi hàm trả về. Lỗi cho biết là trường hợp nào, và handler đáp mỗi trường hợp một kiểu: `context.Canceled` nghĩa là không còn ai (không cần viết gì), `context.DeadlineExceeded` nghĩa là ta chờ quá lâu và client nhận 504:
+Nó tạo một context con của context request, nên một trong hai tín hiệu đều dừng được lời gọi: client bỏ đi, hoặc deadline 300 ms trôi qua. `defer cancel()` giải phóng bộ đếm giờ khi hàm trả về; thiếu nó, bộ đếm giờ và context vẫn sống cho tới khi deadline kích hoạt. Lỗi cho biết là trường hợp nào, và handler đáp mỗi trường hợp một kiểu: `context.Canceled` nghĩa là không còn ai (không cần viết gì), `context.DeadlineExceeded` nghĩa là ta chờ quá lâu và client nhận 504:
 
 ```go
 	case errors.Is(err, context.DeadlineExceeded):
@@ -488,14 +491,14 @@ func badReport(c *gin.Context) {
 
 Gin tái dùng các đối tượng `*gin.Context` cho request sau, và reset một cái khi request kế tiếp lấy nó. Goroutine khi đó đọc dữ liệu của request khác. Mười request, `n1` đến `n10`, mỗi cái được trả lời ngay và mỗi worker đọc `c.Param("id")` sau 300 ms:
 
-<TerminalOutput command="curl -X POST localhost:4328/bad/cases/n1/report ... n10/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Mười báo cáo được yêu cầu và mỗi id đáng ra xuất hiện một lần. n9 và n10 xuất hiện nhiều lần còn n1 đến n6 không lần nào: các worker đọc một context đã thuộc về request sau.">
+<TerminalOutput command="curl -X POST localhost:4328/bad/cases/n1/report ... n10/report, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Mười báo cáo được yêu cầu và mỗi id đáng ra xuất hiện một lần. n1 đến n6 và n8 không xuất hiện; n7, n9 và n10 lặp lại: các worker đọc một context đã thuộc về request sau.">
 ```text
 bad worker: building report for "n10"
 bad worker: building report for "n9"
-bad worker: building report for "n7"
 bad worker: building report for "n9"
 bad worker: building report for "n9"
 bad worker: building report for "n9"
+bad worker: building report for "n10"
 bad worker: building report for "n7"
 bad worker: building report for "n10"
 bad worker: building report for "n9"
@@ -605,14 +608,14 @@ func (r *Reporter) Submit(job ReportJob) bool {
 	c.JSON(http.StatusAccepted, gin.H{"status": "accepted", "case": found.ID})
 ```
 
-Từ chối sớm là **backpressure** (áp lực ngược): phần đang quá tải bảo bên gọi chậm lại thay vì ôm việc cho tới khi vỡ. `Retry-After` nói khi nào thử lại. Trong demo một worker cần 0,5 giây cho mỗi báo cáo và `-buffer` là 2 (đây là giả định của chính demo). Tám request, cách nhau 20 ms:
+Từ chối sớm là **backpressure** (áp lực ngược): phần đang quá tải bảo bên gọi chậm lại thay vì ôm việc cho tới khi vỡ. `Retry-After` nói khi nào thử lại. Trong demo một worker cần 0,5 giây cho mỗi báo cáo và `-buffer` là 2 (đây là giả định của chính demo). Tám request, nối tiếp nhau:
 
-<TerminalOutput command="eight POSTs to /cases/c-1/report, 20 ms apart, then the server log" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Ba báo cáo được nhận và dựng lần lượt; năm cái còn lại bị từ chối ngay bằng 503 thay vì phải chờ.">
+<TerminalOutput command="go run ./p07_concurrency, then eight POSTs to /cases/c-1/report, one after another" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Chạy với flag mặc định (một worker, buffer 2), tám POST gửi nối tiếp nhau. Ba báo cáo được nhận và dựng lần lượt; năm cái còn lại bị từ chối ngay bằng 503.">
 ```text
 request 1 -> 202
 request 2 -> 202
-request 3 -> 503
-request 4 -> 202
+request 3 -> 202
+request 4 -> 503
 request 5 -> 503
 request 6 -> 503
 request 7 -> 503
@@ -628,7 +631,7 @@ worker 1: report for c-1 done
 
 <BeG07Handoff />
 
-Request 3 bị từ chối khi chưa job nào xong: job đầu chưa kịp rời channel, nên đang có hai job chờ. Thời điểm quyết định, nên giới hạn là con số bạn chọn có chủ đích, theo thứ bạn đủ sức giữ.
+Worker đang rảnh nhận thẳng request 1; request 2 và 3 lấp hai ô; request 4 thấy channel đầy. Vậy service giữ tối đa ba job ở đây, một đang chạy và hai đang chờ. Giới hạn là con số bạn chọn có chủ đích, theo thứ bạn đủ sức giữ.
 
 > **Điểm cần nhớ khi phỏng vấn:** A bounded channel with a non-blocking send gives backpressure: when it is full the handler answers 503 with `Retry-After` instead of piling up work or blocked requests.
 
@@ -654,18 +657,21 @@ Một lần deploy gửi `SIGTERM` cho tiến trình. Mặc định Go thoát ng
 
 `srv.Shutdown` đóng các listener và đợi các request đang chạy xong, hoặc đợi tới khi context của nó hết hạn. `ListenAndServe` trả về `http.ErrServerClosed` ngay khi `Shutdown` được gọi, nên `main` phải đợi `Shutdown`, không phải `ListenAndServe`. Channel chỉ đóng khi server đã yên, vì handler gửi vào channel đã đóng sẽ panic. Rồi `reporter.Stop` để worker làm nốt việc đang chờ. Ở đây một request hai giây đang chạy và ba báo cáo đã được nhận khi tín hiệu tới:
 
-<TerminalOutput command="curl history (in flight) and three report POSTs, then kill -TERM, then a new curl" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Kết nối mới bị từ chối (mã thoát 7) trong khi request cũ vẫn xong với 200. Các worker hoàn tất cả ba báo cáo trước khi tiến trình thoát.">
+<TerminalOutput command="go run ./p07_concurrency -timeout 5s; then: history call in the background, three report POSTs, kill -TERM, a new curl" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 · server log lines trimmed" caption="Request history bắt đầu trước tín hiệu và vẫn kết thúc với 200; kết nối mới bị từ chối (mã thoát 7). Mọi báo cáo được nhận trước tín hiệu đều được dựng xong trước khi tiến trình thoát. Các dòng log của báo cáo đầu tiên đã được lược bớt.">
 ```text
+$ curl -s -w ' -> %{http_code} in %{time_total}s\n' localhost:4328/cases/c-1/history &
+$ curl -s -o /dev/null -X POST localhost:4328/cases/c-1/report   # three times
+$ kill -TERM <server pid>
 $ curl -s -w ' -> %{http_code}\n' localhost:4328/cases/c-1; echo "curl exit $?"
  -> 000
 curl exit 7
-{"history":["opened","assigned to wren"],"id":"c-1"} -> 200 in 2.003331s
-10:13:24.704507 shutdown: signal received, closing the door
-10:13:24.840122 worker 1: report for c-1 done
-10:13:25.344838 worker 1: report for c-1 done
-10:13:25.845493 worker 1: report for c-1 done
-10:13:26.850639 shutdown: no request is running
-10:13:26.850688 shutdown: workers finished, exiting
+{"history":["opened","assigned to wren"],"id":"c-1"} -> 200 in 2.002444s
+10:26:45.858440 shutdown: signal received, closing the door
+10:26:46.020663 worker 1: report for c-1 done
+10:26:46.521150 worker 1: building report for c-1
+10:26:47.022270 worker 1: report for c-1 done
+10:26:47.466363 shutdown: no request is running
+10:26:47.466421 shutdown: workers finished, exiting
 ```
 </TerminalOutput>
 
