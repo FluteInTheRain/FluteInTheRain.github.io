@@ -1,0 +1,296 @@
+---
+title: "HTTP/2, HTTP/3, and QUIC: from one request at a time to multiplexing"
+title_vi: "HTTP/2, HTTP/3 và QUIC: từ từng request một tới multiplexing"
+description: "How HTTP/2 frames and streams multiplex one connection, the head-of-line blocking TCP keeps, QUIC over UDP with 0-RTT and connection migration, and Rapid Reset."
+description_vi: "Cách frame và stream của HTTP/2 đa hợp một kết nối, head-of-line blocking mà TCP để lại, QUIC trên UDP với 0-RTT và connection migration, và đòn Rapid Reset."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "http2", "http3", "quic", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "HTTP/2 Rapid Reset: deconstructing the record-breaking attack", author: "Lucas Pardue, Julien Desgats (Cloudflare)", url: "https://blog.cloudflare.com/technical-breakdown-http2-rapid-reset-ddos-attack/" }
+  - { title: "RFC 9113: HTTP/2", author: "M. Bishop (IETF)", url: "https://www.rfc-editor.org/rfc/rfc9113" }
+  - { title: "RFC 9114: HTTP/3", author: "M. Bishop (IETF)", url: "https://www.rfc-editor.org/rfc/rfc9114" }
+  - { title: "RFC 9000: QUIC: A UDP-Based Multiplexed and Secure Transport", author: "J. Iyengar, M. Thomson (IETF)", url: "https://www.rfc-editor.org/rfc/rfc9000" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net09H11Timeline from '../../components/mdx/Net09H11Timeline.astro';
+import Net09HolBlocking from '../../components/mdx/Net09HolBlocking.astro';
+import Net09QuicHandshake from '../../components/mdx/Net09QuicHandshake.astro';
+import Net09RapidReset from '../../components/mdx/Net09RapidReset.astro';
+import Net09Streams from '../../components/mdx/Net09Streams.astro';
+import Net09ZeroRtt from '../../components/mdx/Net09ZeroRtt.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+HTTP/1.1 (post 7) sends one request at a time over a TLS-protected TCP connection (post 8). This post climbs from that cost to multiplexing, TCP's leftover blocking, QUIC over UDP, and Rapid Reset.
+
+## 1. One request at a time: what HTTP/1.1 costs
+
+Post 7 ended with persistent connections: one TCP socket, reused for many requests. But the reuse is serial — a request waits for the last byte of the previous response.
+
+<Net09H11Timeline />
+
+Assume a 100 ms round trip: 30 resources on one connection cost about 30 serial round trips, nearly 3 seconds of waiting. Browsers open about 6 parallel connections per origin instead — each paying its own TCP handshake (post 4) plus TLS 1.3 (post 8), the per-connection cost post 6 tallied.
+
+**The trap:** Believing keep-alive removed the waiting. It removed per-request handshakes; responses still queue one by one, and six connections multiply setup cost rather than remove the queue.
+
+> **Say it in an interview:** HTTP/1.1 serializes request/response pairs on one connection, so browsers open roughly 6 connections per origin — each paying its own TCP and TLS setup.
+
+## 2. Frames and streams: multiplexing one connection
+
+Instead of opening more connections, HTTP/2 (RFC 9113) changes what travels on one: each message is chopped into frames tagged with a stream ID; a stream is one request/response pair.
+
+<Net09Streams />
+
+One connection now carries many concurrent streams, none queueing behind a slow one. The cap is `SETTINGS_MAX_CONCURRENT_STREAMS`: RFC 9113 recommends at least 100, and clients assume 100 without waiting for SETTINGS. `curl -w` on https://example.com/ reports `http_version=2` today.
+
+**The trap:** Reading multiplexing as unlimited parallelism. Streams are capped, and they still share one connection's TCP state — one congestion window, one ordered byte stream.
+
+> **Say it in an interview:** HTTP/2 multiplexes many streams over one TCP connection by cutting messages into frames tagged with stream IDs, so requests share the wire instead of queueing behind each other.
+
+## 3. Head-of-line blocking: the HTTP layer fix, the TCP layer leftover
+
+Multiplexing removed the queue at the HTTP layer. The queue below it, inside TCP, is untouched — the seam of senior questions.
+
+There are two head-of-line blocking problems. HTTP-layer: a slow response blocks every request behind it on one HTTP/1.1 connection; HTTP/2 fixes this — streams interleave independently. TCP-layer: TCP delivers one strictly ordered byte stream (post 5), where a lost segment stalls every byte behind it until retransmission. HTTP/2's frames all ride that single stream, so one lost segment stalls every stream at once.
+
+<Net09HolBlocking />
+
+**The trap:** Answering "HTTP/2 solved head-of-line blocking." It solved the HTTP layer only — precisely why QUIC exists.
+
+> **Say it in an interview:** HTTP/2 removes head-of-line blocking at the HTTP layer only — all streams share one ordered TCP byte stream, so one lost packet stalls every stream until retransmission.
+
+## 4. QUIC: rebuilding transport over UDP
+
+Fixing the TCP layer means changing TCP itself — impossible to roll out past every middlebox. So HTTP/3 (RFC 9114) runs over QUIC (RFC 9000), a transport rebuilt in user space on UDP.
+
+UDP is only the envelope — its datagrams already cross every middlebox. Inside, QUIC re-implements TCP's retransmission and congestion control per stream: a lost packet stalls only that stream. And it folds in the TLS 1.3 handshake (post 8): transport and crypto are one exchange.
+
+<Net09QuicHandshake />
+
+Fresh TCP plus TLS 1.3 costs two round trips before the first request (post 8 measured TLS at about one extra on connect); QUIC's combined handshake costs one.
+
+**The trap:** Dismissing QUIC as "just UDP." UDP is the delivery shell; QUIC implements reliability itself, per stream, in user space.
+
+> **Say it in an interview:** QUIC is a user-space transport over UDP whose streams deliver independently and whose handshake folds TLS 1.3 in — one round trip instead of the two that TCP plus TLS stack.
+
+## 5. 0-RTT and connection migration
+
+One round trip is still a round trip. For returning clients, QUIC borrows TLS 1.3 session resumption (post 8): the first request travels as 0-RTT early data in the opening flight.
+
+Early data can be replayed, so servers accept it only for requests safe to run twice. And a TCP connection is keyed by its 4-tuple (post 4) — Wi-Fi to cellular kills it mid-download; QUIC's connection IDs survive the IP change.
+
+<Net09ZeroRtt />
+
+The wire already advertises this. `curl -sI https://www.cloudflare.com/` answers:
+
+<TerminalOutput command="curl -sI https://www.cloudflare.com/" label="curl · HTTP/2 answers, HTTP/3 offered" caption="Early Hints over HTTP/2, then 200; alt-svc advertises HTTP/3 on the same origin for the next connection (ma=86400, one day).">
+```text
+HTTP/2 103
+
+HTTP/2 200
+alt-svc: h3=":443"; ma=86400
+```
+</TerminalOutput>
+
+**The trap:** Putting non-repeatable requests into 0-RTT: a payment POST sent as early data can be replayed by the network itself.
+
+> **Say it in an interview:** QUIC's 0-RTT sends a resumed connection's first request in the opening flight — safe only for replay-tolerant requests — and connection IDs survive an IP change.
+
+## 6. When multiplexing becomes a weapon: Rapid Reset
+
+Multiplexing made one connection strong enough to carry a page — Rapid Reset (CVE-2023-44487) shows it cuts both ways.
+
+The mechanics, from Cloudflare's October 2023 write-up: on one HTTP/2 connection, send HEADERS to open stream 1, then RST_STREAM to cancel immediately; repeat with stream 3, 5, 7… The server does real work on every HEADERS — parse, route, allocate — and a canceled stream no longer counts toward `SETTINGS_MAX_CONCURRENT_STREAMS`: no limit is ever crossed, one connection, unbounded request churn.
+
+<Net09RapidReset />
+
+A botnet of about 20,000 machines peaked just above 201 million requests per second — about three times the previous record. The flood saturated the pipe between Cloudflare's TLS-termination proxy and its business-logic proxy upstream: bare `502 Bad Gateway`, about 1% of requests impacted in the first wave, peaks around 12% on August 29. HTTP/1.x was immune — each connection finishes one request before the next. Mitigation: count client-sent RST_STREAM per connection, close abusive ones with GOAWAY.
+
+**The trap:** Defending by lowering the concurrency limit. Canceled streams drop out of the count; the defense is rate-limiting client-sent RST_STREAM.
+
+> **Say it in an interview:** Rapid Reset sends HEADERS then an instant RST_STREAM per stream; canceled streams leave the concurrency count — defend by counting RST_STREAM frames, not the limit.
+
+## Remember this
+
+1. HTTP/1.1 serializes each pair on one connection; browsers open about 6 per origin, each paying TCP and TLS setup.
+2. HTTP/2 multiplexes frames by stream ID on one TCP connection; the stream cap: recommended at least 100, clients assume 100.
+3. HTTP/2 fixes HTTP-layer head-of-line blocking only; one lost TCP segment stalls every stream until retransmission.
+4. QUIC over UDP: streams deliver independently, TLS 1.3 folded in — one round trip before the first request, not two.
+5. 0-RTT early data is replayable (only requests safe to run twice); connection IDs survive an IP change.
+6. Rapid Reset churns HEADERS plus instant RST_STREAM past any concurrency limit (just above 201 million req/s); count client RST_STREAM per connection, close with GOAWAY.
+
+## Asked in interviews
+
+<InterviewQ q="Why did HTTP/2 multiplex one connection instead of more HTTP/1.1 connections?">
+- More connections just add parallel queues, each paying its own TCP and TLS setup.
+- Six connections multiply setup and per-connection state; the queue stays.
+- Frames with stream IDs share one already-paid connection.
+</InterviewQ>
+
+<InterviewQ q="A single TCP packet is lost. Why can every HTTP/2 stream stall?">
+- All streams ride one ordered TCP byte stream.
+- Every byte behind the gap waits for retransmission (post 5).
+- Stream IDs do not exist at the TCP layer.
+</InterviewQ>
+
+<InterviewQ q="What does QUIC gain by building on UDP instead of a new IP protocol number?">
+- UDP datagrams cross middleboxes that drop unknown IP protocols.
+- User-space deployment evolves without OS or hardware upgrades.
+- Reliability is re-implemented per stream; UDP is the envelope.
+</InterviewQ>
+
+<InterviewQ q="What is 0-RTT, and which request does not belong in it?">
+- 0-RTT sends a resumed connection's first request in the opening flight.
+- Early data is replayable, so it must be safe to run twice.
+- A payment POST does not belong; a read-only GET does.
+</InterviewQ>
+
+<InterviewQ q="Why does lowering SETTINGS_MAX_CONCURRENT_STREAMS not stop Rapid Reset?">
+- HEADERS is followed by an instant RST_STREAM; canceled streams leave the count.
+- Active streams stay near zero while request rate is unbounded.
+- Count client RST_STREAM per connection; close abusive ones with GOAWAY.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+HTTP/1.1 (bài 7) gửi từng request một trên kết nối TCP được TLS (bài 8) bảo vệ. Bài này leo từ cái giá đó lên multiplexing, chỗ blocking TCP vẫn giữ, QUIC trên UDP, và Rapid Reset.
+
+## 1. Mỗi lần một request: cái giá của HTTP/1.1
+
+Bài 7 kết thúc ở kết nối giữ lâu: một socket TCP tái dùng cho nhiều request. Nhưng việc tái dùng là tuần tự — request sau chờ byte cuối của response trước.
+
+<Net09H11Timeline />
+
+Giả sử một vòng khứ hồi (RTT) 100 ms: 30 tài nguyên trên một kết nối tốn khoảng 30 vòng xếp hàng, ngót 3 giây chỉ để chờ. Trình duyệt mở khoảng 6 kết nối song song cho mỗi origin — mỗi kết nối tự trả bắt tay TCP (bài 4) cộng TLS 1.3 (bài 8), chi phí từng kết nối bài 6 đã tính.
+
+**Cái bẫy:** Tin rằng keep-alive đã xoá được việc chờ. Nó chỉ xoá bắt tay cho từng request; response vẫn xếp hàng từng cái một, và sáu kết nối nhân chi phí mở màn thay vì xoá hàng chờ.
+
+> **Điểm cần nhớ khi phỏng vấn:** HTTP/1.1 serializes request/response pairs on one connection, so browsers open roughly 6 connections per origin — each paying its own TCP and TLS setup.
+
+## 2. Frame và stream: đa hợp một kết nối
+
+Thay vì mở thêm kết nối, HTTP/2 (RFC 9113) đổi luôn thứ đang chạy trên một kết nối: mỗi bản tin được cắt thành frame mang stream ID; một stream là một cặp request/response.
+
+<Net09Streams />
+
+Một kết nối giờ chở nhiều stream đồng thời, không cái nào xếp sau response chậm. Giới hạn là `SETTINGS_MAX_CONCURRENT_STREAMS`: RFC 9113 khuyến nghị ít nhất 100, và client mặc định 100 không chờ SETTINGS. `curl -w` trên https://example.com/ hôm nay đã báo `http_version=2`.
+
+**Cái bẫy:** Hiểu multiplexing là song song không giới hạn. Stream bị chặn mức, và chúng vẫn dùng chung trạng thái TCP của một kết nối — một cửa sổ tắc nghẽn, một dòng byte có thứ tự.
+
+> **Điểm cần nhớ khi phỏng vấn:** HTTP/2 multiplexes many streams over one TCP connection by cutting messages into frames tagged with stream IDs, so requests share the wire instead of queueing behind each other.
+
+## 3. Head-of-line blocking: HTTP đã sửa, TCP còn đó
+
+Multiplexing đã xoá hàng chờ ở tầng HTTP. Hàng chờ bên dưới, trong TCP, vẫn nguyên — chỗ nối của câu hỏi Senior.
+
+Có hai bài toán head-of-line blocking. Tầng HTTP: một response chậm chặn mọi request xếp sau trên một kết nối HTTP/1.1; HTTP/2 sửa được — stream đan xen, tiến triển độc lập. Tầng TCP: TCP giao một dòng byte nghiêm ngặt thứ tự (bài 5), nơi một segment rơi làm khựng mọi byte phía sau tới khi gửi lại. Frame của HTTP/2 đều chạy trên đúng dòng đó, nên một segment rơi làm khựng cùng lúc mọi stream.
+
+<Net09HolBlocking />
+
+**Cái bẫy:** Trả lời "HTTP/2 đã giải quyết head-of-line blocking". Nó chỉ giải quyết ở tầng HTTP — và đó chính là lý do QUIC ra đời.
+
+> **Điểm cần nhớ khi phỏng vấn:** HTTP/2 removes head-of-line blocking at the HTTP layer only — all streams share one ordered TCP byte stream, so one lost packet stalls every stream until retransmission.
+
+## 4. QUIC: xây lại tầng transport trên UDP
+
+Sửa tầng TCP đồng nghĩa thay đổi chính TCP — không thể rải khắp mọi middlebox. Nên HTTP/3 (RFC 9114) chạy trên QUIC (RFC 9000), tầng transport xây lại trong user space trên nền UDP.
+
+UDP chỉ là lớp vỏ — datagram của nó vốn qua được mọi middlebox. Bên trong, QUIC tự cài lại việc gửi lại gói mất và kiểm soát tắc nghẽn của TCP theo từng stream: một gói rơi chỉ khựng đúng stream của nó. Và nó gộp luôn bắt tay TLS 1.3 (bài 8): transport và mã hoá là một trao đổi.
+
+<Net09QuicHandshake />
+
+TCP mới cộng TLS 1.3 tốn hai vòng khứ hồi trước request đầu (bài 8 đo thấy TLS tương đương thêm một vòng trên connect); bắt tay gộp của QUIC chỉ tốn một.
+
+**Cái bẫy:** Phủ QUIC là "chỉ là UDP". UDP là lớp vỏ giao nhận; QUIC tự cài đặt độ tin cậy, theo từng stream, trong user space.
+
+> **Điểm cần nhớ khi phỏng vấn:** QUIC is a user-space transport over UDP whose streams deliver independently and whose handshake folds TLS 1.3 in — one round trip instead of the two that TCP plus TLS stack.
+
+## 5. 0-RTT và connection migration
+
+Một vòng khứ hồi vẫn là một vòng khứ hồi. Với client từng kết nối, QUIC mượn phục hồi phiên của TLS 1.3 (bài 8) để xoá nốt: request đầu đi ngay trong chuyến đầu dưới dạng early data 0-RTT.
+
+Early data có thể bị phát lại, nên server chỉ nhận cho request chạy hai lần vẫn an toàn. Còn kết nối TCP gắn với bộ 4 (bài 4) — Wi-Fi sang sóng di động giết nó giữa chừng; connection ID của QUIC sống qua lần đổi IP.
+
+<Net09ZeroRtt />
+
+Trên dây thật đã có quảng cáo sẵn. `curl -sI https://www.cloudflare.com/` trả về:
+
+<TerminalOutput command="curl -sI https://www.cloudflare.com/" label="curl · HTTP/2 trả lời, HTTP/3 được mời" caption="Early Hints qua HTTP/2 rồi 200; alt-svc quảng cáo HTTP/3 trên cùng origin cho lần kết nối sau (ma=86400, tức một ngày).">
+```text
+HTTP/2 103
+
+HTTP/2 200
+alt-svc: h3=":443"; ma=86400
+```
+</TerminalOutput>
+
+**Cái bẫy:** Đưa request không thể chạy lại vào 0-RTT: một POST thanh toán gửi early data có thể bị chính mạng phát lại.
+
+> **Điểm cần nhớ khi phỏng vấn:** QUIC's 0-RTT sends a resumed connection's first request in the opening flight — safe only for replay-tolerant requests — and connection IDs survive an IP change.
+
+## 6. Khi multiplexing thành vũ khí: Rapid Reset
+
+Multiplexing khiến một kết nối mạnh đủ chở cả trang — Rapid Reset (CVE-2023-44487) cho thấy nó cắt cả hai chiều.
+
+Cơ chế, theo phân tích của Cloudflare tháng 10-2023: trên một kết nối HTTP/2, gửi HEADERS mở stream 1, rồi RST_STREAM huỷ ngay; lặp lại với stream 3, 5, 7… Server làm việc thật trên mỗi HEADERS — parse, định tuyến, cấp phát — còn stream bị huỷ không còn tính vào `SETTINGS_MAX_CONCURRENT_STREAMS`: không giới hạn nào được chạm, một kết nối, dòng request không giới hạn.
+
+<Net09RapidReset />
+
+Botnet khoảng 20.000 máy đạt đỉnh hơi trên 201 triệu request mỗi giây — gấp khoảng ba lần kỷ lục trước. Cơn lũ bão hoà đường ống giữa proxy giải mã TLS của Cloudflare và proxy business-logic phía sau: `502 Bad Gateway` trơ trọi, khoảng 1% request ảnh hưởng trong đợt đầu, có lúc vọt khoảng 12% ngày 29-8. HTTP/1.x miễn nhiễm — mỗi kết nối làm xong một request rồi mới tới kế. Giải pháp: đếm frame RST_STREAM client gửi mỗi kết nối, đóng kết nối lạm dụng bằng GOAWAY.
+
+**Cái bẫy:** Phòng thủ bằng cách hạ giới hạn đồng thời. Stream bị huỷ rơi khỏi số đếm; phòng thủ đúng là giới hạn tần suất RST_STREAM client gửi.
+
+> **Điểm cần nhớ khi phỏng vấn:** Rapid Reset sends HEADERS then an instant RST_STREAM per stream; canceled streams leave the concurrency count — defend by counting RST_STREAM frames, not the limit.
+
+## Cần nhớ
+
+1. HTTP/1.1 xếp hàng từng cặp trên một kết nối; trình duyệt mở khoảng 6 kết nối mỗi origin, mỗi cái trả chi phí TCP và TLS.
+2. HTTP/2 đa hợp frame theo stream ID trên một kết nối TCP; mức stream đồng thời: khuyến nghị ít nhất 100, client mặc định 100.
+3. HTTP/2 chỉ sửa head-of-line blocking ở tầng HTTP; một segment TCP rơi làm khựng mọi stream tới khi gửi lại.
+4. QUIC trên UDP: stream giao độc lập, TLS 1.3 gộp vào — một vòng khứ hồi trước request đầu, thay vì hai.
+5. Early data 0-RTT có thể bị phát lại (chỉ request chạy hai lần vẫn an toàn); connection ID sống qua lần đổi IP.
+6. Rapid Reset chảy HEADERS cộng RST_STREAM tức thì vượt mọi giới hạn đồng thời (hơi trên 201 triệu req/s); đếm RST_STREAM client gửi mỗi kết nối, đóng bằng GOAWAY.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao HTTP/2 chọn đa hợp một kết nối thay vì mở thêm kết nối HTTP/1.1?">
+- Thêm kết nối chỉ thêm hàng xếp song song, mỗi cái tự trả chi phí TCP và TLS.
+- Sáu kết nối nhân chi phí mở màn và trạng thái từng kết nối; hàng chờ vẫn còn.
+- Frame mang stream ID dùng chung một kết nối đã trả xong chi phí.
+</InterviewQ>
+
+<InterviewQ q="Một gói TCP bị rơi. Vì sao mọi stream trên một kết nối HTTP/2 có thể khựng?">
+- Mọi stream chạy trên một dòng byte TCP có thứ tự.
+- Mọi byte phía sau chỗ trống chờ được gửi lại (bài 5).
+- Stream ID không tồn tại ở tầng TCP.
+</InterviewQ>
+
+<InterviewQ q="QUIC được gì khi xây trên UDP thay vì một số giao thức IP mới?">
+- Datagram UDP qua được middlebox sẽ đánh rơi giao thức IP lạ.
+- Triển khai trong user space tiến hoá được, không chờ nâng cấp OS hay phần cứng.
+- Độ tin cậy cài lại theo từng stream; UDP chỉ là lớp vỏ.
+</InterviewQ>
+
+<InterviewQ q="0-RTT là gì, và request nào không nên đưa vào 0-RTT?">
+- 0-RTT đưa request đầu của kết nối đã dùng lại đi ngay trong chuyến đầu.
+- Early data có thể bị phát lại, nên phải an toàn khi chạy hai lần.
+- POST thanh toán không thuộc early data; GET chỉ đọc thì được.
+</InterviewQ>
+
+<InterviewQ q="Vì sao hạ SETTINGS_MAX_CONCURRENT_STREAMS không chặn được Rapid Reset?">
+- HEADERS được theo sát bởi RST_STREAM tức thì; stream bị huỷ rời khỏi số đếm.
+- Số stream đang mở gần bằng không trong khi tốc độ request không giới hạn.
+- Đếm RST_STREAM client gửi mỗi kết nối; đóng kết nối lạm dụng bằng GOAWAY.
+</InterviewQ>
+
+</Vi>

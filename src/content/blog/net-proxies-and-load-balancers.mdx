@@ -1,0 +1,331 @@
+---
+title: "Proxies and load balancers: the boxes in front of your server"
+title_vi: "Proxy và load balancer: các hộp đứng trước server của bạn"
+description: "Forward vs reverse proxies, L4 vs L7, balancing algorithms, health checks, X-Forwarded-For, PROXY protocol, TLS termination and edge caching — the 2019 Cloudflare regex outage."
+description_vi: "Forward proxy với reverse proxy, L4 với L7, thuật toán cân bằng, health check, X-Forwarded-For, PROXY protocol, chấm dứt TLS và cache ở edge — sự cố regex Cloudflare 2019."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "proxy", "load-balancer", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "Details of the Cloudflare outage on July 2, 2019", author: "John Graham-Cumming (Cloudflare)", url: "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/" }
+  - { title: "RFC 9110: HTTP Semantics", author: "R. Fielding, M. Nottingham, J. Reschke (IETF)", url: "https://www.rfc-editor.org/rfc/rfc9110" }
+  - { title: "The PROXY protocol, versions 1 & 2", author: "Willy Tarreau (HAProxy Technologies)", url: "https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net10Algorithms from '../../components/mdx/Net10Algorithms.astro';
+import Net10HealthChecks from '../../components/mdx/Net10HealthChecks.astro';
+import Net10HeaderChain from '../../components/mdx/Net10HeaderChain.astro';
+import Net10L4L7 from '../../components/mdx/Net10L4L7.astro';
+import Net10TlsCache from '../../components/mdx/Net10TlsCache.astro';
+import Net10Topologies from '../../components/mdx/Net10Topologies.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+In production almost no request goes straight from a client to your handler — something else answers first.
+
+## 1. Almost nothing is reached directly anymore
+
+A **proxy** is any program that ends one connection and opens another on someone's behalf — *whose* behalf is the section:
+
+- A **forward proxy** serves the **client**: at the egress (post 2's office network), servers see the proxy's IP.
+- A **reverse proxy** serves the **server**: clients dial one address; the proxy fans requests across hidden backends.
+
+<Net10Topologies />
+
+The same software — nginx, HAProxy — plays both roles; the configuring side decides.
+
+**The trap:** Believing "the client connects to our server." The client's TCP connection ends at the proxy — your peer is the proxy (see section 5).
+
+> **Say it in an interview:** A forward proxy acts for the client; a reverse proxy acts for the server, hiding its backends — same software, opposite sides.
+
+## 2. L4 vs L7: where the proxy reads the packet
+
+Whichever side it serves, the proxy also chooses how much of each message it reads: the L4-vs-L7 choice.
+
+An **L4 balancer** reads source and destination IP and port, nothing else: it picks a backend and copies bytes, never parsing HTTP — blind to paths and status codes.
+
+An **L7 proxy** reads the request — method, path, headers — so `/api` and `/static` can reach different pools and failed requests can be retried. The price: parsing every request, and the origin holds keep-alive pools (post 6) to the proxy, not clients.
+
+<Net10L4L7 />
+
+Cost scales with what it reads — and an L7 hop can fail alone (Cloudflare's 2023 Rapid Reset 502s, post 9).
+
+**The trap:** Asking an L4 balancer for HTTP behavior — it cannot read your status codes, and every HTTP-aware feature needs an L7 hop.
+
+> **Say it in an interview:** An L4 balancer routes by IP and port without parsing; an L7 proxy reads the whole request — routing and retries at the cost of parsing CPU.
+
+## 3. Choosing a backend: round-robin, least-connections, consistent hash
+
+Depth chosen, every new connection or request raises one question: which backend gets it?
+
+- **Round-robin** hands out 1, 2, 3, 1, 2, 3 — a slow backend still receives its full share, and its queue grows.
+- **Least-connections** sends the next request where the fewest connections (L4) or in-flight requests (L7) are: live load, not assumption.
+- **Consistent hash** hashes a stable key — client IP, session cookie — onto the backends: caches stay warm, and removing one backend moves only a fraction of keys.
+
+<Net10Algorithms />
+
+**The trap:** Hashing on client IP when thousands share one egress address (post 2's NAT): a whole office becomes one hash key on one backend.
+
+> **Say it in an interview:** Round-robin splits evenly but is blind to slow backends; least-connections follows live load; consistent hash pins a stable key to one backend so caches survive changes.
+
+## 4. Health checks: pull a dead backend before users notice
+
+Every algorithm above assumes each backend is alive. Something must keep testing that belief — the health check.
+
+The balancer probes each backend — assume a `GET /healthz` every 5 seconds. Two consecutive failures mark it **DOWN**: no new requests (in-flight ones may still fail). Probing continues quietly; successes mark it UP.
+
+Post 7's codes (RFC 9110) say who gave up: an upstream dying mid-request is **502**, an overloaded one **503**, a too-slow one **504**. With *no* healthy backend, the balancer answers **503**.
+
+<Net10HealthChecks />
+
+**The trap:** A `/healthz` that returns 200 while the database pool is empty: the balancer keeps sending real requests to a service that cannot serve them.
+
+> **Say it in an interview:** Health checks move failure discovery from users to the balancer — and only with no backend left does the proxy answer 503.
+
+## 5. Who is the client? X-Forwarded-For and PROXY protocol
+
+The connection your server accepts was made by the proxy: `getpeername` (`RemoteAddr`) returns the proxy's IP, and logging, rate limits and abuse bans quietly break.
+
+HTTP's answer is the **`X-Forwarded-For`** header, appended hop by hop. Suppose the client's IP is `203.0.113.7` and the edge sits at `10.0.0.9`: the edge writes `X-Forwarded-For: 203.0.113.7`; the next proxy appends what it received — the origin sees `X-Forwarded-For: 203.0.113.7, 10.0.0.9`. Leftmost: the original client. Rightmost: the nearest hop.
+
+<Net10HeaderChain />
+
+Not parsing HTTP? The **PROXY protocol** (HAProxy) puts the true source IP:port on one line *before* the first application byte (`PROXY TCP4 203.0.113.7 10.0.0.5 52000 443`) — no payload to parse.
+
+**The trap:** The header is plain text, and clients can send it too: if your edge *appends to* what the client shipped, a client forges a fake first entry. The edge must overwrite.
+
+> **Say it in an interview:** Behind a reverse proxy your peer is the proxy: trust X-Forwarded-For only if the edge overwrites it, or use PROXY protocol for non-HTTP hops.
+
+## 6. TLS termination and edge caching
+
+One box answering for the origin picks up two more jobs: ending TLS, and answering from a cache.
+
+**TLS termination:** the client's handshake (post 8) now ends at the edge, which holds the certificate and speaks plain HTTP — or mTLS — to the origin.
+
+**Edge caching:** the proxy checks its store first, obeying `Cache-Control` (post 7): a hit answers with no origin round trip. Many points of presence later: a **CDN**. On the author's machine (2026-12-15):
+
+<TerminalOutput command="curl -sI https://www.cloudflare.com/ && curl -sI https://blog.cloudflare.com/ && dig +short www.cloudflare.com A" label="zsh · curl + dig" caption="Two requests seconds apart from one machine: www answered by the SIN point of presence, then blog by HKG. The blog response was an edge copy held for 303 seconds and refreshing in the background; dig shows the name's A records.">
+```text
+server: cloudflare
+cf-ray: a6a397f8bf40db41-SIN
+
+cf-cache-status: UPDATING
+cf-ray: a6a397f9fe3f84f1-HKG
+age: 303
+
+104.16.123.96
+104.16.124.96
+```
+</TerminalOutput>
+
+<Net10TlsCache />
+
+Edge power has a floor — Cloudflare hit it on July 2, 2019: one WAF managed-rule regex (core `.*.*=.*`) hit catastrophic backtracking — 20 `x`'s took 555 steps to match, a failing non-match 4,067. Edge config deploys fast (p99 = 2.29 s), so the rule saturated every HTTP/HTTPS core worldwide within seconds: 27 minutes of global outage for proxying, edge cache and WAF, visitors seeing 502 from frontline web servers that could not reach their worker processes. A global WAF terminate at 14:07 UTC had traffic normal by 14:09.
+
+Two lessons: everything in front of the origin joins the critical path — even the box bought to protect it; and rescue tooling must not sit behind the system it rescues (Cloudflare's dashboard did).
+
+**The trap:** The edge you added to remove single points of failure is itself one — and the kill switch lived behind the same edge it needed to kill.
+
+> **Say it in an interview:** TLS termination moves the handshake to the edge and cache hits remove the origin round trip — but everything in front of the origin is on the critical path (Cloudflare, 2019).
+
+## Remember this
+
+1. Forward proxy serves the client; reverse proxy serves the server (one address, many hidden backends).
+2. L4 reads IP and port only; L7 reads the whole request — routing and retries for parsing CPU.
+3. Round-robin splits evenly, least-connections follows live load, consistent hash pins a key to one backend so caches stay warm.
+4. Health checks mark DOWN after consecutive failures; with no healthy backend the balancer answers 503 (502 broken reply, 504 timeout).
+5. Behind a proxy your peer is the proxy: X-Forwarded-For is trustworthy only when the edge overwrites it; PROXY protocol carries the true IP:port before the first byte.
+6. TLS termination and edge caching move work off the origin — and put the edge on the critical path: one Cloudflare regex, 27 minutes, worldwide.
+
+## Asked in interviews
+
+<InterviewQ q="What is the difference between a forward proxy and a reverse proxy?">
+- Forward proxy: client-side, at the egress; servers see the proxy's IP.
+- Reverse proxy: server-side; one public address hides the backends.
+- Same software (nginx, HAProxy) — the configuring side decides.
+</InterviewQ>
+
+<InterviewQ q="When would you pick an L4 load balancer instead of an L7 proxy?">
+- L4 reads only IP and port: cheap, protocol-agnostic, routes whole connections.
+- Need L7 for path routing, rewrites, or retries.
+- Cost scales with what it reads; every L7 hop can fail.
+</InterviewQ>
+
+<InterviewQ q="Round-robin keeps sending traffic to a backend that answers in 30 seconds. What do you change?">
+- Round-robin is blind: the slow backend still gets its even share.
+- Least-connections: send where the fewest connections or in-flight requests are.
+- And ask why it is still listed — health checks should pull it.
+</InterviewQ>
+
+<InterviewQ q="Your origin logs show the load balancer's IP for every request. What happened, and how do you fix it?">
+- The balancer terminates the client's TCP connection and opens its own upstream.
+- Read X-Forwarded-For, appended hop by hop: leftmost is the original client.
+- Trust it only if your edge overwrites it; else PROXY protocol.
+</InterviewQ>
+
+<InterviewQ q="What does terminating TLS at the edge change for the origin, and what new risk does the edge create?">
+- Handshake, certificate, crypto CPU move to the edge; inside, plain HTTP or mTLS.
+- A cache hit answers from the edge, obeying Cache-Control.
+- The edge is on every request's critical path — one Cloudflare regex: 27 minutes, worldwide.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Trong production gần như chẳng request nào đi thẳng từ client tới handler của bạn — luôn có một hộp máy khác trả lời trước.
+
+## 1. Gần như không gì còn được truy cập trực tiếp
+
+Một **proxy** là chương trình kết thúc một kết nối và mở kết nối khác thay mặt ai đó — "ai đó" là mục này:
+
+- **Forward proxy** phục vụ **client**: đứng ở lối ra (mạng công ty bài 2), server thấy IP của proxy.
+- **Reverse proxy** phục vụ **server**: client quay về một địa chỉ; proxy chia request cho các backend ẩn.
+
+<Net10Topologies />
+
+Cùng một phần mềm — nginx, HAProxy — đóng cả hai vai; phía cấu hình quyết định.
+
+**Cái bẫy:** Tin rằng "client kết nối thẳng vào server của ta." Kết nối TCP của client kết thúc ở proxy — đầu nối của bạn là proxy (xem mục 5).
+
+> **Điểm cần nhớ khi phỏng vấn:** A forward proxy acts for the client; a reverse proxy acts for the server, hiding its backends — same software, opposite sides.
+
+## 2. L4 với L7: proxy đọc gói tin đến đâu
+
+Dù phục vụ phía nào, proxy cũng phải chọn đọc từng message đến độ sâu nào: đó là lựa chọn L4 hay L7.
+
+**Cân bằng L4** đọc IP và port nguồn/đích, ngoài ra không đọc gì: chọn một backend rồi sao chép byte, không bao giờ parse HTTP — mù trước path và mã trạng thái.
+
+**Proxy L7** đọc chính request — method, path, header — nên `/api` và `/static` đi được hai pool khác nhau, request fail thử lại được. Cái giá: parse từng request, và origin giờ giữ keep-alive pool (bài 6) với proxy, không phải với client.
+
+<Net10L4L7 />
+
+Chi phí tỉ lệ với mức nó đọc — và chặng L7 có thể tự hỏng (502 Rapid Reset 2023 của Cloudflare, bài 9).
+
+**Cái bẫy:** Đòi hành vi HTTP từ cân bằng L4 — nó không đọc được mã trạng thái, và mọi tính năng hiểu HTTP cần chặng L7.
+
+> **Điểm cần nhớ khi phỏng vấn:** An L4 balancer routes by IP and port without parsing; an L7 proxy reads the whole request — routing and retries at the cost of parsing CPU.
+
+## 3. Chọn backend: round-robin, least-connections, consistent hash
+
+Chọn xong độ sâu, mỗi kết nối hay request mới nảy sinh một câu hỏi: backend nào nhận nó?
+
+- **Round-robin** phát 1, 2, 3, 1, 2, 3 — backend chậm vẫn nhận đủ phần, và hàng đợi của nó dài ra.
+- **Least-connections** gửi request kế tiếp tới nơi có ít kết nối (L4) hoặc ít request đang chạy (L7) nhất: bám tải thực, không phỏng đoán.
+- **Consistent hash** băm một key ổn định — IP client, session cookie — lên các backend: cache giữ ấm, và bớt một backend chỉ dời một phần key.
+
+<Net10Algorithms />
+
+**Cái bẫy:** Băm theo IP client khi hàng nghìn user chung một địa chỉ ra (NAT bài 2): cả một văn phòng thành một key duy nhất trên một backend.
+
+> **Điểm cần nhớ khi phỏng vấn:** Round-robin splits evenly but is blind to slow backends; least-connections follows live load; consistent hash pins a stable key to one backend so caches survive changes.
+
+## 4. Health check: rút backend chết trước khi người dùng kịp nhận ra
+
+Mọi thuật toán trên đều ngầm giả định backend còn sống. Phải có thứ kiểm tra liên tục niềm tin đó — health check.
+
+Balancer tự thăm dò từng backend — giả sử `GET /healthz` mỗi 5 giây. Hai lần fail liên tiếp đánh dấu **DOWN**: không nhận request mới (request đang chạy vẫn có thể hỏng). Thăm dò tiếp diễn lặng lẽ; có thành công là đánh dấu UP.
+
+Bộ mã của bài 7 (RFC 9110) cho biết ai bỏ cuộc: upstream chết giữa chừng là **502**, quá tải là **503**, chậm quá là **504**. Khi *không còn* backend nào khỏe, balancer trả **503**.
+
+<Net10HealthChecks />
+
+**Cái bẫy:** Một `/healthz` trả 200 khi pool database rỗng: balancer cứ gửi request thật tới một dịch vụ không phục vụ được gì.
+
+> **Điểm cần nhớ khi phỏng vấn:** Health checks move failure discovery from users to the balancer — and only with no backend left does the proxy answer 503.
+
+## 5. Client là ai? X-Forwarded-For và PROXY protocol
+
+Kết nối mà server của bạn chấp nhận do proxy tạo ra: `getpeername` (`RemoteAddr`) trả về IP của proxy, nên ghi log, rate limit, cấm abuse đều lặng lẽ gãy.
+
+Lời giải của HTTP là header **`X-Forwarded-For`**, nối thêm qua từng chặng. Giả sử IP client là `203.0.113.7`, edge nằm ở `10.0.0.9`: edge ghi `X-Forwarded-For: 203.0.113.7`; proxy kế tiếp nối thêm phần nó nhận được — origin thấy `X-Forwarded-For: 203.0.113.7, 10.0.0.9`. Trái cùng: client gốc. Phải cùng: chặng gần nhất.
+
+<Net10HeaderChain />
+
+Không parse HTTP? **PROXY protocol** (HAProxy) đặt IP:port nguồn thật trên một dòng *trước* byte ứng dụng đầu tiên (`PROXY TCP4 203.0.113.7 10.0.0.5 52000 443`) — không cần đọc payload.
+
+**Cái bẫy:** Header là plaintext và client cũng gửi được: nếu edge *nối thêm vào* phần client tự gửi, client bịa được một client giả ở vị trí đầu. Edge phải ghi đè.
+
+> **Điểm cần nhớ khi phỏng vấn:** Behind a reverse proxy your peer is the proxy: trust X-Forwarded-For only if the edge overwrites it, or use PROXY protocol for non-HTTP hops.
+
+## 6. Chấm dứt TLS và cache ở edge
+
+Một hộp máy trả lời thay origin sẽ nhận thêm hai việc: chấm dứt TLS, và trả lời từ cache.
+
+**Chấm dứt TLS:** bắt tay của client (bài 8) giờ kết thúc ở edge — nơi giữ chứng chỉ và nói HTTP plaintext — hoặc mTLS — với origin.
+
+**Cache ở edge:** proxy kiểm tra kho của mình trước, tuân theo `Cache-Control` (bài 7): hit trả lời không tốn vòng tới origin. Nhiều điểm hiện diện sau đó: một **CDN**. Trên máy của tác giả (2026-12-15):
+
+<TerminalOutput command="curl -sI https://www.cloudflare.com/ && curl -sI https://blog.cloudflare.com/ && dig +short www.cloudflare.com A" label="zsh · curl + dig" caption="Hai request cách nhau vài giây từ cùng một máy: www được điểm hiện diện SIN đáp, rồi blog được HKG đáp. Response blog là bản cache ở edge giữ 303 giây và đang refresh nền; dig cho thấy các bản ghi A của tên miền.">
+```text
+server: cloudflare
+cf-ray: a6a397f8bf40db41-SIN
+
+cf-cache-status: UPDATING
+cf-ray: a6a397f9fe3f84f1-HKG
+age: 303
+
+104.16.123.96
+104.16.124.96
+```
+</TerminalOutput>
+
+<Net10TlsCache />
+
+Sức mạnh của edge có một đáy — Cloudflare chạm trúng ngày 2/7/2019: một regex của WAF managed rule (lõi `.*.*=.*`) rơi vào catastrophic backtracking — match chuỗi 20 ký tự `x` tốn 555 bước, một lần match thất bại tốn 4.067 bước. Cấu hình edge triển khai nhanh (p99 = 2,29 s), nên rule bão hòa mọi nhân HTTP/HTTPS toàn cầu trong vài giây: 27 phút gián đoạn toàn cầu cho proxying, edge cache và WAF, khách thấy 502 từ các frontline web server không với tới được tiến trình worker. Lệnh terminate WAF toàn cầu lúc 14:07 UTC đưa traffic về bình thường lúc 14:09.
+
+Hai bài học: mọi thứ đặt trước origin đều tham gia đường đi bắt buộc — kể cả hộp máy mua để bảo vệ origin; và công cụ cứu khẩn không được nằm sau hệ thống nó cứu (dashboard của Cloudflare đã vậy).
+
+**Cái bẫy:** Cái edge bạn thêm để xóa điểm hỏng duy nhất lại tự thành một — và công tắc kill nằm sau chính cái edge nó cần giết.
+
+> **Điểm cần nhớ khi phỏng vấn:** TLS termination moves the handshake to the edge and cache hits remove the origin round trip — but everything in front of the origin is on the critical path (Cloudflare, 2019).
+
+## Cần nhớ
+
+1. Forward proxy phục vụ client; reverse proxy phục vụ server (một địa chỉ, nhiều backend ẩn).
+2. L4 chỉ đọc IP và port; L7 đọc trọn request — route và retry đổi bằng CPU parsing.
+3. Round-robin chia đều, least-connections bám tải thực, consistent hash ghim key vào một backend để cache giữ ấm.
+4. Health check đánh dấu DOWN sau vài lần fail liên tiếp; hết backend khỏe thì balancer trả 503 (502 upstream hỏng, 504 quá chậm).
+5. Sau proxy, đầu nối của bạn là proxy: X-Forwarded-For chỉ đáng tin khi edge ghi đè; PROXY protocol mang IP:port thật trước byte đầu.
+6. Chấm dứt TLS và cache ở edge dời việc nặng khỏi origin — và đặt edge lên đường đi bắt buộc: một regex Cloudflare, 27 phút, toàn cầu.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Forward proxy và reverse proxy khác nhau chỗ nào?">
+- Forward proxy: phía client, ở lối ra; server thấy IP của proxy.
+- Reverse proxy: phía server; một địa chỉ công khai che các backend.
+- Cùng một phần mềm (nginx, HAProxy) — phía cấu hình quyết định.
+</InterviewQ>
+
+<InterviewQ q="Khi nào bạn chọn cân bằng L4 thay vì proxy L7?">
+- L4 chỉ đọc IP và port: rẻ, không phụ thuộc giao thức, route cả kết nối.
+- Cần L7 để route theo path, viết lại, hay retry.
+- Chi phí tỉ lệ với mức đọc; mỗi chặng L7 đều có thể hỏng.
+</InterviewQ>
+
+<InterviewQ q="Round-robin cứ gửi traffic tới một backend mất 30 giây mỗi request. Bạn đổi gì?">
+- Round-robin là mù: backend chậm vẫn nhận đều phần của mình.
+- Least-connections: gửi tới nơi ít kết nối hoặc ít request đang chạy nhất.
+- Và hỏi vì sao nó vẫn còn trong danh sách — health check phải rút nó ra.
+</InterviewQ>
+
+<InterviewQ q="Log ở origin hiện IP của load balancer cho mọi request. Chuyện gì xảy ra và sửa thế nào?">
+- Balancer chấm dứt kết nối TCP của client rồi tự mở kết nối upstream.
+- Đọc X-Forwarded-For, nối thêm qua từng chặng: trái cùng là client gốc.
+- Chỉ đáng tin khi edge ghi đè; không thì dùng PROXY protocol.
+</InterviewQ>
+
+<InterviewQ q="Chấm dứt TLS ở edge thay đổi gì cho origin, và edge tạo ra rủi ro mới nào?">
+- Handshake, chứng chỉ, CPU crypto dời về edge; bên trong là HTTP plaintext hoặc mTLS.
+- Cache hit trả lời ngay tại edge, tuân theo Cache-Control.
+- Edge nằm trên đường đi bắt buộc của mọi request — một regex Cloudflare: 27 phút, toàn cầu.
+</InterviewQ>
+
+</Vi>
