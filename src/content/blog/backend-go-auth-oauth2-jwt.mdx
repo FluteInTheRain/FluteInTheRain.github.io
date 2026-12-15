@@ -1,0 +1,526 @@
+---
+title: "Who is calling, and what may they do: passwords, JWT, OAuth2 and ownership"
+title_vi: "Ai đang gọi, và họ được làm gì: mật khẩu, JWT, OAuth2 và quyền sở hữu"
+description: "Authentication says who, authorization says what: slow password hashes, session or token, a signed JWT, Gin middleware, scopes, the OAuth2 code flow, and the check against BOLA."
+description_vi: "Authentication nói bạn là ai, authorization nói bạn được làm gì: hash mật khẩu chậm, session hay token, JWT có chữ ký, middleware Gin, scope, luồng OAuth2 và kiểm tra chống BOLA."
+date: 2026-12-15
+category: "backend"
+tags: ["golang", "gin", "auth", "jwt", "oauth2", "security", "backend"]
+cover: "../../assets/blog/backend-go-auth-oauth2-jwt/bola-404-cover.png"
+cover_alt: "Terminal capture of the Go service: user wren reads her own case c-1 and gets 200, reads finch's case c-2 and gets 404, while the deliberately broken route answers 200 with finch's case"
+draft: true
+sources:
+  - { title: "USPS Site Exposed Data on 60 Million Users", author: "Brian Krebs, Krebs on Security, 21 Nov 2018", url: "https://krebsonsecurity.com/2018/11/usps-site-exposed-data-on-60-million-users/" }
+  - { title: "API1:2023 Broken Object Level Authorization", author: "OWASP API Security Top 10", url: "https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization" }
+  - { title: "Password Storage Cheat Sheet", author: "OWASP", url: "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html" }
+  - { title: "JSON Web Token Best Current Practices (RFC 8725)", author: "IETF", url: "https://datatracker.ietf.org/doc/html/rfc8725" }
+  - { title: "Best Current Practice for OAuth 2.0 Security (RFC 9700)", author: "IETF, January 2025", url: "https://www.rfc-editor.org/rfc/rfc9700.html" }
+  - { title: "golang-jwt/jwt v5", author: "golang-jwt contributors", url: "https://pkg.go.dev/github.com/golang-jwt/jwt/v5" }
+---
+
+import BeG08Bola from '../../components/mdx/BeG08Bola.astro';
+import BeG08Gates from '../../components/mdx/BeG08Gates.astro';
+import BeG08Hash from '../../components/mdx/BeG08Hash.astro';
+import BeG08JwtParts from '../../components/mdx/BeG08JwtParts.astro';
+import BeG08OAuth from '../../components/mdx/BeG08OAuth.astro';
+import BeG08SessionVsToken from '../../components/mdx/BeG08SessionVsToken.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A login proves who you are. It says nothing about what you may touch. The thread: **authentication says who, authorization says what**.
+
+## 1. Two questions, asked in order
+
+Every protected request is checked twice. **Authentication** asks who is calling. **Authorization** asks whether that caller may do this, to this record. The status codes keep them apart: no proof of identity is `401`, a known caller without the right is `403`, and a record that is not theirs is `404` (section 7).
+
+The demo grows the `/cases` service with four users held in memory (no database yet), a `POST /login`, and routes behind a guard:
+
+<TerminalOutput command="JWT_KEY=throwaway-demo-key-not-secret go run ./p08_auth, then curl: log in, log in wrongly, log in as nobody, call without a token" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64 · token shortened with …" caption="A right password gets a token. A wrong password and an unknown user get the same 401 body, so the answer does not reveal which usernames exist. A request with no token never reaches a handler.">
+```text
+$ curl -s -d '{"username":"wren","password":"wren-demo-pass"}' localhost:4329/login
+{"access_token":"eyJhbGciOiJIUzI1NiIs…","expires_in":900,"token_type":"Bearer"} -> 200
+$ curl -s -d '{"username":"wren","password":"nope"}' localhost:4329/login
+{"status":401,"title":"invalid credentials"} -> 401
+$ curl -s -d '{"username":"nobody","password":"nope"}' localhost:4329/login
+{"status":401,"title":"invalid credentials"} -> 401
+$ curl -s localhost:4329/cases/c-1
+{"status":401,"title":"missing bearer token"} -> 401
+```
+</TerminalOutput>
+
+<BeG08Gates />
+
+> **Say it in an interview:** Authentication is who is calling (401); authorization is what they may do (403, or 404 for another's record).
+
+## 2. Store the slow thing
+
+The server keeps a **hash** of each password, never the password. The trap is which hash. SHA-256 is right for file checksums and wrong here, because a thief with a stolen table wants fast guesses. A password hash is slow on purpose and salted. The demo hashes its users like this:
+
+```go
+		hash, err := bcrypt.GenerateFromPassword([]byte(s.password), bcrypt.DefaultCost)
+```
+
+Timing one guess on this machine, run once:
+
+<TerminalOutput command="go run ./p08_auth hash" label="Go 1.27.1 · x/crypto v0.61.0 · darwin/arm64 · one run on a laptop" caption="SHA-256 takes 0.05 microseconds; bcrypt at cost 10 takes 61 ms, about a million times longer; cost 12 is about four times cost 10; argon2id with the OWASP minimum settings takes 26 ms.">
+```text
+sha256                  0.05 microseconds per guess
+bcrypt cost 10          60.9 ms per guess
+  stored: $2a$10$XrF1DgKfEqjhkdMiG.48LuA2d7At80HP5vH.eRQynuXoujgEgMqv.
+bcrypt cost 12         249.7 ms per guess
+argon2id 19MiB t=2      25.9 ms per guess
+```
+</TerminalOutput>
+
+<BeG08Hash />
+
+The stored string carries the algorithm, the cost (`10`) and a random salt. The salt makes two users with the same password hash differently, so one precomputed table cannot attack them all. One login costs the server one hash; an attacker needs millions of guesses, so slow is nothing for you and everything for them. The same slowness makes the login route a way to burn your CPU, so it needs a rate limit. OWASP names Argon2id first (at least 19 MiB, 2 iterations, parallelism 1) and bcrypt with a work factor of at least 10 as the fallback.
+
+> **Say it in an interview:** Store a salted, deliberately slow hash, never the password; the slowness is the defence.
+
+## 3. Session or token?
+
+After login the server must recognise the caller on every later request; the two answers differ in who remembers. A **session** is a random id the server stores (`id → user`). A **token** carries the facts itself plus a signature; the server stores nothing. The demo has both:
+
+<TerminalOutput command="log in both ways, call /session/me and /me, POST /session/logout, call both again" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Logging out deleted one map entry, so the session answers 401. The token was never in any store, so it still answers 200 until it expires.">
+```text
+before logout: session 200  token 200
+after logout:  session 401  token 200
+```
+</TerminalOutput>
+
+<BeG08SessionVsToken />
+
+A session costs a lookup in a shared store per request and can be revoked at once. A token costs a signature check that any server holding the key can do, but cannot be taken back before it expires. Keep tokens short (the demo uses 15 minutes) and put a revocable refresh step behind them.
+
+> **Say it in an interview:** Sessions are revocable state on the server; tokens are stateless but live until they expire.
+
+## 4. A JWT is signed, not secret
+
+A **JWT** has three dot-separated parts: a header, a payload of claims (who, role, expiry) and a signature over both. The payload is only encoded:
+
+<TerminalOutput command="go run ./p08_auth decode $TOKEN" label="Go 1.27.1 · darwin/arm64" caption="Anyone holding the token reads it, no key needed. The signature stops edits, not reading, so nothing secret belongs in it.">
+```text
+{"alg":"HS256","typ":"JWT"}
+{"role":"detective","scopes":["cases:read","cases:write"],"sub":"u-1","exp":1797317235,"iat":1797316335}
+```
+</TerminalOutput>
+
+<BeG08JwtParts />
+
+The server signs with a key and later recomputes the signature, so an edited payload no longer matches. The key never sits in the repository; the demo reads it from the environment and refuses to start without it:
+
+```go
+	// The signing key comes from the environment, never from the source.
+	key := os.Getenv("JWT_KEY")
+	if key == "" {
+		log.Fatal("JWT_KEY is not set")
+	}
+```
+
+Anyone with the key can mint any token, so a leak means rotating it. The guard, not the token, decides how a token is checked: one algorithm, and an expiry is required:
+
+```go
+		_, err := jwt.ParseWithClaims(raw, claims,
+			func(*jwt.Token) (any, error) { return key, nil },
+			jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+```
+
+Three bad tokens, each refused with 401: one expired (a run with a one-second lifetime), one edited to `admin` after signing, and one whose header claims `alg: none`, meaning no signature. RFC 8725 warns that some libraries trust that header:
+
+<TerminalOutput command="curl -s -H 'Authorization: Bearer $BAD' localhost:4329/me, then the server log" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Same 401 body for the client, three precise reasons for the log. The client is told nothing it could use to improve its forgery.">
+```text
+expired:  {"status":401,"title":"invalid token"} -> 401
+edited:   {"status":401,"title":"invalid token"} -> 401
+alg none: {"status":401,"title":"invalid token"} -> 401
+auth: token rejected: token has invalid claims: token is expired by 1s
+auth: token rejected: token signature is invalid: signature is invalid
+auth: token rejected: token signature is invalid: signing method none is invalid
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A JWT is signed, not encrypted; keep the key in the environment, pin the algorithm, set an expiry.
+
+## 5. Middleware asks, scopes answer
+
+This is post 1's middleware chain at work. `authenticate` runs first, verifies the token and stores the claims. `requireScope` runs next and asks the second question for a kind of action:
+
+```go
+		claims := c.MustGet("claims").(*Claims)
+		for _, s := range claims.Scopes {
+			if s == scope {
+				c.Next()
+				return
+			}
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"title": "missing scope " + scope, "status": http.StatusForbidden})
+```
+
+A **scope** is one named permission in the token, here `cases:read` or `cases:write`. A **role** is a job title (`viewer`, `detective`, `admin`) that login maps to scopes, so handlers ask about scopes, not titles. The routes stack both guards:
+
+```go
+	api := r.Group("/", authenticate(s.key))
+	api.GET("/me", s.me)
+	api.GET("/cases/:id", requireScope("cases:read"), s.getCase)
+	api.GET("/bad/cases/:id", requireScope("cases:read"), s.badGetCase)
+	api.POST("/cases/:id/close", requireScope("cases:write"), s.closeCase)
+```
+
+Tam is a viewer; his token holds only `cases:read`:
+
+<TerminalOutput command="curl -s -X POST -H 'Authorization: Bearer $TAM' localhost:4329/cases/c-1/close" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="The token is valid, so this is not a 401. The caller is known and lacks the right: 403.">
+```text
+{"status":403,"title":"missing scope cases:write"} -> 403
+```
+</TerminalOutput>
+
+Scopes say nothing about which record. That is the last gate.
+
+> **Say it in an interview:** Middleware verifies the token once; scopes gate a kind of action: 401 is an unknown caller, 403 a known one without the right.
+
+## 6. OAuth2: let someone else check the password
+
+Sometimes your service should not see the password at all: "Sign in with a provider", or an app acting for a user. **OAuth2** is the protocol for that. Four roles: the user, the client (the app that wants access), the authorization server (checks the password, issues tokens) and the resource server (your API). The authorization-code flow:
+
+1. The client sends the browser to the authorization server with a `state` and a PKCE challenge.
+2. The user signs in there. Your client never sees the password.
+3. The browser comes back with a short-lived **code**.
+4. The client exchanges the code, plus the PKCE verifier, for an access token, over a direct connection.
+
+<BeG08OAuth />
+
+The code travels through the browser, where it can leak, so alone it is useless: only the client holding the verifier can redeem it. That is **PKCE**, which RFC 9700 requires of public clients. The `state` ties the reply to a request you started. The demo builds step 1 and checks step 3's state (the provider is a made-up address on example.com):
+
+<TerminalOutput command="curl -si localhost:4329/oauth/login, then a callback with a state nobody issued" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 · Location line wrapped" caption="The 302 sends the browser to the provider with the code challenge and a random state. A callback carrying a state the server never issued is answered 400.">
+```text
+HTTP/1.1 302 Found
+Location: https://id.example.com/authorize?client_id=case-desk&code_challenge=qOWceWeEQA-481vshGQrsBVpogc_Z72X7JwCLD7em4s
+  &code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A4329%2Foauth%2Fcallback&response_type=code
+  &scope=cases%3Aread&state=ifPgz7hSrE-f_R-s2s35UA
+$ curl -s "localhost:4329/oauth/callback?code=abc&state=forged"
+{"status":400,"title":"unknown state"} -> 400
+```
+</TerminalOutput>
+
+RFC 9700 says the older password grant, where the client collects the password, must not be used.
+
+> **Say it in an interview:** In the authorization-code flow the client trades a short-lived code, protected by PKCE, for a token and never sees the password.
+
+## 7. Whose record is this? (BOLA)
+
+A valid token and the right scope do not say this record is yours. Skipping that check is **BOLA**, Broken Object Level Authorization, number one in the OWASP API Security Top 10. In 2018 a USPS API let any logged-in usps.com user query account details of other users, some 60 million, as Brian Krebs reported: the login worked and the second question was never asked. The demo keeps the bug on purpose beside the fixed route. Wren owns `c-1`; Finch owns `c-2`:
+
+```go
+	found, err := s.cases.Get(c.Param("id"))
+	if err != nil || (found.Owner != claims.Subject && claims.Role != "admin") {
+		c.JSON(http.StatusNotFound, gin.H{"title": "case not found", "status": http.StatusNotFound})
+		return
+	}
+```
+
+<TerminalOutput command="curl -s -H 'Authorization: Bearer $WREN' localhost:4329/cases/c-1, /cases/c-2, /bad/cases/c-2; then with Ada's admin token /cases/c-2" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Wren reads her own case. Finch's case is refused on the real route and handed over on the route that skips the owner check. An admin may read it.">
+```text
+/cases/c-1      {"id":"c-1","title":"The missing gnome","status":"open","owner":"u-1"} -> 200
+/cases/c-2      {"status":404,"title":"case not found"} -> 404
+/bad/cases/c-2  {"id":"c-2","title":"The stolen teapot","status":"open","owner":"u-2"} -> 200
+admin /cases/c-2  {"id":"c-2","title":"The stolen teapot","status":"open","owner":"u-2"} -> 200
+```
+</TerminalOutput>
+
+<BeG08Bola />
+
+It is 404, not 403, because 403 would confirm that `c-2` exists and belongs to someone else. OWASP's advice is to check, in every function that takes an id from the client, that the logged-in user may act on that record; unguessable ids help but do not replace the check.
+
+> **Say it in an interview:** A valid login and scope do not make a record yours: check ownership on every id, and answer 404.
+
+## Remember this
+
+1. Authentication says who (401), authorization says what (403, or 404 for another's record).
+2. Store a salted, slow hash (Argon2id or bcrypt); a fast hash turns a leak into plaintext passwords.
+3. Sessions are revocable server state; tokens are stateless and live until they expire.
+4. A JWT is signed, not encrypted. Keep the key in the environment, pin the algorithm, set an expiry.
+5. Middleware verifies once; scopes gate a kind of action.
+6. In the OAuth2 code flow the client never sees the password; PKCE and `state` protect the code.
+7. Check ownership on every request that takes an id; answer 404.
+
+## Asked in interviews
+
+<InterviewQ q="What is the difference between authentication and authorization, and which status codes go with them?">
+- Authentication is who you are (401); authorization is what you may do (403).
+- Ownership failures are often 404, so existence is not confirmed.
+</InterviewQ>
+
+<InterviewQ q="How should a service store user passwords, and why not SHA-256?">
+- A salted, slow hash such as Argon2id or bcrypt; never the password.
+- A fast hash lets a thief try billions of guesses; the salt defeats shared tables.
+</InterviewQ>
+
+<InterviewQ q="Sessions or JWTs: what is the trade-off?">
+- Sessions need a shared store but revoke at once; JWTs need no lookup but cannot be taken back.
+- Short lifetimes plus a revocable refresh step shrink the gap.
+</InterviewQ>
+
+<InterviewQ q="Is a JWT encrypted? What must you never do with its key?">
+- No: the payload is readable; the signature only prevents edits.
+- The key stays in the environment; a leak lets anyone mint tokens, so rotate it.
+- Pin the algorithm and require an expiry.
+</InterviewQ>
+
+<InterviewQ q="A logged-in user changes an id in the URL and reads another user's data. What is this bug and how do you fix it?">
+- BOLA: the code checked who the caller was, not whether the record was theirs.
+- Check ownership in every handler that takes an id; answer 404.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Đăng nhập chứng minh bạn là ai. Nó không nói bạn được đụng vào cái gì. Sợi chỉ: **authentication nói bạn là ai, authorization nói bạn được làm gì**.
+
+## 1. Hai câu hỏi, hỏi theo thứ tự
+
+Mọi request được bảo vệ đều bị kiểm hai lần. **Authentication** hỏi ai đang gọi. **Authorization** hỏi người gọi có được làm việc này, trên bản ghi này, hay không. Mã trạng thái giữ chúng tách biệt: không có bằng chứng danh tính là `401`, người gọi đã biết nhưng thiếu quyền là `403`, còn bản ghi không phải của họ là `404` (mục 7).
+
+Demo mở rộng service `/cases` với bốn người dùng nằm trong bộ nhớ (chưa có database), một `POST /login` và các route nằm sau một người gác:
+
+<TerminalOutput command="JWT_KEY=throwaway-demo-key-not-secret go run ./p08_auth, then curl: log in, log in wrongly, log in as nobody, call without a token" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64 · token shortened with …" caption="Mật khẩu đúng thì nhận token. Mật khẩu sai và người dùng không tồn tại nhận cùng một body 401, nên câu trả lời không tiết lộ username nào có thật. Request không có token không bao giờ tới handler.">
+```text
+$ curl -s -d '{"username":"wren","password":"wren-demo-pass"}' localhost:4329/login
+{"access_token":"eyJhbGciOiJIUzI1NiIs…","expires_in":900,"token_type":"Bearer"} -> 200
+$ curl -s -d '{"username":"wren","password":"nope"}' localhost:4329/login
+{"status":401,"title":"invalid credentials"} -> 401
+$ curl -s -d '{"username":"nobody","password":"nope"}' localhost:4329/login
+{"status":401,"title":"invalid credentials"} -> 401
+$ curl -s localhost:4329/cases/c-1
+{"status":401,"title":"missing bearer token"} -> 401
+```
+</TerminalOutput>
+
+<BeG08Gates />
+
+> **Điểm cần nhớ khi phỏng vấn:** Authentication is who is calling (401); authorization is what they may do (403, or 404 for another's record).
+
+## 2. Lưu thứ chạy chậm
+
+Server giữ **hash** của mật khẩu, không giữ mật khẩu. Cái bẫy là chọn hash nào. SHA-256 đúng cho checksum file và sai ở đây, vì kẻ trộm bảng dữ liệu muốn đoán thật nhanh. Hash mật khẩu thì chậm có chủ đích và có salt. Demo hash người dùng như sau:
+
+```go
+		hash, err := bcrypt.GenerateFromPassword([]byte(s.password), bcrypt.DefaultCost)
+```
+
+Đo một lần đoán trên máy này, chạy một lần:
+
+<TerminalOutput command="go run ./p08_auth hash" label="Go 1.27.1 · x/crypto v0.61.0 · darwin/arm64 · one run on a laptop" caption="SHA-256 mất 0,05 micro giây; bcrypt cost 10 mất 61 ms, chậm hơn khoảng một triệu lần; cost 12 chậm khoảng bốn lần cost 10; argon2id với cấu hình tối thiểu của OWASP mất 26 ms.">
+```text
+sha256                  0.05 microseconds per guess
+bcrypt cost 10          60.9 ms per guess
+  stored: $2a$10$XrF1DgKfEqjhkdMiG.48LuA2d7At80HP5vH.eRQynuXoujgEgMqv.
+bcrypt cost 12         249.7 ms per guess
+argon2id 19MiB t=2      25.9 ms per guess
+```
+</TerminalOutput>
+
+<BeG08Hash />
+
+Chuỗi lưu mang thuật toán, cost (`10`) và một salt ngẫu nhiên. Salt làm hai người cùng mật khẩu ra hai hash khác nhau, nên một bảng tính sẵn không tấn công được tất cả. Một lần đăng nhập tốn server một lần hash; kẻ tấn công cần hàng triệu lần đoán, nên chậm là không đáng kể với bạn và là tất cả với họ. Chính độ chậm đó khiến route đăng nhập thành cách đốt CPU, nên cần giới hạn tần suất. OWASP nêu Argon2id trước (tối thiểu 19 MiB, 2 vòng, song song 1) và bcrypt với work factor tối thiểu 10 làm dự phòng.
+
+> **Điểm cần nhớ khi phỏng vấn:** Store a salted, deliberately slow hash, never the password; the slowness is the defence.
+
+## 3. Session hay token?
+
+Sau khi đăng nhập, server phải nhận ra người gọi ở mọi request sau; hai đáp án khác nhau ở chỗ ai nhớ. **Session** là một id ngẫu nhiên server lưu (`id → user`). **Token** tự mang sự kiện cùng chữ ký; server không lưu gì. Demo có cả hai:
+
+<TerminalOutput command="log in both ways, call /session/me and /me, POST /session/logout, call both again" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Đăng xuất xóa một mục trong map, nên session trả 401. Token chưa bao giờ nằm trong kho nào, nên nó vẫn trả 200 cho tới khi hết hạn.">
+```text
+before logout: session 200  token 200
+after logout:  session 401  token 200
+```
+</TerminalOutput>
+
+<BeG08SessionVsToken />
+
+Session tốn một lần tra kho dùng chung mỗi request và thu hồi được ngay. Token tốn một lần kiểm chữ ký mà server nào có key cũng làm được, nhưng không rút lại được trước khi hết hạn. Giữ token ngắn (demo dùng 15 phút) và đặt sau một bước refresh thu hồi được.
+
+> **Điểm cần nhớ khi phỏng vấn:** Sessions are revocable state on the server; tokens are stateless but live until they expire.
+
+## 4. JWT được ký, không bí mật
+
+**JWT** có ba phần cách nhau bằng dấu chấm: header, payload chứa các claim (ai, vai trò, hạn) và chữ ký trên cả hai. Payload chỉ được mã hóa:
+
+<TerminalOutput command="go run ./p08_auth decode $TOKEN" label="Go 1.27.1 · darwin/arm64" caption="Ai giữ token cũng đọc được, không cần key. Chữ ký chặn việc sửa, không chặn việc đọc, nên không để gì bí mật trong đó.">
+```text
+{"alg":"HS256","typ":"JWT"}
+{"role":"detective","scopes":["cases:read","cases:write"],"sub":"u-1","exp":1797317235,"iat":1797316335}
+```
+</TerminalOutput>
+
+<BeG08JwtParts />
+
+Server ký bằng một key rồi tính lại chữ ký, nên payload bị sửa sẽ không còn khớp. Key không bao giờ nằm trong repository; demo đọc nó từ biến môi trường và từ chối khởi động nếu thiếu:
+
+```go
+	// The signing key comes from the environment, never from the source.
+	key := os.Getenv("JWT_KEY")
+	if key == "" {
+		log.Fatal("JWT_KEY is not set")
+	}
+```
+
+Ai có key thì tự phát hành được token, nên rò key nghĩa là phải xoay key. Người gác, không phải token, quyết định cách kiểm: một thuật toán, và bắt buộc có hạn:
+
+```go
+		_, err := jwt.ParseWithClaims(raw, claims,
+			func(*jwt.Token) (any, error) { return key, nil },
+			jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+```
+
+Ba token xấu, mỗi cái bị từ chối bằng 401: một cái hết hạn (chạy với thời hạn một giây), một cái bị sửa thành `admin` sau khi ký, và một cái có header khai `alg: none`, nghĩa là không có chữ ký. RFC 8725 cảnh báo vài thư viện tin header đó:
+
+<TerminalOutput command="curl -s -H 'Authorization: Bearer $BAD' localhost:4329/me, then the server log" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Cùng một body 401 cho client, ba lý do chính xác cho log. Client không được cho biết gì để cải thiện bản giả.">
+```text
+expired:  {"status":401,"title":"invalid token"} -> 401
+edited:   {"status":401,"title":"invalid token"} -> 401
+alg none: {"status":401,"title":"invalid token"} -> 401
+auth: token rejected: token has invalid claims: token is expired by 1s
+auth: token rejected: token signature is invalid: signature is invalid
+auth: token rejected: token signature is invalid: signing method none is invalid
+```
+</TerminalOutput>
+
+> **Điểm cần nhớ khi phỏng vấn:** A JWT is signed, not encrypted; keep the key in the environment, pin the algorithm, set an expiry.
+
+## 5. Middleware hỏi, scope trả lời
+
+Đây là chuỗi middleware của bài 1 đang làm việc. `authenticate` chạy đầu, kiểm token và lưu claim. `requireScope` chạy tiếp và hỏi câu thứ hai cho một loại hành động:
+
+```go
+		claims := c.MustGet("claims").(*Claims)
+		for _, s := range claims.Scopes {
+			if s == scope {
+				c.Next()
+				return
+			}
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"title": "missing scope " + scope, "status": http.StatusForbidden})
+```
+
+**Scope** là một quyền có tên trong token, ở đây là `cases:read` hay `cases:write`. **Role** là chức danh (`viewer`, `detective`, `admin`) mà lúc đăng nhập được ánh xạ thành scope, nên handler hỏi về scope, không hỏi chức danh. Các route xếp chồng cả hai người gác:
+
+```go
+	api := r.Group("/", authenticate(s.key))
+	api.GET("/me", s.me)
+	api.GET("/cases/:id", requireScope("cases:read"), s.getCase)
+	api.GET("/bad/cases/:id", requireScope("cases:read"), s.badGetCase)
+	api.POST("/cases/:id/close", requireScope("cases:write"), s.closeCase)
+```
+
+Tam là viewer; token của anh chỉ có `cases:read`:
+
+<TerminalOutput command="curl -s -X POST -H 'Authorization: Bearer $TAM' localhost:4329/cases/c-1/close" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Token hợp lệ, nên đây không phải 401. Người gọi đã biết và thiếu quyền: 403.">
+```text
+{"status":403,"title":"missing scope cases:write"} -> 403
+```
+</TerminalOutput>
+
+Scope không nói gì về bản ghi nào. Đó là cổng cuối.
+
+> **Điểm cần nhớ khi phỏng vấn:** Middleware verifies the token once; scopes gate a kind of action: 401 is an unknown caller, 403 a known one without the right.
+
+## 6. OAuth2: để người khác kiểm mật khẩu
+
+Đôi khi service của bạn không nên thấy mật khẩu: "Đăng nhập bằng nhà cung cấp", hoặc một app hành động thay người dùng. **OAuth2** là giao thức cho việc đó. Bốn vai: người dùng, client (app muốn truy cập), authorization server (kiểm mật khẩu, phát token) và resource server (API của bạn). Luồng authorization-code:
+
+1. Client đưa trình duyệt tới authorization server cùng một `state` và một PKCE challenge.
+2. Người dùng đăng nhập ở đó. Client không bao giờ thấy mật khẩu.
+3. Trình duyệt quay về với một **code** ngắn hạn.
+4. Client đổi code cùng PKCE verifier lấy access token, qua một kết nối trực tiếp.
+
+<BeG08OAuth />
+
+Code đi qua trình duyệt, nơi nó có thể lộ, nên một mình nó vô dụng: chỉ client giữ verifier mới đổi được. Đó là **PKCE**, mà RFC 9700 bắt buộc với client công khai. `state` buộc câu trả lời vào một request bạn đã khởi tạo. Demo dựng bước 1 và kiểm state của bước 3 (nhà cung cấp là địa chỉ bịa trên example.com):
+
+<TerminalOutput command="curl -si localhost:4329/oauth/login, then a callback with a state nobody issued" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 · Location line wrapped" caption="Mã 302 đưa trình duyệt tới nhà cung cấp cùng code challenge và một state ngẫu nhiên. Callback mang state server chưa từng phát được trả 400.">
+```text
+HTTP/1.1 302 Found
+Location: https://id.example.com/authorize?client_id=case-desk&code_challenge=qOWceWeEQA-481vshGQrsBVpogc_Z72X7JwCLD7em4s
+  &code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A4329%2Foauth%2Fcallback&response_type=code
+  &scope=cases%3Aread&state=ifPgz7hSrE-f_R-s2s35UA
+$ curl -s "localhost:4329/oauth/callback?code=abc&state=forged"
+{"status":400,"title":"unknown state"} -> 400
+```
+</TerminalOutput>
+
+RFC 9700 nói grant mật khẩu cũ, nơi client tự thu mật khẩu, không được dùng.
+
+> **Điểm cần nhớ khi phỏng vấn:** In the authorization-code flow the client trades a short-lived code, protected by PKCE, for a token and never sees the password.
+
+## 7. Bản ghi này của ai? (BOLA)
+
+Token hợp lệ và đúng scope vẫn chưa nói bản ghi này là của bạn. Bỏ qua kiểm tra đó là **BOLA**, Broken Object Level Authorization, số một trong OWASP API Security Top 10. Năm 2018 một API của USPS cho phép người dùng usps.com đã đăng nhập truy vấn tài khoản của người khác, khoảng 60 triệu, theo Brian Krebs: đăng nhập chạy đúng và câu hỏi thứ hai không bao giờ được hỏi. Demo cố ý giữ lỗi đó cạnh route đã sửa. Wren sở hữu `c-1`; Finch sở hữu `c-2`:
+
+```go
+	found, err := s.cases.Get(c.Param("id"))
+	if err != nil || (found.Owner != claims.Subject && claims.Role != "admin") {
+		c.JSON(http.StatusNotFound, gin.H{"title": "case not found", "status": http.StatusNotFound})
+		return
+	}
+```
+
+<TerminalOutput command="curl -s -H 'Authorization: Bearer $WREN' localhost:4329/cases/c-1, /cases/c-2, /bad/cases/c-2; then with Ada's admin token /cases/c-2" label="Go 1.27.1 · Gin v1.12.0 · golang-jwt v5.4.0 · darwin/arm64" caption="Wren đọc case của mình. Case của Finch bị từ chối ở route thật và được đưa ra ở route bỏ qua kiểm tra chủ sở hữu. Admin được đọc.">
+```text
+/cases/c-1      {"id":"c-1","title":"The missing gnome","status":"open","owner":"u-1"} -> 200
+/cases/c-2      {"status":404,"title":"case not found"} -> 404
+/bad/cases/c-2  {"id":"c-2","title":"The stolen teapot","status":"open","owner":"u-2"} -> 200
+admin /cases/c-2  {"id":"c-2","title":"The stolen teapot","status":"open","owner":"u-2"} -> 200
+```
+</TerminalOutput>
+
+<BeG08Bola />
+
+Là 404, không phải 403, vì 403 sẽ xác nhận `c-2` tồn tại và thuộc về người khác. Lời khuyên của OWASP là kiểm, trong mọi hàm nhận id từ client, rằng người dùng đang đăng nhập được thao tác trên bản ghi đó; id khó đoán giúp được nhưng không thay được việc kiểm.
+
+> **Điểm cần nhớ khi phỏng vấn:** A valid login and scope do not make a record yours: check ownership on every id, and answer 404.
+
+## Cần nhớ
+
+1. Authentication nói ai (401), authorization nói được làm gì (403, hoặc 404 cho bản ghi của người khác).
+2. Lưu hash chậm có salt (Argon2id hoặc bcrypt); hash nhanh biến vụ rò thành lộ mật khẩu thô.
+3. Session là trạng thái server thu hồi được; token không trạng thái và sống tới khi hết hạn.
+4. JWT được ký, không mã hóa. Key để trong biến môi trường, ghim thuật toán, đặt hạn.
+5. Middleware kiểm một lần; scope chặn một loại hành động.
+6. Trong luồng code OAuth2, client không thấy mật khẩu; PKCE và `state` bảo vệ code.
+7. Kiểm quyền sở hữu ở mọi request nhận id; trả 404.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="What is the difference between authentication and authorization, and which status codes go with them?" label="Gợi ý trả lời">
+- Authentication là bạn là ai (401); authorization là bạn được làm gì (403).
+- Lỗi quyền sở hữu thường là 404 để không xác nhận bản ghi tồn tại.
+</InterviewQ>
+
+<InterviewQ q="How should a service store user passwords, and why not SHA-256?" label="Gợi ý trả lời">
+- Hash chậm có salt như Argon2id hoặc bcrypt; không bao giờ lưu mật khẩu.
+- Hash nhanh cho kẻ trộm thử hàng tỷ lần đoán; salt phá các bảng dùng chung.
+</InterviewQ>
+
+<InterviewQ q="Sessions or JWTs: what is the trade-off?" label="Gợi ý trả lời">
+- Session cần kho dùng chung nhưng thu hồi ngay; JWT không cần tra cứu nhưng không rút lại được.
+- Thời hạn ngắn cộng bước refresh thu hồi được làm khoảng hở nhỏ lại.
+</InterviewQ>
+
+<InterviewQ q="Is a JWT encrypted? What must you never do with its key?" label="Gợi ý trả lời">
+- Không: payload đọc được; chữ ký chỉ chặn việc sửa.
+- Key nằm trong biến môi trường; rò key cho ai cũng phát hành được token, nên xoay key.
+- Ghim thuật toán và bắt buộc có hạn.
+</InterviewQ>
+
+<InterviewQ q="A logged-in user changes an id in the URL and reads another user's data. What is this bug and how do you fix it?" label="Gợi ý trả lời">
+- BOLA: code kiểm người gọi là ai, không kiểm bản ghi có phải của họ.
+- Kiểm quyền sở hữu trong mọi handler nhận id; trả 404.
+</InterviewQ>
+
+</Vi>
