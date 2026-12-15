@@ -11,6 +11,17 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Số đo thật trong bài:** bcrypt cost 10 khoảng 61 ms, cost 12 khoảng 250 ms, argon2id 26 ms (một laptop); stampede 20 request miss cùng lúc gây 20 lần đọc DB, còn 1 lần khi có singleflight; `kill -9` giữa lúc xử lý làm outbox nhận 2 tin, 1 tin khi có dedupe.
 - **Ai quyết:** Khang giao đợt 3 ("làm tiếp 3 bài tiếp theo") và giữ các quy tắc: bài ngắn, quiz hỏi kiến thức backend không hỏi cú pháp Go, 10 câu cốt lõi + 15 câu tình huống, không dùng agent review (tự review). AI chọn cổng demo 4329/4330/4332 và ba bối cảnh quiz mỗi bài.
 - **Chưa chốt:** chưa ai xem hình, ảnh bìa, chế độ tối, 360px bằng mắt; tiếng Việt chưa có người đọc; hai agent dùng chung thư mục scratchpad và chạy nhầm file sinh của nhau (bài 8 → hình bài 10, bài 9 → mdx bài 10), bài 10 đã kiểm lại nguyên vẹn; một agent bật OrbStack để chạy Docker; tên project compose cứng `beg-demo-go-p06` nên `docker compose down -v` ở `demo-go/` cũng xoá volume Postgres (dùng `-p`); nguồn W3C Trace Context trả 403, đối chiếu qua tài liệu OpenTelemetry; khối terminal của bài 8 (token sai, BOLA) ghép dòng từ các lần chạy riêng.
+## 2026-12-15 — Series Mạng máy tính (`net`): đợt 2 (bài 5–7, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave2`):**
+  - Kiểm chứng nguồn thực tế tại `docs/superpowers/notes/net-cases.md`: RFC 5681 + RFC 896 (Nagle) cho bài 5, Cloudflare `syn-packet-handling-in-the-wild` (2018) + Cloudflare ephemeral ports (2022) cho bài 6, RFC 9110/9112 + MDN CORS + `curl -si http://example.com/` chạy thật cho bài 7.
+  - Viết 3 bài bậc thang (`draft: true`, mỗi bài 6 mục + 6 hình SVG `Net05*`..`Net07*`, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`):
+    - Bài 5 `net-tcp-reliability` (2.187 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ05Set3`..`5`).
+    - Bài 6 `net-tcp-in-production` (2.311 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ06Set3`..`5`).
+    - Bài 7 `net-http-1-1` (2.275 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ07Set3`..`5`).
+  - Đăng ký cả 3 slug vào `src/data/quiz/domains.ts` (`interview`, `v2`, `QUIZ_APPLIED: 2`).
+- **Ai quyết:** Khang yêu cầu merge đợt 1 (bài 2–4) và làm tiếp đợt 2 (bài 5–7) theo chuẩn hiện tại; Khang duyệt 3 bài + quiz trên local dev server và bảo merge (PR #155, hòa giải xung đột CHANGELOG với PR #154 backend-go wave 2 cùng ngày).
+- **Chưa chốt:** 7 bài đã vào main nhưng vẫn `draft: true`, chưa lên site; chạy tiếp đợt 3 (bài 8–10).
 
 ## 2026-12-15 — Backend với Go và Gin: rút ngắn bài 1–7, quiz 10 câu cốt lõi + 15 câu tình huống
 
