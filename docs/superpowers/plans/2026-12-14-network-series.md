@@ -37,7 +37,7 @@ the work. Where this plan and the spec disagree, the spec wins; tell Khang.
 - Do not edit shared MDX components (`AnimatedFlow`, `DemoFrame`, `DiagramIcon`...). Icons only from
   `src/data/diagram-icons.ts` via `DiagramIcon`. Do not edit `backend-http-request-lifecycle` or the DDIA networking
   post; link to them.
-- Quiz: 5 sets x 5 questions (`domain: 'interview'`), made of **1 direct "Must-know" set** (Set 01, no scenario) + **4 distinct real-world scenario sets** (Sets 02–05, each opening with a system diagram figure), situations **outside** the post and the series, every question has `level` and `kind`,
+- Quiz: 5 sets x 5 questions (`domain: 'interview'`), made of **2 direct "Must-know" sets** (Sets 01–02, first 10 questions, no scenario) + **3 distinct real-world scenario sets** (Sets 03–05, 15 questions, each opening with a system diagram figure), situations **outside** the post and the series, every question has `level` and `kind`,
   `explanation.reread.anchor` points to a real section. Read the text of every option so `answer` matches
   `whyRight`/`whyWrong`.
 - Stage only files that belong to the task. Commit per step, English messages (`content: ...`, `feat(scripts): ...`),
