@@ -14,6 +14,12 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang chốt đổi thứ tự bài 5–7, khuôn `Quy tắc bỏ túi` + `Tự kiểm tra`, quiz 5 bộ / 25 câu, rút gọn bài cho dễ đọc dễ nhớ, và duyệt bài mẫu số 1 trên local (sau khi sửa 4 lỗi SVG từ vòng kiểm tra trình duyệt).
 - **Chưa chốt:** chưa mở trình duyệt kiểm tra mắt cho các bài 2–10 và 90 hình SVG `Sbq02*`..`Sbq10*`; chờ Khang xem và merge PR vào `main`.
 
+## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
+
+- **Đã làm (nhánh `feat/backend-go`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, plan `docs/superpowers/plans/2026-12-14-backend-go-ladder.md`):** module `demo-go/` (Go 1.27.1, Gin v1.12.0, service bài 1), `scripts/backend/ladder.ts` (sổ thuật ngữ 12 bài) và `codecheck.ts` (code trong bài khớp từng byte với `demo-go/`), bài mẫu `backend-go-http-request-lifecycle` (EN + VI, 5 hình, cover chụp terminal, quiz 25 câu / 5 bộ, đăng ký trong `domains.ts`). Bài để `draft: true`; `series.ts` chưa đụng tới, Python series vẫn là bản live.
+- **Kế hoạch tiếp:** `docs/superpowers/plans/2026-12-14-backend-go-wave1.md` (bài 2–4, mỗi bài một agent Sonnet + một reviewer sự kiện).
+- **Ai quyết:** Khang chốt dùng Go + Gin, khuôn bậc thang, duyệt bài mẫu và cho merge. AI chọn slug `backend-go-*` để sống song song với bài Python tới lúc cutover.
+- **Chưa chốt:** chưa ai xem hình bằng mắt (môi trường chặn đọc PNG); quiz do agent soạn, phần tiếng Việt chưa có người đọc; vài câu quiz dựa vào ý ngoài bài (data race, `c.Abort`, 404 khi sai method).
 
 ## 2026-12-14 — DDIA: viết lại 14 bài thành bậc thang (bài sau đứng trên bài trước)
 
