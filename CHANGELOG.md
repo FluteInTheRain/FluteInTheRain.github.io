@@ -4,6 +4,13 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+
+## 2026-12-15 — Backend với Go và Gin: đợt 3 (bài 8–10, chưa lên site)
+
+- **Đã làm (nhánh `feat/backend-go-wave3`, plan `docs/superpowers/plans/2026-12-15-backend-go-wave3.md`):** ba bài `backend-go-auth-oauth2-jwt` (2.784 từ), `backend-go-caching-queues` (2.890 từ), `backend-go-observability` (2.945 từ) (EN + VI), mỗi bài có demo trong `demo-go/` (`p08_auth`, `p09_cache`, `p10_observability`), 6 hình, ảnh bìa là capture thật, quiz 25 câu (bộ 01–02 "Must-know", bộ 03–05 tình huống có sơ đồ). Bài 9 thêm service Redis (`redis:7.4.6-alpine`, cổng 6390) vào `demo-go/docker-compose.yml`. Thư viện mới: `golang-jwt/jwt/v5`, `go-redis/v9`, `prometheus/client_golang`, OpenTelemetry (đã `go mod tidy`).
+- **Số đo thật trong bài:** bcrypt cost 10 khoảng 61 ms, cost 12 khoảng 250 ms, argon2id 26 ms (một laptop); stampede 20 request miss cùng lúc gây 20 lần đọc DB, còn 1 lần khi có singleflight; `kill -9` giữa lúc xử lý làm outbox nhận 2 tin, 1 tin khi có dedupe.
+- **Ai quyết:** Khang giao đợt 3 ("làm tiếp 3 bài tiếp theo") và giữ các quy tắc: bài ngắn, quiz hỏi kiến thức backend không hỏi cú pháp Go, 10 câu cốt lõi + 15 câu tình huống, không dùng agent review (tự review). AI chọn cổng demo 4329/4330/4332 và ba bối cảnh quiz mỗi bài.
+- **Chưa chốt:** chưa ai xem hình, ảnh bìa, chế độ tối, 360px bằng mắt; tiếng Việt chưa có người đọc; hai agent dùng chung thư mục scratchpad và chạy nhầm file sinh của nhau (bài 8 → hình bài 10, bài 9 → mdx bài 10), bài 10 đã kiểm lại nguyên vẹn; một agent bật OrbStack để chạy Docker; tên project compose cứng `beg-demo-go-p06` nên `docker compose down -v` ở `demo-go/` cũng xoá volume Postgres (dùng `-p`); nguồn W3C Trace Context trả 403, đối chiếu qua tài liệu OpenTelemetry; khối terminal của bài 8 (token sai, BOLA) ghép dòng từ các lần chạy riêng.
 ## 2026-12-15 — Series Mạng máy tính (`net`): đợt 2 (bài 5–7, chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave2`):**
