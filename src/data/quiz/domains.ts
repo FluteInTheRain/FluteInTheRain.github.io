@@ -125,6 +125,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'backend-go-layered-architecture': 'interview',
   'backend-go-testing-strategy': 'interview',
   'backend-go-database-access-layer': 'interview',
+  'backend-go-concurrency-in-a-service': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -209,6 +210,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'backend-go-layered-architecture': 'v2', // 25 questions
   'backend-go-testing-strategy': 'v2', // 25 questions
   'backend-go-database-access-layer': 'v2', // 25 questions
+  'backend-go-concurrency-in-a-service': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
@@ -267,6 +269,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'backend-go-layered-architecture': 2, // Backend with Go series, post 4
   'backend-go-testing-strategy': 2, // Backend with Go series, post 5
   'backend-go-database-access-layer': 2, // Backend with Go series, post 6
+  'backend-go-concurrency-in-a-service': 2, // Backend with Go series, post 7
   // stocks-basics: ladder rewrite with 5-set / 25-question applied + theory quizzes (2026-12-14)
   'what-is-a-stock-ownership-dividends': 2, // pilot, 2026-12-14
   'vietnam-stock-market-venues-open-account': 2,

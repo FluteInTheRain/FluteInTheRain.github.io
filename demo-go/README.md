@@ -22,3 +22,4 @@ seconds longer than the container's health check to accept connections; retry if
 Pinned versions (captured 2026-12-15): PostgreSQL 17.6 (`postgres:17.6-alpine`), `github.com/jackc/pgx/v5` v5.13.0, `gorm.io/gorm` v1.31.2,
 `gorm.io/driver/postgres` v1.6.3. `p06_database/case.go`, `service.go` and `handler.go` are byte-for-byte copies of `p04_layers`; the new
 repository plugs into the same `CaseRepository`.
+| `p07_concurrency` | 7 concurrency in a service | `go run ./p07_concurrency` (port 4328; flags `-timeout`, `-archive-delay`, `-workers`, `-buffer`) then `curl -s localhost:4328/cases/c-1/history`; `kill -TERM` to see the drained shutdown |
