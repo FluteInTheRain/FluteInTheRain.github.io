@@ -123,6 +123,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'backend-go-rest-api-design': 'interview',
   'backend-go-validation-schemas': 'interview',
   'backend-go-layered-architecture': 'interview',
+  'net-what-the-network-is-for-a-programmer': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -205,6 +206,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'backend-go-rest-api-design': 'v2', // 25 questions
   'backend-go-validation-schemas': 'v2', // 25 questions
   'backend-go-layered-architecture': 'v2', // 25 questions
+  'net-what-the-network-is-for-a-programmer': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
@@ -272,6 +274,8 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'macro-industry-what-moves-stock-prices': 2,
   'margin-trading-risks-beginner-psychology': 2,
   'portfolio-dca-first-investment-plan': 2,
+  // net: computer networking ladder series (2026-12-15)
+  'net-what-the-network-is-for-a-programmer': 2, // pilot, 2026-12-15
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).

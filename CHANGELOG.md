@@ -4,6 +4,16 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Series Mạng máy tính (`net`): công cụ bậc thang, khung series và bài mẫu số 1
+
+- **Đã làm (nhánh `feat/network-series`, worktree `.claude/worktrees/network-series`):**
+  - Rebase nhánh `feat/network-series` lên `main` mới nhất; cập nhật spec (`docs/superpowers/specs/2026-12-14-network-series-design.md`) và plan (`docs/superpowers/plans/2026-12-14-network-series.md`) theo quyết định mới của Khang.
+  - Thêm `scripts/net/ladder.ts` + `scripts/net/ladder.test.ts` (7 test kiểm sổ khái niệm 14 bài và đối xứng EN/VI + khuôn 2 mục cuối bài), khung series `net` 14 phần trong `src/data/series.ts`, và ghi chú nguồn kiểm chứng ở `docs/superpowers/notes/net-cases.md`.
+  - Viết bài mẫu số 1 `net-what-the-network-is-for-a-programmer` (`draft: true`, 6 mục, 6 hình SVG `Net01*`, output thật chạy bằng Go 1.27.1 `net.Listen`/`net.Dial`, case thật Cloudflare 2022 về cạn ephemeral port, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`).
+  - Tạo quiz 5 bộ / 25 câu (`src/data/quiz/net-what-the-network-is-for-a-programmer/`, 5 bối cảnh riêng + 5 hình `NetQ01Set1`..`5`), đăng ký `domain: 'interview'`, `QUIZ_MATRIX: 'v2'`, `QUIZ_APPLIED: 2` trong `src/data/quiz/domains.ts`.
+- **Ai quyết:** Khang chốt dùng **Go** cho code mẫu (thay Python), khối cuối bài **2 mục** (`Remember this` + `Asked in interviews`, bỏ `Check yourself`), quiz domain **`interview`**, và làm **riêng bài 1** trước để duyệt.
+- **Chưa chốt:** chờ Khang xem bài 1 và quiz trên local dev server trước khi viết tiếp các bài 2–14; chưa chụp/xem bằng mắt các hình `Net01*` và `NetQ01Set*` ở 360px và dark mode.
+
 ## 2026-12-15 — Backend với Go và Gin: đợt 1 (bài 2–4, chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go-wave1`, plan `docs/superpowers/plans/2026-12-14-backend-go-wave1.md`):** ba bài `backend-go-rest-api-design`, `backend-go-validation-schemas`, `backend-go-layered-architecture` (EN + VI, mỗi bài 5 hình, cover, quiz 25 câu / 5 bộ, demo `demo-go/p02_rest`, `p03_validation`, `p04_layers`). Mỗi bài do một agent Sonnet viết, một reviewer Sonnet kiểm sự kiện (nguồn, RFC, hành vi Gin/validator), agent sửa một lượt. Vẫn `draft: true`, `series.ts` chưa đụng tới.
