@@ -1,0 +1,724 @@
+---
+title: "Trust nothing at the door"
+title_vi: "Đừng tin gì ở cửa"
+description: "Why every request is untrusted, and how Gin binds JSON, query and path into structs, checks them with validator tags and answers with one error shape, with real curl output"
+description_vi: "Vì sao request nào cũng không đáng tin, và cách Gin binding JSON, query, path vào struct, kiểm bằng tag của validator và trả lỗi theo một hình dạng duy nhất, với output curl thật."
+date: 2026-12-15
+category: "backend"
+tags: ["golang", "gin", "validation", "backend", "api"]
+cover: "../../assets/blog/backend-go-validation-schemas/curl-422-cover.png"
+cover_alt: "Terminal capture of curl against a Gin service: a POST /cases with a two-character title, priority 9 and a negative reward, answered by a 422 problem details body listing one error per broken rule"
+draft: true
+sources:
+  - { title: "The Heartbleed Bug", author: "Codenomicon", url: "https://heartbleed.com/" }
+  - { title: "Input Validation Cheat Sheet", author: "OWASP Cheat Sheet Series", url: "https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html" }
+  - { title: "Problem Details for HTTP APIs (RFC 9457)", author: "IETF", url: "https://www.rfc-editor.org/rfc/rfc9457" }
+  - { title: "HTTP Semantics (RFC 9110): 400 Bad Request, 413 Content Too Large, 422 Unprocessable Content", author: "IETF", url: "https://www.rfc-editor.org/rfc/rfc9110" }
+  - { title: "Model binding and validation", author: "Gin contributors", url: "https://gin-gonic.com/docs/" }
+  - { title: "validator package documentation (v10)", author: "go-playground", url: "https://pkg.go.dev/github.com/go-playground/validator/v10" }
+  - { title: "net/http: MaxBytesReader", author: "The Go Authors", url: "https://pkg.go.dev/net/http#MaxBytesReader" }
+---
+
+import BeG03Binders from '../../components/mdx/BeG03Binders.astro';
+import BeG03Door from '../../components/mdx/BeG03Door.astro';
+import BeG03Fork from '../../components/mdx/BeG03Fork.astro';
+import BeG03Problem from '../../components/mdx/BeG03Problem.astro';
+import BeG03Tags from '../../components/mdx/BeG03Tags.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Everything that reaches your program from outside is a claim somebody made, not a fact. This post climbs from that idea to a Gin endpoint that reads a request into a struct, checks it against rules and answers every failure in one shape.
+
+## 1. Everything from outside is untrusted
+
+Any client can send a title that is empty, a number that is huge or a field you never asked for. The line where data crosses from theirs to yours is the **trust boundary**. The rule of this post is one sentence: check at the boundary, before your own code runs.
+
+The standard cautionary case is Heartbleed. The TLS heartbeat message (RFC 6520) carries a payload and a declared length, and the other side echoes the payload back. The vulnerable OpenSSL versions believed the declared length: send one byte, claim 64 kilobytes, and the server answered with 64 kilobytes of whatever sat next to it in memory, which on a busy server meant private keys, session tickets and passwords. It was in the wild from March 2012 to April 2014, and exploitation "does not leave any trace of anything abnormal happening to the logs" ([heartbleed.com](https://heartbleed.com/)).
+
+Here is a Gin handler with no boundary at all. It decodes into a `map[string]any`, so any JSON object is accepted:
+
+```go
+// rawCreate is the untyped door: anything that parses as JSON gets in and is echoed back.
+func rawCreate(c *gin.Context) {
+	var in map[string]any
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.String(http.StatusBadRequest, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+```
+
+<TerminalOutput command={"curl -si -X POST localhost:4343/cases/raw -H 'content-type: application/json' -d '{\"title\":\"??\",\"priority\":9,\"admin\":true}'"} label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Status 200, and the junk came straight back: a two-character title, a priority of 9 and an admin field that nobody defined.">
+```text
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+Date: Tue, 15 Dec 2026 02:38:44 GMT
+Content-Length: 40
+
+{"admin":true,"priority":9,"title":"??"}
+```
+</TerminalOutput>
+
+Whatever your code does next with that map, it does with a stranger's data. The fix is to describe what is allowed: a struct, with rules.
+
+<BeG03Door />
+
+> **Say it in an interview:** Everything that crosses the trust boundary is a claim, so I describe what is allowed in a typed struct and reject the rest before my own code runs.
+
+## 2. Binding: bytes into a struct
+
+*Binding* means reading the raw request into a Go struct. Gin has one method for each place the data comes from, and each reads its own struct tag: `c.ShouldBindJSON` reads the body with the `json` tag, `c.ShouldBindQuery` reads `?status=open&limit=20` with `form`, and `c.ShouldBindUri` reads path parameters such as `:id` with `uri`.
+
+```go
+// CreateCase is the contract for POST /cases: the tags say what may come in.
+type CreateCase struct {
+	Title    string   `json:"title" binding:"required,min=3,max=120"`
+	Priority int      `json:"priority" binding:"required,oneof=1 2 3 4 5"`
+	Reward   *float64 `json:"reward" binding:"omitempty,gte=0,lte=100000"`
+}
+
+// ListQuery is the contract for GET /cases?status=...&limit=...
+type ListQuery struct {
+	Status string `form:"status" binding:"omitempty,oneof=open closed"`
+	Limit  int    `form:"limit" binding:"omitempty,min=1,max=100"`
+}
+
+// CaseURI is the contract for the :id in GET /cases/:id
+type CaseURI struct {
+	ID int `uri:"id" binding:"required,min=1"`
+}
+```
+
+Each method returns an `error`, and you decide what to do with it. Gin also has `c.BindJSON` and its siblings, which answer 400 by themselves when binding fails. I tried one in a handler that wanted to send 422, and the client still got 400. So use `ShouldBind*`, and the status and the body stay yours.
+
+<BeG03Binders />
+
+> **Say it in an interview:** `ShouldBindJSON`, `ShouldBindQuery` and `ShouldBindUri` read the body, the query string and the path parameters into a struct by the `json`, `form` and `uri` tags, and unlike `BindJSON` they leave the status and body to me.
+
+## 3. Rules live in struct tags
+
+Binding gets the data into the struct. The second tag, `binding:"..."`, says what is acceptable. Gin hands the filled struct to the `validator` library (v10), which reads that tag, checks each field and reports **every** failure, not only the first.
+
+<BeG03Tags />
+
+The rules in this post: `required` (present and not the zero value), `min` and `max` (the length of a string, the size of a number), `gte` and `lte` (number bounds), `oneof` (a listed set of values) and `omitempty` (skip the other rules when the field is empty).
+
+One trap: `required` on `Priority int` means not zero. A client that sends `"priority": 0` and one that leaves the key out get the same answer.
+
+<TerminalOutput command={"curl -s -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":0}' | jq -c .errors"} label="Go 1.27.1 · Gin v1.12.0" caption="The rule that failed is named: required. A zero and a missing key look the same to the validator.">
+```text
+[{"field":"priority","rule":"required","message":"priority is required"}]
+```
+</TerminalOutput>
+
+When zero is a real answer, use a pointer. `Reward *float64` with `omitempty` is `nil` when the key is missing, so the rules are skipped, and a `0` that the client did send is a value like any other:
+
+<TerminalOutput command={"curl -s -o /dev/null -w '%{http_code}\\n' -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":3,\"reward\":0}'"} label="Go 1.27.1 · Gin v1.12.0" caption="A reward of 0 is accepted: 201 Created.">
+```text
+201
+```
+</TerminalOutput>
+
+> **Say it in an interview:** Rules sit in `binding` tags that the validator checks after decoding, and it reports every failed field at once; `required` rejects the zero value, so a field where zero is valid needs a pointer.
+
+## 4. 400 or 422: two ways to fail
+
+A request can fail in two different ways, and they deserve different status codes.
+
+- The bytes cannot be read into the struct: broken JSON, a string where a number belongs, a query value that is not a number. Nothing usable arrived, so the answer is **400 Bad Request**.
+- The bytes were read, the struct is filled, and a rule fails: priority 9, a title of two letters. The request is well-formed but its content is unacceptable, so the answer is **422 Unprocessable Content** (RFC 9110).
+
+Gin decodes first and validates second, so the type of the error tells you which one happened. This is the part of `bind` that sorts them:
+
+```go
+	var verrs validator.ValidationErrors
+	var typeErr *json.UnmarshalTypeError
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &verrs):
+		out := make([]FieldProblem, 0, len(verrs))
+		for _, fe := range verrs {
+			out = append(out, FieldProblem{Field: fe.Field(), Rule: fe.Tag(), Message: fe.Field() + " " + message(fe)})
+		}
+		problem(c, http.StatusUnprocessableEntity, "Validation failed", "The request is well-formed but breaks the rules of this endpoint.", out)
+	case errors.As(err, &typeErr):
+		out := []FieldProblem{{Field: typeErr.Field, Rule: "type", Message: typeErr.Field + " has the wrong type"}}
+		problem(c, http.StatusBadRequest, "Malformed request", "A field could not be read as the type this endpoint expects.", out)
+	case errors.As(err, &tooBig):
+		problem(c, http.StatusRequestEntityTooLarge, "Body too large", "The request body is larger than this endpoint accepts.", nil)
+	default:
+		problem(c, http.StatusBadRequest, "Malformed request", "The request could not be read as the expected format.", nil)
+	}
+```
+
+<BeG03Fork />
+
+Three bodies in one loop: cut-off JSON, a string where `priority` should be a number, and a well-formed body that breaks a rule.
+
+<TerminalOutput command={"for body in '{\"title\":\"Bad json\"' '{\"title\":\"Stolen ledger\",\"priority\":\"high\"}' '{\"title\":\"??\",\"priority\":9}'; do curl -s -o /dev/null -w '%{http_code}\\n' -X POST localhost:4343/cases -H 'content-type: application/json' -d \"$body\"; done"} label="Go 1.27.1 · Gin v1.12.0" caption="Syntax and type problems answer 400, a broken rule answers 422.">
+```text
+400
+400
+422
+```
+</TerminalOutput>
+
+Go's own status text still says `Unprocessable Entity`, the older name of 422; the number is the same. Pick one rule and keep it on every endpoint, so a client can tell "fix your syntax" from "fix your values".
+
+> **Say it in an interview:** 400 means the request could not be read into the expected shape; 422 means it was read and a rule failed; Gin decodes before it validates, so the error type tells me which.
+
+## 5. One error shape: problem details
+
+If every failure has the same shape, a client writes one error handler. RFC 9457, *Problem Details for HTTP APIs*, defines such a shape: a JSON object with the media type `application/problem+json` and five standard members. `type` is a URI naming the kind of problem, `title` a short summary, `status` the HTTP status again, `detail` this occurrence and `instance` where it happened. Extra members are allowed, and we add one, `errors`, with an entry per broken rule.
+
+```go
+// Problem is the one error shape every failure uses (RFC 9457 problem details).
+type Problem struct {
+	Type     string         `json:"type"`
+	Title    string         `json:"title"`
+	Status   int            `json:"status"`
+	Detail   string         `json:"detail"`
+	Instance string         `json:"instance"`
+	Errors   []FieldProblem `json:"errors,omitempty"`
+}
+
+// FieldProblem names the field and the rule that failed, never the value.
+type FieldProblem struct {
+	Field   string `json:"field"`
+	Rule    string `json:"rule"`
+	Message string `json:"message"`
+}
+```
+
+One small function writes every error:
+
+```go
+func problem(c *gin.Context, status int, title, detail string, errs []FieldProblem) {
+	c.Header("Content-Type", "application/problem+json")
+	c.AbortWithStatusJSON(status, Problem{
+		Type:     "https://api.example.com/problems/" + strings.ReplaceAll(strings.ToLower(title), " ", "-"),
+		Title:    title,
+		Status:   status,
+		Detail:   detail,
+		Instance: c.FullPath(),
+		Errors:   errs,
+	})
+}
+```
+
+<TerminalOutput command={"curl -si -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"??\",\"priority\":9,\"reward\":-50}'"} label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="One response, three broken rules, one entry each. The status line and the Content-Type tell the client how to read the body.">
+```text
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+Date: Tue, 15 Dec 2026 02:38:44 GMT
+Content-Length: 430
+
+{"type":"https://api.example.com/problems/validation-failed","title":"Validation failed","status":422,"detail":"The request is well-formed but breaks the rules of this endpoint.","instance":"/cases","errors":[{"field":"title","rule":"min","message":"title must be at least 3"},{"field":"priority","rule":"oneof","message":"priority must be one of: 1 2 3 4 5"},{"field":"reward","rule":"gte","message":"reward must be 0 or more"}]}
+```
+</TerminalOutput>
+
+<BeG03Problem />
+
+The validator names a field by its Go name, `Title`. Clients know it as `title`, so a small function tells the validator to use the name from the `json`, `form` or `uri` tag instead, and the errors speak the client's language:
+
+```go
+// jsonName makes errors say "title", the name the client used, not "Title".
+func jsonName(f reflect.StructField) string {
+	for _, key := range []string{"json", "form", "uri"} {
+		if name, _, _ := strings.Cut(f.Tag.Get(key), ","); name != "" && name != "-" {
+			return name
+		}
+	}
+	return f.Name
+}
+```
+
+> **Say it in an interview:** I answer every failure with an RFC 9457 problem details body, `application/problem+json` with `type`, `title`, `status`, `detail` and `instance`, plus an `errors` list of field and rule.
+
+## 6. Never echo raw input
+
+An error message is output, and output built from input leaks data or reflects attacks. Two places to watch.
+
+First, the library's own error text. Sending `err.Error()` to the client looks convenient:
+
+<TerminalOutput command={"curl -s 'localhost:4343/naive/cases?limit=abc'; echo; curl -s 'localhost:4343/naive/cases?status=archived'"} label="Go 1.27.1 · Gin v1.12.0" caption="The first line hands the client's own text back. The second names a Go type and field that the client should never learn about.">
+```text
+strconv.ParseInt: parsing "abc": invalid syntax
+Key: 'ListQuery.status' Error:Field validation for 'status' failed on the 'oneof' tag
+```
+</TerminalOutput>
+
+Second, our own messages. They are built from the rule, never from the value:
+
+```go
+// message turns a failed rule into a sentence built from the rule, not from the input.
+func message(fe validator.FieldError) string {
+	switch fe.Tag() {
+	case "required":
+		return "is required"
+	case "min":
+		return "must be at least " + fe.Param()
+	case "max":
+		return "must be at most " + fe.Param()
+	case "gte":
+		return "must be " + fe.Param() + " or more"
+	case "lte":
+		return "must be " + fe.Param() + " or less"
+	case "oneof":
+		return "must be one of: " + fe.Param()
+	}
+	return "is not valid"
+}
+```
+
+`fe.Tag()` and `fe.Param()` come from the struct tag, so a hostile value cannot appear in the answer. For the same reason `instance` holds `c.FullPath()`, the route pattern `/cases/:id`, not the URL that was typed.
+
+Two more habits keep strangers out. `http.MaxBytesReader`, the first line of `createCase` in section 7, caps the body of this endpoint at 1 KiB, so an oversized request is refused with 413 before it is decoded. The limit is one the server chooses, not a size the client declares, which is the lesson of Heartbleed.
+
+<TerminalOutput command={"printf '{\"title\":\"%s\",\"priority\":3}' \"$(head -c 2000 /dev/zero | tr '\\0' a)\" | curl -s -X POST localhost:4343/cases -H 'content-type: application/json' --data-binary @- | jq -c '{status,title}'"} label="Go 1.27.1 · Gin v1.12.0" caption="A 2,000-character title in a 1 KiB endpoint: 413, and no rule was even checked.">
+```text
+{"status":413,"title":"Body too large"}
+```
+</TerminalOutput>
+
+And the struct is an allow-list. A body that carries `admin` and `id` fields binds into `CreateCase` without them, because the struct has no such members:
+
+<TerminalOutput command={"curl -s -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":3,\"admin\":true,\"id\":99}'"} label="Go 1.27.1 · Gin v1.12.0" caption="The id is the server's own counter, not the 99 the client sent, and there is no admin field.">
+```text
+{"id":2,"priority":3,"title":"Free tip"}
+```
+</TerminalOutput>
+
+> **Say it in an interview:** I build error messages from the rule, never from the value or the library's error text, name the route pattern instead of the URL, cap the body size, and bind into a struct so unknown fields are dropped.
+
+## 7. One place for the check
+
+If every handler repeats these steps, one of them will forget. So the whole sequence lives in one generic function, `bind`, which runs a binder, sorts the failure and writes the problem:
+
+```go
+// bind runs one binder, then sorts every failure into one Problem.
+// It returns false after writing the response, so the handler just returns.
+func bind[T any](c *gin.Context, binder func(any) error) (T, bool) {
+	var in T
+	err := binder(&in)
+	if err == nil {
+		return in, true
+	}
+
+```
+
+Each handler then makes one call and returns when it fails, because the response is already written:
+
+```go
+func createCase(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<10)
+	in, ok := bind[CreateCase](c, c.ShouldBindJSON)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"id": nextID.Add(1), "title": in.Title, "priority": in.Priority})
+}
+```
+
+Everything after the `if !ok` line sees only a valid `CreateCase`. The query and the path use the same call, `bind[ListQuery](c, c.ShouldBindQuery)`, so all three inputs fail in the same shape.
+
+What this check cannot do: it looks at one request alone, its shape and its ranges. Whether a title is already taken, or a case exists, needs stored data, so it is a different check in a different place; the next post says where. A field that passes here is well-formed, not true.
+
+> **Say it in an interview:** One generic `bind` helper runs the binder, turns every failure into the same problem details body and returns, so handlers only see valid input; it checks the shape of a request, not facts that need stored data.
+
+## Remember this
+
+1. Everything from outside is a claim; check it at the trust boundary before your own code runs, the way Heartbleed's missing check was not.
+2. `ShouldBindJSON`, `ShouldBindQuery` and `ShouldBindUri` read body, query and path parameters into a struct by the `json`, `form` and `uri` tags.
+3. Use `ShouldBind*`, not `Bind*`: the latter writes its own 400 and you lose the status and the body.
+4. Rules go in `binding` tags (`required`, `min`, `max`, `gte`, `lte`, `oneof`, `omitempty`); the validator reports every failed field at once.
+5. `required` rejects the zero value; when zero is valid, use a pointer.
+6. 400 means the request could not be read into the struct, 422 means it was read and a rule failed, 413 means the body is over your limit.
+7. One error shape for every failure: RFC 9457 problem details, with an `errors` list of field and rule.
+8. Never echo input: messages come from the rule, bodies are capped, and one generic `bind` does all of it.
+
+## Asked in interviews
+
+<InterviewQ q="How do you validate a request body in Gin?">
+- Bind into a struct with `c.ShouldBindJSON`, with `binding` tags such as `required,min=3,max=120`.
+- The `validator` library checks the tags after decoding and reports every failed field.
+- Add the traps: `required` rejects zero, so use a pointer when zero is valid.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between ShouldBindJSON and BindJSON?">
+- Both read the body into a struct and validate it; `ShouldBindJSON` returns the error and leaves the response to you.
+- `BindJSON` writes a 400 itself, so you cannot choose the status or the error body.
+- Say that you prefer `ShouldBind*` so the error shape stays under your control.
+</InterviewQ>
+
+<InterviewQ q="When do you return 400 and when 422?">
+- 400 when the request cannot be read into the shape: broken JSON, a wrong type.
+- 422 when it was read fine but a rule fails: a value out of range, a missing required field.
+- Add that Gin decodes first and validates second.
+</InterviewQ>
+
+<InterviewQ q="What should an API error response look like?">
+- One shape for every failure; RFC 9457 problem details is the standard: `type`, `title`, `status`, `detail`, `instance`.
+- Media type `application/problem+json`, plus an extension such as an `errors` list with the field and the rule.
+- Mention that clients then need only one error handler.
+</InterviewQ>
+
+<InterviewQ q="Why should you not send Gin's binding error text to the client?">
+- It can contain the client's own input, as a parse error does, and Go type and field names.
+- Build messages from the rule that failed, never from the value.
+- Mention a body size cap too.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Mọi thứ tới chương trình của bạn từ bên ngoài đều là một lời khai của ai đó, không phải sự thật. Bài này đi từ ý đó lên tới một endpoint Gin đọc request vào struct, kiểm theo luật và trả mọi lỗi theo một hình dạng.
+
+## 1. Mọi thứ từ bên ngoài đều không đáng tin
+
+Client nào cũng có thể gửi một tiêu đề rỗng, một con số khổng lồ hay một field bạn chưa từng yêu cầu. Đường mà dữ liệu đi từ của họ sang của bạn là **ranh giới tin cậy**. Quy tắc của bài này gói trong một câu: kiểm ngay tại ranh giới, trước khi code của bạn chạy.
+
+Ca kinh điển là Heartbleed. Thông điệp heartbeat của TLS (RFC 6520) mang một payload và một độ dài khai báo, và phía bên kia gửi payload lại. Các bản OpenSSL dính lỗi đã tin độ dài khai báo: gửi một byte, khai 64 kilobyte, và server trả về 64 kilobyte bất cứ thứ gì nằm cạnh trong bộ nhớ, với một server bận thì đó là khóa riêng, session ticket và mật khẩu. Lỗi tồn tại ngoài đời từ tháng 3/2012 tới tháng 4/2014, và việc khai thác "does not leave any trace of anything abnormal happening to the logs" ([heartbleed.com](https://heartbleed.com/)).
+
+Đây là một handler Gin không có ranh giới nào. Nó giải mã vào `map[string]any`, nên JSON object nào cũng được nhận:
+
+```go
+// rawCreate is the untyped door: anything that parses as JSON gets in and is echoed back.
+func rawCreate(c *gin.Context) {
+	var in map[string]any
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.String(http.StatusBadRequest, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, in)
+}
+```
+
+<TerminalOutput command={"curl -si -X POST localhost:4343/cases/raw -H 'content-type: application/json' -d '{\"title\":\"??\",\"priority\":9,\"admin\":true}'"} label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Status 200, và rác được trả về nguyên xi: tiêu đề hai ký tự, priority 9 và một field admin mà không ai định nghĩa.">
+```text
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+Date: Tue, 15 Dec 2026 02:38:44 GMT
+Content-Length: 40
+
+{"admin":true,"priority":9,"title":"??"}
+```
+</TerminalOutput>
+
+Bất cứ việc gì code của bạn làm tiếp với cái map đó, nó làm trên dữ liệu của người lạ. Cách sửa là mô tả điều được phép: một struct, kèm luật.
+
+<BeG03Door />
+
+> **Điểm cần nhớ khi phỏng vấn:** Everything that crosses the trust boundary is a claim, so I describe what is allowed in a typed struct and reject the rest before my own code runs.
+
+## 2. Binding: từ byte vào một struct
+
+*Binding* nghĩa là đọc request thô vào một struct Go. Gin có một phương thức cho mỗi nơi dữ liệu đến, và mỗi phương thức đọc struct tag riêng của nó: `c.ShouldBindJSON` đọc body bằng tag `json`, `c.ShouldBindQuery` đọc `?status=open&limit=20` bằng `form`, và `c.ShouldBindUri` đọc tham số đường dẫn như `:id` bằng `uri`.
+
+```go
+// CreateCase is the contract for POST /cases: the tags say what may come in.
+type CreateCase struct {
+	Title    string   `json:"title" binding:"required,min=3,max=120"`
+	Priority int      `json:"priority" binding:"required,oneof=1 2 3 4 5"`
+	Reward   *float64 `json:"reward" binding:"omitempty,gte=0,lte=100000"`
+}
+
+// ListQuery is the contract for GET /cases?status=...&limit=...
+type ListQuery struct {
+	Status string `form:"status" binding:"omitempty,oneof=open closed"`
+	Limit  int    `form:"limit" binding:"omitempty,min=1,max=100"`
+}
+
+// CaseURI is the contract for the :id in GET /cases/:id
+type CaseURI struct {
+	ID int `uri:"id" binding:"required,min=1"`
+}
+```
+
+Mỗi phương thức trả về một `error`, và bạn quyết định làm gì với nó. Gin cũng có `c.BindJSON` và các phương thức cùng họ, tự trả 400 khi binding thất bại. Mình thử một cái trong handler muốn gửi 422, và client vẫn nhận 400. Vì vậy hãy dùng `ShouldBind*`, để status và body vẫn do bạn quyết.
+
+<BeG03Binders />
+
+> **Điểm cần nhớ khi phỏng vấn:** `ShouldBindJSON`, `ShouldBindQuery` and `ShouldBindUri` read the body, the query string and the path parameters into a struct by the `json`, `form` and `uri` tags, and unlike `BindJSON` they leave the status and body to me.
+
+## 3. Luật nằm trong struct tag
+
+Binding đưa dữ liệu vào struct. Tag thứ hai, `binding:"..."`, nói điều gì là chấp nhận được. Gin đưa struct đã điền cho thư viện `validator` (v10), nó đọc tag đó, kiểm từng field và báo **mọi** lỗi, không chỉ lỗi đầu tiên.
+
+<BeG03Tags />
+
+Các luật dùng trong bài: `required` (có mặt và không phải giá trị zero), `min` và `max` (độ dài của chuỗi, độ lớn của số), `gte` và `lte` (cận của số), `oneof` (một tập giá trị liệt kê) và `omitempty` (bỏ qua các luật khác khi field trống).
+
+Một cái bẫy: `required` trên `Priority int` nghĩa là khác zero. Client gửi `"priority": 0` và client bỏ hẳn key nhận cùng một câu trả lời.
+
+<TerminalOutput command={"curl -s -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":0}' | jq -c .errors"} label="Go 1.27.1 · Gin v1.12.0" caption="Luật bị vi phạm được gọi tên: required. Với validator, số 0 và key bị thiếu trông giống nhau.">
+```text
+[{"field":"priority","rule":"required","message":"priority is required"}]
+```
+</TerminalOutput>
+
+Khi số 0 là một đáp án thật, dùng con trỏ. `Reward *float64` với `omitempty` là `nil` khi key bị thiếu, nên các luật bị bỏ qua, còn một số `0` mà client thực sự gửi là một giá trị như mọi giá trị khác:
+
+<TerminalOutput command={"curl -s -o /dev/null -w '%{http_code}\\n' -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":3,\"reward\":0}'"} label="Go 1.27.1 · Gin v1.12.0" caption="Reward bằng 0 được nhận: 201 Created.">
+```text
+201
+```
+</TerminalOutput>
+
+> **Điểm cần nhớ khi phỏng vấn:** Rules sit in `binding` tags that the validator checks after decoding, and it reports every failed field at once; `required` rejects the zero value, so a field where zero is valid needs a pointer.
+
+## 4. 400 hay 422: hai cách thất bại
+
+Một request có thể hỏng theo hai cách khác nhau, và chúng xứng đáng có hai mã trạng thái khác nhau.
+
+- Các byte không đọc được vào struct: JSON hỏng, một chuỗi ở chỗ cần số, một giá trị query không phải số. Không có gì dùng được tới nơi, nên câu trả lời là **400 Bad Request**.
+- Các byte đã được đọc, struct đã điền, và một luật bị vi phạm: priority 9, tiêu đề hai chữ cái. Request đúng định dạng nhưng nội dung không chấp nhận được, nên câu trả lời là **422 Unprocessable Content** (RFC 9110).
+
+Gin giải mã trước rồi mới kiểm, nên kiểu của error cho biết chuyện nào đã xảy ra. Đây là đoạn của `bind` phân loại chúng:
+
+```go
+	var verrs validator.ValidationErrors
+	var typeErr *json.UnmarshalTypeError
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &verrs):
+		out := make([]FieldProblem, 0, len(verrs))
+		for _, fe := range verrs {
+			out = append(out, FieldProblem{Field: fe.Field(), Rule: fe.Tag(), Message: fe.Field() + " " + message(fe)})
+		}
+		problem(c, http.StatusUnprocessableEntity, "Validation failed", "The request is well-formed but breaks the rules of this endpoint.", out)
+	case errors.As(err, &typeErr):
+		out := []FieldProblem{{Field: typeErr.Field, Rule: "type", Message: typeErr.Field + " has the wrong type"}}
+		problem(c, http.StatusBadRequest, "Malformed request", "A field could not be read as the type this endpoint expects.", out)
+	case errors.As(err, &tooBig):
+		problem(c, http.StatusRequestEntityTooLarge, "Body too large", "The request body is larger than this endpoint accepts.", nil)
+	default:
+		problem(c, http.StatusBadRequest, "Malformed request", "The request could not be read as the expected format.", nil)
+	}
+```
+
+<BeG03Fork />
+
+Ba body trong một vòng lặp: JSON bị cắt giữa chừng, một chuỗi ở chỗ `priority` cần là số, và một body đúng định dạng nhưng vi phạm một luật.
+
+<TerminalOutput command={"for body in '{\"title\":\"Bad json\"' '{\"title\":\"Stolen ledger\",\"priority\":\"high\"}' '{\"title\":\"??\",\"priority\":9}'; do curl -s -o /dev/null -w '%{http_code}\\n' -X POST localhost:4343/cases -H 'content-type: application/json' -d \"$body\"; done"} label="Go 1.27.1 · Gin v1.12.0" caption="Lỗi cú pháp và lỗi kiểu trả 400, một luật bị vi phạm trả 422.">
+```text
+400
+400
+422
+```
+</TerminalOutput>
+
+Dòng chữ trạng thái của chính Go vẫn ghi `Unprocessable Entity`, tên cũ của 422; con số thì như nhau. Chọn một quy tắc và giữ nó ở mọi endpoint, để client phân biệt được "sửa cú pháp" với "sửa giá trị".
+
+> **Điểm cần nhớ khi phỏng vấn:** 400 means the request could not be read into the expected shape; 422 means it was read and a rule failed; Gin decodes before it validates, so the error type tells me which.
+
+## 5. Một hình dạng lỗi: problem details
+
+Nếu mọi lỗi có cùng một hình dạng, client chỉ cần viết một bộ xử lý lỗi. RFC 9457, *Problem Details for HTTP APIs*, định nghĩa một hình dạng như vậy: một JSON object với media type `application/problem+json` và năm member chuẩn. `type` là một URI gọi tên loại vấn đề, `title` là tóm tắt ngắn, `status` lặp lại mã HTTP, `detail` mô tả lần này và `instance` nói nó xảy ra ở đâu. Member bổ sung được phép, và ta thêm một cái, `errors`, mỗi luật bị vi phạm một dòng.
+
+```go
+// Problem is the one error shape every failure uses (RFC 9457 problem details).
+type Problem struct {
+	Type     string         `json:"type"`
+	Title    string         `json:"title"`
+	Status   int            `json:"status"`
+	Detail   string         `json:"detail"`
+	Instance string         `json:"instance"`
+	Errors   []FieldProblem `json:"errors,omitempty"`
+}
+
+// FieldProblem names the field and the rule that failed, never the value.
+type FieldProblem struct {
+	Field   string `json:"field"`
+	Rule    string `json:"rule"`
+	Message string `json:"message"`
+}
+```
+
+Một hàm nhỏ ghi mọi lỗi:
+
+```go
+func problem(c *gin.Context, status int, title, detail string, errs []FieldProblem) {
+	c.Header("Content-Type", "application/problem+json")
+	c.AbortWithStatusJSON(status, Problem{
+		Type:     "https://api.example.com/problems/" + strings.ReplaceAll(strings.ToLower(title), " ", "-"),
+		Title:    title,
+		Status:   status,
+		Detail:   detail,
+		Instance: c.FullPath(),
+		Errors:   errs,
+	})
+}
+```
+
+<TerminalOutput command={"curl -si -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"??\",\"priority\":9,\"reward\":-50}'"} label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Một response, ba luật bị vi phạm, mỗi luật một dòng. Dòng trạng thái và Content-Type cho client biết cách đọc body.">
+```text
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+Date: Tue, 15 Dec 2026 02:38:44 GMT
+Content-Length: 430
+
+{"type":"https://api.example.com/problems/validation-failed","title":"Validation failed","status":422,"detail":"The request is well-formed but breaks the rules of this endpoint.","instance":"/cases","errors":[{"field":"title","rule":"min","message":"title must be at least 3"},{"field":"priority","rule":"oneof","message":"priority must be one of: 1 2 3 4 5"},{"field":"reward","rule":"gte","message":"reward must be 0 or more"}]}
+```
+</TerminalOutput>
+
+<BeG03Problem />
+
+Validator gọi một field bằng tên Go của nó, `Title`. Client biết nó là `title`, nên một hàm nhỏ bảo validator dùng tên trong tag `json`, `form` hoặc `uri`, để các lỗi nói đúng ngôn ngữ của client:
+
+```go
+// jsonName makes errors say "title", the name the client used, not "Title".
+func jsonName(f reflect.StructField) string {
+	for _, key := range []string{"json", "form", "uri"} {
+		if name, _, _ := strings.Cut(f.Tag.Get(key), ","); name != "" && name != "-" {
+			return name
+		}
+	}
+	return f.Name
+}
+```
+
+> **Điểm cần nhớ khi phỏng vấn:** I answer every failure with an RFC 9457 problem details body, `application/problem+json` with `type`, `title`, `status`, `detail` and `instance`, plus an `errors` list of field and rule.
+
+## 6. Đừng bao giờ phản hồi lại input thô
+
+Một thông báo lỗi là output, và output dựng từ input làm rò dữ liệu hoặc phản chiếu tấn công. Có hai chỗ cần để ý.
+
+Thứ nhất, câu lỗi của chính thư viện. Gửi `err.Error()` cho client trông tiện:
+
+<TerminalOutput command={"curl -s 'localhost:4343/naive/cases?limit=abc'; echo; curl -s 'localhost:4343/naive/cases?status=archived'"} label="Go 1.27.1 · Gin v1.12.0" caption="Dòng đầu trả lại nguyên chữ của chính client. Dòng hai nêu một kiểu và field Go mà client không bao giờ nên biết.">
+```text
+strconv.ParseInt: parsing "abc": invalid syntax
+Key: 'ListQuery.status' Error:Field validation for 'status' failed on the 'oneof' tag
+```
+</TerminalOutput>
+
+Thứ hai, thông báo của chính ta. Chúng được dựng từ luật, không bao giờ từ giá trị:
+
+```go
+// message turns a failed rule into a sentence built from the rule, not from the input.
+func message(fe validator.FieldError) string {
+	switch fe.Tag() {
+	case "required":
+		return "is required"
+	case "min":
+		return "must be at least " + fe.Param()
+	case "max":
+		return "must be at most " + fe.Param()
+	case "gte":
+		return "must be " + fe.Param() + " or more"
+	case "lte":
+		return "must be " + fe.Param() + " or less"
+	case "oneof":
+		return "must be one of: " + fe.Param()
+	}
+	return "is not valid"
+}
+```
+
+`fe.Tag()` và `fe.Param()` đến từ struct tag, nên một giá trị độc hại không thể xuất hiện trong câu trả lời. Cũng vì lẽ đó `instance` chứa `c.FullPath()`, mẫu route `/cases/:id`, không phải URL đã gõ.
+
+Hai thói quen nữa giữ người lạ ở ngoài. `http.MaxBytesReader`, dòng đầu của `createCase` ở mục 7, chặn body của endpoint này ở 1 KiB, nên một request quá khổ bị từ chối bằng 413 trước khi được giải mã. Giới hạn do server chọn, không phải kích thước client tự khai, đó là bài học của Heartbleed.
+
+<TerminalOutput command={"printf '{\"title\":\"%s\",\"priority\":3}' \"$(head -c 2000 /dev/zero | tr '\\0' a)\" | curl -s -X POST localhost:4343/cases -H 'content-type: application/json' --data-binary @- | jq -c '{status,title}'"} label="Go 1.27.1 · Gin v1.12.0" caption="Một tiêu đề 2.000 ký tự trong endpoint 1 KiB: 413, và chưa luật nào được kiểm.">
+```text
+{"status":413,"title":"Body too large"}
+```
+</TerminalOutput>
+
+Và struct là một danh sách cho phép. Một body mang field `admin` và `id` vẫn binding vào `CreateCase` mà không có chúng, vì struct không có thành viên như vậy:
+
+<TerminalOutput command={"curl -s -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":3,\"admin\":true,\"id\":99}'"} label="Go 1.27.1 · Gin v1.12.0" caption="id là bộ đếm của chính server, không phải số 99 client gửi, và không có field admin.">
+```text
+{"id":2,"priority":3,"title":"Free tip"}
+```
+</TerminalOutput>
+
+> **Điểm cần nhớ khi phỏng vấn:** I build error messages from the rule, never from the value or the library's error text, name the route pattern instead of the URL, cap the body size, and bind into a struct so unknown fields are dropped.
+
+## 7. Một chỗ duy nhất cho phép kiểm
+
+Nếu handler nào cũng lặp các bước này, sẽ có cái quên. Nên cả trình tự nằm trong một hàm generic, `bind`, chạy một binder, phân loại lỗi và ghi problem:
+
+```go
+// bind runs one binder, then sorts every failure into one Problem.
+// It returns false after writing the response, so the handler just returns.
+func bind[T any](c *gin.Context, binder func(any) error) (T, bool) {
+	var in T
+	err := binder(&in)
+	if err == nil {
+		return in, true
+	}
+
+```
+
+Mỗi handler rồi chỉ gọi một lần và return khi lỗi, vì response đã được ghi:
+
+```go
+func createCase(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<10)
+	in, ok := bind[CreateCase](c, c.ShouldBindJSON)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"id": nextID.Add(1), "title": in.Title, "priority": in.Priority})
+}
+```
+
+Mọi thứ sau dòng `if !ok` chỉ thấy một `CreateCase` hợp lệ. Query và path dùng cùng lời gọi, `bind[ListQuery](c, c.ShouldBindQuery)`, nên cả ba loại input đều lỗi theo cùng một hình dạng.
+
+Điều phép kiểm này không làm được: nó chỉ nhìn một request đứng một mình, hình dạng và khoảng giá trị của nó. Một tiêu đề đã có người dùng chưa, hay một vụ án có tồn tại không, cần dữ liệu đã lưu, nên đó là phép kiểm khác ở chỗ khác; bài sau nói chỗ đó. Một field qua được phép kiểm này là đúng định dạng, chưa chắc là thật.
+
+> **Điểm cần nhớ khi phỏng vấn:** One generic `bind` helper runs the binder, turns every failure into the same problem details body and returns, so handlers only see valid input; it checks the shape of a request, not facts that need stored data.
+
+## Cần nhớ
+
+1. Mọi thứ từ bên ngoài là một lời khai; kiểm nó tại ranh giới tin cậy trước khi code của bạn chạy, điều mà Heartbleed đã thiếu.
+2. `ShouldBindJSON`, `ShouldBindQuery` và `ShouldBindUri` đọc body, query và tham số đường dẫn vào một struct theo các tag `json`, `form` và `uri`.
+3. Dùng `ShouldBind*`, không dùng `Bind*`: loại sau tự ghi 400 và bạn mất quyền chọn status lẫn body.
+4. Luật nằm trong tag `binding` (`required`, `min`, `max`, `gte`, `lte`, `oneof`, `omitempty`); validator báo mọi field lỗi cùng lúc.
+5. `required` loại giá trị zero; khi zero hợp lệ, dùng con trỏ.
+6. 400 là request không đọc được vào struct, 422 là đã đọc và một luật bị vi phạm, 413 là body vượt giới hạn của bạn.
+7. Một hình dạng lỗi cho mọi thất bại: problem details của RFC 9457, với danh sách `errors` gồm field và luật.
+8. Đừng phản hồi input: thông báo đến từ luật, body có giới hạn, và một hàm `bind` generic làm tất cả.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="How do you validate a request body in Gin?" label="Gợi ý trả lời">
+- Binding vào một struct bằng `c.ShouldBindJSON`, với tag `binding` như `required,min=3,max=120`.
+- Thư viện `validator` kiểm các tag sau khi giải mã và báo mọi field lỗi.
+- Nói thêm các cái bẫy: `required` loại số 0, nên dùng con trỏ khi 0 hợp lệ.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between ShouldBindJSON and BindJSON?" label="Gợi ý trả lời">
+- Cả hai đọc body vào struct và kiểm; `ShouldBindJSON` trả error và để response cho bạn.
+- `BindJSON` tự ghi 400, nên bạn không chọn được status hay body lỗi.
+- Nói rằng bạn chuộng `ShouldBind*` để hình dạng lỗi nằm trong tay mình.
+</InterviewQ>
+
+<InterviewQ q="When do you return 400 and when 422?" label="Gợi ý trả lời">
+- 400 khi request không đọc được vào hình dạng cần có: JSON hỏng, sai kiểu.
+- 422 khi đã đọc được nhưng một luật bị vi phạm: giá trị ngoài khoảng, thiếu field bắt buộc.
+- Thêm rằng Gin giải mã trước rồi mới kiểm.
+</InterviewQ>
+
+<InterviewQ q="What should an API error response look like?" label="Gợi ý trả lời">
+- Một hình dạng cho mọi thất bại; RFC 9457 problem details là chuẩn: `type`, `title`, `status`, `detail`, `instance`.
+- Media type `application/problem+json`, thêm một phần mở rộng như danh sách `errors` có field và luật.
+- Nhắc rằng client khi đó chỉ cần một bộ xử lý lỗi.
+</InterviewQ>
+
+<InterviewQ q="Why should you not send Gin's binding error text to the client?" label="Gợi ý trả lời">
+- Nó có thể chứa chính input của client, như lỗi parse, cùng tên kiểu và field của Go.
+- Dựng thông báo từ luật đã vi phạm, không bao giờ từ giá trị.
+- Nhắc thêm giới hạn kích thước body.
+</InterviewQ>
+
+</Vi>
