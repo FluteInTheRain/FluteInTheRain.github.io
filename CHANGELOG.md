@@ -5,6 +5,14 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 
 
+
+## 2026-12-15 — Backend với Go và Gin: đợt 4 (bài 11–12, chưa lên site, chưa chuyển series)
+
+- **Đã làm (nhánh `feat/backend-go-wave4`, plan `docs/superpowers/plans/2026-12-15-backend-go-wave4.md`):** hai bài `backend-go-performance-p99` (2.931 từ) và `backend-go-production-deploy` (2.926 từ) (EN + VI), demo `demo-go/p11_performance` (kèm bộ tạo tải vòng lặp đóng/mở viết bằng stdlib) và `demo-go/p12_deploy` (Dockerfile multi-stage, `k8s/*.yaml`), 11 + 6 hình, ảnh bìa là capture thật, quiz 25 câu mỗi bài (bộ 01–02 Must-know, bộ 03–05 tình huống có sơ đồ). Từ đây cả 12 bài của series Go đã có bản nháp; chưa chuyển series.
+- **Số đo thật:** bài 11 (một laptop): 5.000 request ở 250/s cho trung bình 7,3 ms nhưng p99 120,5 ms; trong lúc DB đứng 1 s, test vòng đóng đo p99 6,8 ms còn vòng mở đo 967 ms; `regexp.MustCompile` chiếm 33,5% mẫu pprof, biên dịch một lần đưa 12.164/s lên 99.993/s; N+1 10.500 so với 1.000 truy vấn cho 500 request. Bài 12: image một giai đoạn 1,02 GB (uid 0), multi-stage 32,7 MB (uid 10001), nhỏ hơn khoảng 31 lần.
+- **Ai quyết:** Khang giao đợt 4 và quyết định bài 12 **không chạy Kubernetes**, chỉ dùng số liệu tham khảo; mọi số của Kubernetes (maxSurge/maxUnavailable 25%, grace period 30 s...) lấy từ tài liệu Kubernetes và bài ghi rõ là giá trị tham khảo, không có capture cluster. AI chọn không đụng `kubectl` vì context duy nhất trên máy là cluster công ty.
+- **Chưa chốt:** chưa ai xem hình, bìa, chế độ tối, 360px bằng mắt; tiếng Việt chưa có người đọc; hình quiz bài 11 chưa render/đo trình duyệt, hình quiz bài 12 chưa đo `getBBox`; database của demo bài 11 là mô phỏng có pool và thời gian truy vấn cố định, không phải Postgres (bài nói rõ); capture bài 12 dùng cổng host 4354 vì 4334 đang bị agent khác chiếm; chi tiết "một trong tám máy chủ" của Knight Capital bị bỏ vì không kiểm được nguồn; **việc chuyển series Python → Go (series.ts, redirect, xoá bài Python/demo/BeP/quiz cũ) chưa làm, chờ Khang duyệt**.
+
 ## 2026-12-15 — Backend với Go và Gin: đợt 3 (bài 8–10, chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go-wave3`, plan `docs/superpowers/plans/2026-12-15-backend-go-wave3.md`):** ba bài `backend-go-auth-oauth2-jwt` (2.784 từ), `backend-go-caching-queues` (2.890 từ), `backend-go-observability` (2.945 từ) (EN + VI), mỗi bài có demo trong `demo-go/` (`p08_auth`, `p09_cache`, `p10_observability`), 6 hình, ảnh bìa là capture thật, quiz 25 câu (bộ 01–02 "Must-know", bộ 03–05 tình huống có sơ đồ). Bài 9 thêm service Redis (`redis:7.4.6-alpine`, cổng 6390) vào `demo-go/docker-compose.yml`. Thư viện mới: `golang-jwt/jwt/v5`, `go-redis/v9`, `prometheus/client_golang`, OpenTelemetry (đã `go mod tidy`).
