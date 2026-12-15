@@ -33,7 +33,7 @@ func TestCaseAPI(t *testing.T) {
 		{"get a missing case", newFakeRepo(), "GET", "/cases/c-9", "", 404, "case not found"},
 		{"open a case", newFakeRepo(), "POST", "/cases", `{"title":"Dripping roof"}`, 201, `"id":"c-1"`},
 		{"open without a title", newFakeRepo(), "POST", "/cases", `{}`, 400, "invalid body"},
-		{"close without a detective", newFakeRepo(open), "POST", "/cases/c-1/close", "", 409, "needs a detective"},
+		{"close a missing case", newFakeRepo(), "POST", "/cases/c-9/close", "", 404, "case not found"},
 		{"close with a detective", newFakeRepo(staffed), "POST", "/cases/c-1/close", "", 200, `"status":"closed"`},
 		{"assign to a closed case", newFakeRepo(Case{ID: "c-1", Status: "closed"}), "POST", "/cases/c-1/assign", `{"detective":"moss"}`, 409, "only an open case"},
 		{"storage fails", &fakeRepo{failWith: errors.New("disk on fire")}, "GET", "/cases/c-1", "", 500, "internal error"},

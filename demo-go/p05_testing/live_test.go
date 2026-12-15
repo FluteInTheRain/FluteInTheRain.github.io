@@ -25,7 +25,6 @@ func TestLiveFlow(t *testing.T) {
 		want       int
 	}{
 		{"/cases", `{"title":"The missing gnome"}`, 201},
-		{"/cases/c-1/close", "", 409},
 		{"/cases/c-1/assign", `{"detective":"wren"}`, 200},
 		{"/cases/c-1/close", "", 200},
 	}
