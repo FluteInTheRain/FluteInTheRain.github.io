@@ -4,6 +4,16 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Series Mạng máy tính (`net`): công cụ bậc thang, khung series và bài mẫu số 1
+
+- **Đã làm (nhánh `feat/network-series`, worktree `.claude/worktrees/network-series`):**
+  - Rebase nhánh `feat/network-series` lên `main` mới nhất; cập nhật spec (`docs/superpowers/specs/2026-12-14-network-series-design.md`) và plan (`docs/superpowers/plans/2026-12-14-network-series.md`) theo quyết định mới của Khang.
+  - Thêm `scripts/net/ladder.ts` + `scripts/net/ladder.test.ts` (7 test kiểm sổ khái niệm 14 bài và đối xứng EN/VI + khuôn 2 mục cuối bài), khung series `net` 14 phần trong `src/data/series.ts`, và ghi chú nguồn kiểm chứng ở `docs/superpowers/notes/net-cases.md`.
+  - Viết bài mẫu số 1 `net-what-the-network-is-for-a-programmer` (`draft: true`, 6 mục, 6 hình SVG `Net01*`, output thật chạy bằng Go 1.27.1 `net.Listen`/`net.Dial`, case thật Cloudflare 2022 về cạn ephemeral port, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`).
+  - Tạo quiz 5 bộ / 25 câu (`src/data/quiz/net-what-the-network-is-for-a-programmer/`, gồm **2 bộ đầu — 10 câu hỏi thẳng kiến thức bắt buộc nắm** ở `set-01`..`02` + **3 bộ tình huống ngoài bài** ở `set-03`..`05` kèm 3 sơ đồ `NetQ01Set3`..`5`), đăng ký `domain: 'interview'`, `QUIZ_MATRIX: 'v2'`, `QUIZ_APPLIED: 2` trong `src/data/quiz/domains.ts`. Toàn bộ 25 câu thuần kiến thức mạng và socket của OS, không phụ thuộc ngôn ngữ Go.
+- **Ai quyết:** Khang chốt dùng **Go** cho code mẫu minh họa trong bài (không kiểm tra API Go trong quiz), khối cuối bài **2 mục** (`Remember this` + `Asked in interviews`, bỏ `Check yourself`), quiz domain **`interview`** (10 câu đầu hỏi thẳng kiến thức bắt buộc nắm + 3 bộ tình huống thuần mạng), và làm **riêng bài 1** trước để duyệt.
+- **Chưa chốt:** chờ Khang xem bài 1 và quiz trên local dev server trước khi viết tiếp các bài 2–14; chưa chụp/xem bằng mắt các hình `Net01*` và `NetQ01Set*` ở 360px và dark mode.
+
 ## 2026-12-15 — Backend với Go và Gin: đợt 1 (bài 2–4, chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go-wave1`, plan `docs/superpowers/plans/2026-12-14-backend-go-wave1.md`):** ba bài `backend-go-rest-api-design`, `backend-go-validation-schemas`, `backend-go-layered-architecture` (EN + VI, mỗi bài 5 hình, cover, quiz 25 câu / 5 bộ, demo `demo-go/p02_rest`, `p03_validation`, `p04_layers`). Mỗi bài do một agent Sonnet viết, một reviewer Sonnet kiểm sự kiện (nguồn, RFC, hành vi Gin/validator), agent sửa một lượt. Vẫn `draft: true`, `series.ts` chưa đụng tới.
@@ -20,6 +30,12 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
   - Đổi toàn bộ 10 quiz từ 8 bộ / 40 câu sang chuẩn **5 bộ / 25 câu** (`MATRIX_V2[25]`, `domain: 'human'`: 12 `interview` lý thuyết/cơ chế + 13 `case` tình huống thực tế, 3 `multi`), không lấy lại ví dụ trong bài. Thêm `SbqFrame.astro` và 100 hình SVG (`Sbq01*`..`Sbq10*`, mỗi bài 5 sơ đồ bối cảnh + 5 hình câu hỏi). Đăng ký cả 10 slug vào `QUIZ_APPLIED` (v2).
 - **Ai quyết:** Khang chốt đổi thứ tự bài 5–7, khuôn `Quy tắc bỏ túi` + `Tự kiểm tra`, quiz 5 bộ / 25 câu, rút gọn bài cho dễ đọc dễ nhớ, và duyệt bài mẫu số 1 trên local (sau khi sửa 4 lỗi SVG từ vòng kiểm tra trình duyệt).
 - **Chưa chốt:** chưa mở trình duyệt kiểm tra mắt cho các bài 2–10 và 90 hình SVG `Sbq02*`..`Sbq10*`; chờ Khang xem và merge PR vào `main`.
+
+## 2026-12-14 — Series Mạng máy tính (Senior SWE): spec và plan, chưa viết bài
+
+- **Đã làm (nhánh `feat/network-series`, spec `docs/superpowers/specs/2026-12-14-network-series-design.md`, plan `docs/superpowers/plans/2026-12-14-network-series.md`):** khảo sát tài liệu tiếng Việt (Viblo, ITViec, KungFuTech, GitBook `come-to-senior-backend`) rồi viết spec và plan cho series 14 bài `net-*` theo khuôn bậc thang: socket, IP/NAT, DNS, UDP/TCP, độ tin cậy TCP, TCP trong production, HTTP/1.1, TLS, HTTP/2-3/QUIC, proxy và load balancer, WebSocket/SSE/gRPC, I/O server và epoll, hệ thống tin cậy trên mạng không tin cậy, debug và phỏng vấn tổng hợp. Có sổ khái niệm (mỗi khái niệm dạy đúng một bài), checker `scripts/net/ladder.ts` dự kiến, quiz 25 câu / 5 bộ theo chuẩn 2026-12-04.
+- **Ai quyết:** Khang chọn cách A (một series 14 bài, giao thức và vận hành chung), yêu cầu mỗi bài ngắn gọn dễ học dễ nhớ và mỗi mục có hình/sơ đồ minh họa (spec: 1.800–2.800 từ, mỗi mục đánh số có ít nhất một hình). AI chọn slug `net-`, Python cho mẫu socket, domain quiz `code`, phạm vi loại trừ (không routing/BGP, wireless, firewall, tấn công).
+- **Chưa chốt:** chưa viết bài nào; các case thật (ví dụ AWS us-east-1 DNS 10/2025) chưa kiểm chứng nguồn; chưa khảo sát câu hỏi thực tế của từng công ty Việt Nam. Phiên sau làm theo plan, bắt đầu từ Task 1.
 
 ## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
 
