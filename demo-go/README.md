@@ -23,3 +23,4 @@ Pinned versions (captured 2026-12-15): PostgreSQL 17.6 (`postgres:17.6-alpine`),
 `gorm.io/driver/postgres` v1.6.3. `p06_database/case.go`, `service.go` and `handler.go` are byte-for-byte copies of `p04_layers`; the new
 repository plugs into the same `CaseRepository`.
 | `p07_concurrency` | 7 concurrency in a service | `go run ./p07_concurrency` (port 4328; flags `-timeout`, `-archive-delay`, `-workers`, `-buffer`) then `curl -s localhost:4328/cases/c-1/history`; `kill -TERM` to see the drained shutdown |
+| `p09_cache` | 9 caching and queues | `docker compose up -d --wait redis` (Redis 7.4.6 on `127.0.0.1:6390`, no volume), then `go run ./p09_cache` (port 4330; flags `-ttl`, `-singleflight`, `-ack-delay`, `-dedupe`, `-redis`) then `curl -si localhost:4330/cases/c-1`; `POST /cases/c-1/notify?fail=2` queues a job that fails twice; `kill -9` with `-ack-delay 3s` shows a redelivered job |
