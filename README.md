@@ -42,7 +42,7 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 | Blog | 91 posts, 6 book-based series, archive, categories, RSS, sitemap | `src/content/blog/`, `src/pages/blog/`, `src/data/series.ts` |
 | Review quizzes | 87 quizzes, 644 case sets, 3,220 questions (counted 2026-11-30) | `src/data/quiz/<post>/set-NN.json`, `src/pages/blog/[id]/quiz.astro` |
 | Progress sync | Cloudflare Worker + KV that keeps quiz progress across devices | `worker/`, `src/utils/progress-*.ts`, `src/scripts/sync-panel.ts` |
-| Demo service | The small FastAPI service the backend series is written around | `demo/` |
+| Demo service | The small Go (Gin) service the backend series is written around | `demo-go/` |
 | CV | LaTeX source and the built PDF | `cv/`, `public/assets/Khang-Nguyen-CV.pdf` |
 
 ## Highlights
@@ -55,7 +55,7 @@ A bilingual (English / Vietnamese) developer portfolio with a technical blog of 
 | Data Systems Under Pressure | 14 | Storage, replication, consistency and batch processing |
 | How Go Actually Works | 20 | Toolchain, types, concurrency, memory, profiling, deployment |
 | Stock Market Basics | 10 | What a share is, how Vietnamese markets run, and how not to lose a first savings |
-| How Backend Actually Works | 12 | One FastAPI service followed from first request to production |
+| Backend with Go and Gin | 12 | One Go service followed from the first request to production, as a ladder for interviews |
 | AI for Market Systems | 22 | Data, signals, backtesting, models and agents for trading systems |
 
 **Quizzes that test understanding, not recall.** Posts are checked with case-based sets: a short scenario, then questions from easy to hard, each with the reasoning shown right after. Newer quizzes follow a matrix (20 or 40 questions per post, with question kinds such as why / predict / diagnose / what-if). The Go quizzes were verified by running every code snippet on Go 1.27 and recording the command and output.
@@ -194,7 +194,8 @@ Before opening a pull request, run `npm run build` and `node --test`; both must 
 │   ├── styles/          global CSS and design tokens
 │   └── utils/           pure, tested helpers (quiz grading, progress merge, QR, ...)
 ├── worker/              Cloudflare Worker for progress sync (own wrangler.toml and tests)
-├── demo/                running FastAPI demo used by the backend series
+├── demo-go/             running Go (Gin) demo used by the backend series
+├── demo/                worked-case code for the AI trading series
 ├── scripts/             quiz mix and validation checks, figure helpers
 ├── cv/                  LaTeX CV
 ├── docs/                design specs, plans, setup guides and the exported architecture figures
