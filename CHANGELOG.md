@@ -4,6 +4,13 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Backend với Go và Gin: đợt 1 (bài 2–4, chưa lên site)
+
+- **Đã làm (nhánh `feat/backend-go-wave1`, plan `docs/superpowers/plans/2026-12-14-backend-go-wave1.md`):** ba bài `backend-go-rest-api-design`, `backend-go-validation-schemas`, `backend-go-layered-architecture` (EN + VI, mỗi bài 5 hình, cover, quiz 25 câu / 5 bộ, demo `demo-go/p02_rest`, `p03_validation`, `p04_layers`). Mỗi bài do một agent Sonnet viết, một reviewer Sonnet kiểm sự kiện (nguồn, RFC, hành vi Gin/validator), agent sửa một lượt. Vẫn `draft: true`, `series.ts` chưa đụng tới.
+- **Reviewer bắt được:** hai câu không có trong nguồn (Stripe, GitHub `per_page`), 304 xếp sai hàng trong hình, `instance` của RFC 9457 mô tả sai, câu Heartbleed quá lời, một lời giải thích nói có log trong khi code không log, bối cảnh quiz trùng giữa các bài (bài đứng trước giữ bối cảnh).
+- **Ai quyết:** Khang duyệt bài mẫu và đợt 1. AI chọn quy tắc 400 (không đọc được body) / 422 (luật sai) / 413 (quá cỡ) làm lựa chọn của series, và để mỗi bài chụp demo ở cổng riêng.
+- **Chưa chốt:** chưa ai xem hình bằng mắt (môi trường chặn đọc PNG; hình chỉ được đo bằng `getBBox`); tiếng Việt của bài và quiz chưa có người đọc; cổng demo lệch nhau (4324 / 4343 / 4326); bài 3 và bài 4 sát trần 3.500 từ.
+
 ## 2026-12-14 — Backend với Go và Gin: công cụ, demo và bài mẫu số 1 (chưa lên site)
 
 - **Đã làm (nhánh `feat/backend-go`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, plan `docs/superpowers/plans/2026-12-14-backend-go-ladder.md`):** module `demo-go/` (Go 1.27.1, Gin v1.12.0, service bài 1), `scripts/backend/ladder.ts` (sổ thuật ngữ 12 bài) và `codecheck.ts` (code trong bài khớp từng byte với `demo-go/`), bài mẫu `backend-go-http-request-lifecycle` (EN + VI, 5 hình, cover chụp terminal, quiz 25 câu / 5 bộ, đăng ký trong `domains.ts`). Bài để `draft: true`; `series.ts` chưa đụng tới, Python series vẫn là bản live.
