@@ -13,9 +13,24 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
     - Bài 6 `net-tcp-in-production` (2.311 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ06Set3`..`5`).
     - Bài 7 `net-http-1-1` (2.275 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ07Set3`..`5`).
   - Đăng ký cả 3 slug vào `src/data/quiz/domains.ts` (`interview`, `v2`, `QUIZ_APPLIED: 2`).
-- **Ai quyết:** Khang yêu cầu merge đợt 1 (bài 2–4) và làm tiếp đợt 2 (bài 5–7) theo chuẩn hiện tại.
-- **Chưa chốt:** chờ Khang xem 3 bài 5–7 và quiz trên local trước khi merge và chạy tiếp đợt 3 (bài 8–10).
+- **Ai quyết:** Khang yêu cầu merge đợt 1 (bài 2–4) và làm tiếp đợt 2 (bài 5–7) theo chuẩn hiện tại; Khang duyệt 3 bài + quiz trên local dev server và bảo merge (PR #155, hòa giải xung đột CHANGELOG với PR #154 backend-go wave 2 cùng ngày).
+- **Chưa chốt:** 7 bài đã vào main nhưng vẫn `draft: true`, chưa lên site; chạy tiếp đợt 3 (bài 8–10).
 
+## 2026-12-15 — Backend với Go và Gin: rút ngắn bài 1–7, quiz 10 câu cốt lõi + 15 câu tình huống
+
+- **Đã làm (nhánh `feat/backend-go-wave2`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, mục "Quiz and interview focus" và "Quiz shape: 10 must-know + 15 applied"):**
+  - Rút bài 2–7 còn 2.926–2.978 từ (EN+VI; khoảng mới 2.400–3.000, bài 1 là 2.720); giữ 7 mục, mọi code, capture và nguồn.
+  - Quiz và `InterviewQ` hỏi kiến thức backend cốt lõi, không hỏi cú pháp Go/Gin: các câu thiên về tên API được viết lại thành quyết định backend đứng sau.
+  - Quiz 25 câu theo khuôn series Mạng máy tính: bộ 01–02 (10 câu) là "Must-know" hỏi thẳng, không tình huống, không hình; bộ 03–05 (15 câu) là tình huống vận dụng có sơ đồ. Đã xoá 14 hình `BeGQ<NN>Set1/Set2`.
+- **Ai quyết:** Khang ("rút ngắn một xíu", "ưu tiên kiến thức backend hơn cú pháp Go", "10 câu đầu ôn kiến thức cốt lõi, 15 câu sau vận dụng, giống series Mạng"; "tôi tự review" nên không dùng agent reviewer). AI chia việc cho 14 lượt agent Sonnet (7 bài × 2 đợt) và gộp.
+- **Chưa chốt:** Khang chưa đọc các bộ Must-know mới; hình, ảnh bìa và tiếng Việt chưa ai xem bằng mắt; bài 1 tăng từ 2.573 lên 2.720 từ.
+
+## 2026-12-15 — Backend với Go và Gin: đợt 2 (bài 5–7, chưa lên site)
+
+- **Đã làm (nhánh `feat/backend-go-wave2`, plan `docs/superpowers/plans/2026-12-15-backend-go-wave2.md`):** ba bài `backend-go-testing-strategy`, `backend-go-database-access-layer`, `backend-go-concurrency-in-a-service` (EN + VI, mỗi bài 5 hình, cover, quiz 25 câu / 5 bộ; demo `demo-go/p05_testing`, `p06_database` có `docker-compose.yml` Postgres 17.6 + pgx v5.13.0 + GORM v1.31.2, `p07_concurrency`). Quy trình như đợt 1: một agent Sonnet viết, một reviewer kiểm sự kiện, agent sửa một lượt. Vẫn `draft: true`.
+- **Reviewer bắt được:** capture shutdown của bài 7 sai dấu thời gian và thiếu cờ; capture loạt 8 request không thể ra từ code theo thứ tự đó; bài 5 kiểm cùng một luật 409 ở ba tầng test trái với luận điểm của bài, `spyRepo` thực ra là spy chứ không phải mock; bài 6 giải thích sai bộ đếm `waited` của pgxpool và vài câu quiz sai chi tiết.
+- **Ai quyết:** Khang duyệt đợt 1 và cho tiếp. AI chọn Postgres chạy ở cổng host 5543 để không đụng DB của máy, và thay "queue" bằng "bounded channel" ở bài 7 vì `queue` thuộc bài 9.
+- **Chưa chốt:** chưa ai xem hình bằng mắt; tiếng Việt chưa có người đọc; agent bài 6 đã chạy lệnh nói chuyện với Postgres bằng `dangerouslyDisableSandbox` vì sandbox chặn loopback; prose bài 7 (3.447) và bài 6 (3.363) cao hơn mục tiêu 3.000–3.300 nhưng dưới trần 3.500.
 ## 2026-12-15 — Series Mạng máy tính (`net`): đợt 1 (bài 2–4, chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave1`):**
