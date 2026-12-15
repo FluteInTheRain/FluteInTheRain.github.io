@@ -101,6 +101,15 @@ an earlier backend post may not use them beyond one plain clause (same rule as t
 
 The builder completes the ledger from the actual drafts before writing and keeps it in the plan.
 
+## Quiz and interview focus (Khang, 2026-12-15)
+
+This is a backend series, not a Go-syntax series. Quiz questions and `InterviewQ` prompts test **core backend knowledge**: what a
+status code means, why a layer exists, what a pool exhaustion looks like, what cancellation or a retry does, how to read a
+failing trace of behaviour. A question about Go or Gin API trivia (a method name, a struct-tag spelling, a flag, which function
+returns what) is rewritten into the backend decision behind it, or dropped. Code may appear in a stem or option, but the
+choice the reader makes must be a backend concept (cause, trade-off, failure mode, design decision), answerable by someone who
+reads Go lightly. Go syntax is the Go series' job.
+
 ## Choices that are mine (Khang to correct)
 
 - **Gin** latest stable version at write time, pinned in `demo-go/go.mod`; the version is stated in the post only
@@ -117,9 +126,9 @@ The builder completes the ledger from the actual drafts before writing and keeps
 - **Interview framing**: sections end with an English interview line. Post 12 has no separate mock-interview post;
   each post's `Asked in interviews` carries the interview load (the Go series has a mock-interview post 13; the
   backend series does not add one now, a possible later addition).
-- **Length (Khang, 2026-12-14: short, tight, easy to memorise):** prose per post 2,500–3,500 words EN + VI together
-  (about 1,250–1,750 per language, code excluded), checked with the existing `scripts/go/prose-words.ts --min 2500
-  --max 3500` (no copy). 6–8 numbered sections. Short on purpose: one idea per section, one interview line each.
+- **Length (Khang, 2026-12-14: short, tight, easy to memorise; 2026-12-15: "a little shorter" again, so the range is now 2,400–3,000):** prose per post 2,400–3,000 words EN + VI together
+  (about 1,200–1,500 per language, code excluded), checked with the existing `scripts/go/prose-words.ts --min 2400
+  --max 3000` (no copy). 6–8 numbered sections. Short on purpose: one idea per section, one interview line each.
   Depth that the Python post had and a junior interview does not ask for is cut, not carried over.
 - **Figures** about 1 per 200–250 words of prose (code and terminal do not count), on-page SVG with site tokens,
   `BeG<NN><Name>.astro` naming (new prefix so the Python `BeP*` figures can be deleted cleanly), icons only via
