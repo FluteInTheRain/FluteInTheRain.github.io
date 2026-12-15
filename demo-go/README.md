@@ -23,3 +23,4 @@ Pinned versions (captured 2026-12-15): PostgreSQL 17.6 (`postgres:17.6-alpine`),
 `gorm.io/driver/postgres` v1.6.3. `p06_database/case.go`, `service.go` and `handler.go` are byte-for-byte copies of `p04_layers`; the new
 repository plugs into the same `CaseRepository`.
 | `p07_concurrency` | 7 concurrency in a service | `go run ./p07_concurrency` (port 4328; flags `-timeout`, `-archive-delay`, `-workers`, `-buffer`) then `curl -s localhost:4328/cases/c-1/history`; `kill -TERM` to see the drained shutdown |
+| `p10_observability` | 10 observability | `go run ./p10_observability` (port 4332) then `curl -H 'X-Request-ID: req-a1' localhost:4332/cases/c-1/history` and `curl -s localhost:4332/metrics`; `/cases/c-2/history` is the slow one (504); `/bad/cases/:id` and `/bad/healthz` are the two traps. Logs and spans print to stdout; no collector |
