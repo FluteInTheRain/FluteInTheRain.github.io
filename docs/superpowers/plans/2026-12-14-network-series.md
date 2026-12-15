@@ -38,7 +38,7 @@ the work. Where this plan and the spec disagree, the spec wins; tell Khang.
   `src/data/diagram-icons.ts` via `DiagramIcon`. Do not edit `backend-http-request-lifecycle` or the DDIA networking
   post; link to them.
 - Quiz: 5 sets x 5 questions (`domain: 'interview'`), made of **2 direct "Must-know" sets** (Sets 01–02, first 10 questions, no scenario) + **3 distinct real-world scenario sets** (Sets 03–05, 15 questions, each opening with a system diagram figure), situations **outside** the post and the series, every question has `level` and `kind`,
-  `explanation.reread.anchor` points to a real section. Read the text of every option so `answer` matches
+  `explanation.reread.anchor` points to a real section. **Questions and scenarios must be language-agnostic and test networking/OS concepts rather than Go APIs.** Read the text of every option so `answer` matches
   `whyRight`/`whyWrong`.
 - Stage only files that belong to the task. Commit per step, English messages (`content: ...`, `feat(scripts): ...`),
   ending with the Co-Authored-By line the session is given.

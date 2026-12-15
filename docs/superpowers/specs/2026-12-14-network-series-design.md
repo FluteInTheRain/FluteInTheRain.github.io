@@ -143,6 +143,7 @@ As in the Go spec ("Section shape", "End of post"), with these differences:
 ## Quiz
 
 - 25 questions, 5 sets of 5: **2 direct "Must-know" sets** (Sets 01–02, 10 questions testing core concepts every candidate must know cold, no scenario) + **3 distinct real-world scenario sets** (Sets 03–05, 15 questions, each opening with a system diagram of its situation). All situations are **outside** the post and outside the series: no renamed post case, no "what does the post say". Three different settings per post.
+- **Language-agnostic networking focus:** Go is only used for illustrative code inside posts; quiz questions and scenarios must test **computer networking and OS socket concepts**, not Go-specific APIs or syntax.
 - Each question has `level` and `kind` (basic/why/predict/diagnose/whatif) per the quiz-matrix v2. Domain **`interview`** in
   `src/data/quiz/domains.ts` (all 25 questions `track: 'interview'`, no `track: 'ai'` questions, matching the Go and Backend-Go series).
 - `QUIZ_MATRIX` and `QUIZ_APPLIED` entries per post; `npm run check:quiz-mix <slug>` says "on target" and `node --test`
