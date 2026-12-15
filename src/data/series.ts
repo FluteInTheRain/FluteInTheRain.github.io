@@ -1134,7 +1134,7 @@ const backend: Series = {
     vi: 'Các ý tưởng backend được giải thích bằng Go và Gin. Tài liệu tham khảo: tài liệu của Go và Gin, MDN, các RFC, OWASP, tài liệu Kubernetes và các post-mortem công khai được trích trong từng bài.',
   },
   cover: {
-    title: { lead: 'How ', accent: 'Backend', rest: ' Actually Works' },
+    title: { accent: 'Go Backend' },
     tagline: 'A Go service, one idea at a time',
     hue: 150,
     image: coverBackend,
