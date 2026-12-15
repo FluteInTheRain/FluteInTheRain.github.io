@@ -156,16 +156,16 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'images-need-containers-not-hope': 'v2', // 40 questions
   'finishing-touches-that-make-ui-feel-real': 'v2', // 20 questions
   'leveling-up-your-design-eye': 'v2', // 20 questions
-  'what-is-a-stock-ownership-dividends': 'v2', // 40 questions
-  'vietnam-stock-market-venues-open-account': 'v2', // 40 questions
-  'vietnam-order-types-order-book-ato-atc': 'v2', // 40 questions
-  'stock-fees-taxes-settlement-t2-vsd': 'v2', // 40 questions
-  'shareholder-rights-dividends-corporate-actions': 'v2', // 40 questions
-  'reading-financial-statements-investors-5-minutes': 'v2', // 40 questions
-  'pe-pb-roe-valuation-ratios-in-context': 'v2', // 40 questions
-  'macro-industry-what-moves-stock-prices': 'v2', // 40 questions
-  'margin-trading-risks-beginner-psychology': 'v2', // 40 questions
-  'portfolio-dca-first-investment-plan': 'v2', // 40 questions
+  'what-is-a-stock-ownership-dividends': 'v2', // 25 questions
+  'vietnam-stock-market-venues-open-account': 'v2', // 25 questions
+  'vietnam-order-types-order-book-ato-atc': 'v2', // 25 questions
+  'stock-fees-taxes-settlement-t2-vsd': 'v2', // 25 questions
+  'shareholder-rights-dividends-corporate-actions': 'v2', // 25 questions
+  'reading-financial-statements-investors-5-minutes': 'v2', // 25 questions
+  'pe-pb-roe-valuation-ratios-in-context': 'v2', // 25 questions
+  'macro-industry-what-moves-stock-prices': 'v2', // 25 questions
+  'margin-trading-risks-beginner-psychology': 'v2', // 25 questions
+  'portfolio-dca-first-investment-plan': 'v2', // 25 questions
   'go-first-program-modules-packages': 'v2', // 25 questions
   'go-slices-maps-strings': 'v2', // 25 questions
   'go-structs-methods-interfaces': 'v2', // 25 questions
@@ -252,6 +252,17 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'arch-fitness-functions-governance': 2,
   'arch-characteristics-defining-and-finding': 2,
   'backend-go-http-request-lifecycle': 2, // Backend with Go series, post 1
+  // stocks-basics: ladder rewrite with 5-set / 25-question applied + theory quizzes (2026-12-14)
+  'what-is-a-stock-ownership-dividends': 2, // pilot, 2026-12-14
+  'vietnam-stock-market-venues-open-account': 2,
+  'vietnam-order-types-order-book-ato-atc': 2,
+  'stock-fees-taxes-settlement-t2-vsd': 2,
+  'reading-financial-statements-investors-5-minutes': 2,
+  'pe-pb-roe-valuation-ratios-in-context': 2,
+  'shareholder-rights-dividends-corporate-actions': 2,
+  'macro-industry-what-moves-stock-prices': 2,
+  'margin-trading-risks-beginner-psychology': 2,
+  'portfolio-dca-first-investment-plan': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
