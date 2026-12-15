@@ -4,6 +4,18 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Series Mạng máy tính (`net`): đợt 2 (bài 5–7, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave2`):**
+  - Kiểm chứng nguồn thực tế tại `docs/superpowers/notes/net-cases.md`: RFC 5681 + RFC 896 (Nagle) cho bài 5, Cloudflare `syn-packet-handling-in-the-wild` (2018) + Cloudflare ephemeral ports (2022) cho bài 6, RFC 9110/9112 + MDN CORS + `curl -si http://example.com/` chạy thật cho bài 7.
+  - Viết 3 bài bậc thang (`draft: true`, mỗi bài 6 mục + 6 hình SVG `Net05*`..`Net07*`, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`):
+    - Bài 5 `net-tcp-reliability` (2.187 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ05Set3`..`5`).
+    - Bài 6 `net-tcp-in-production` (2.311 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ06Set3`..`5`).
+    - Bài 7 `net-http-1-1` (2.275 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ07Set3`..`5`).
+  - Đăng ký cả 3 slug vào `src/data/quiz/domains.ts` (`interview`, `v2`, `QUIZ_APPLIED: 2`).
+- **Ai quyết:** Khang yêu cầu merge đợt 1 (bài 2–4) và làm tiếp đợt 2 (bài 5–7) theo chuẩn hiện tại; Khang duyệt 3 bài + quiz trên local dev server và bảo merge (PR #155, hòa giải xung đột CHANGELOG với PR #154 backend-go wave 2 cùng ngày).
+- **Chưa chốt:** 7 bài đã vào main nhưng vẫn `draft: true`, chưa lên site; chạy tiếp đợt 3 (bài 8–10).
+
 ## 2026-12-15 — Backend với Go và Gin: rút ngắn bài 1–7, quiz 10 câu cốt lõi + 15 câu tình huống
 
 - **Đã làm (nhánh `feat/backend-go-wave2`, spec `docs/superpowers/specs/2026-12-14-backend-go-ladder-design.md`, mục "Quiz and interview focus" và "Quiz shape: 10 must-know + 15 applied"):**
