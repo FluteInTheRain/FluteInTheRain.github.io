@@ -162,9 +162,9 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'shareholder-rights-dividends-corporate-actions': 'v2', // 25 questions
   'reading-financial-statements-investors-5-minutes': 'v2', // 25 questions
   'pe-pb-roe-valuation-ratios-in-context': 'v2', // 25 questions
-  'macro-industry-what-moves-stock-prices': 'v2', // 40 questions
-  'margin-trading-risks-beginner-psychology': 'v2', // 40 questions
-  'portfolio-dca-first-investment-plan': 'v2', // 40 questions
+  'macro-industry-what-moves-stock-prices': 'v2', // 25 questions
+  'margin-trading-risks-beginner-psychology': 'v2', // 25 questions
+  'portfolio-dca-first-investment-plan': 'v2', // 25 questions
   'go-first-program-modules-packages': 'v2', // 25 questions
   'go-slices-maps-strings': 'v2', // 25 questions
   'go-structs-methods-interfaces': 'v2', // 25 questions
@@ -257,6 +257,9 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'reading-financial-statements-investors-5-minutes': 2,
   'pe-pb-roe-valuation-ratios-in-context': 2,
   'shareholder-rights-dividends-corporate-actions': 2,
+  'macro-industry-what-moves-stock-prices': 2,
+  'margin-trading-risks-beginner-psychology': 2,
+  'portfolio-dca-first-investment-plan': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
