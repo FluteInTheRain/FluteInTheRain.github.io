@@ -1,0 +1,315 @@
+---
+title: "UDP and TCP connections"
+title_vi: "Kết nối UDP và TCP"
+description: "How UDP datagrams differ from TCP byte streams, why connections exist, the 3-way handshake, RFC 9293 states, the 4-way close, and Go net examples."
+description_vi: "Khác biệt giữa datagram UDP và luồng byte TCP, lý do tồn tại kết nối, bắt tay 3 bước, trạng thái RFC 9293, đóng 4 bước và ví dụ Go net."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "tcp", "udp", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "RFC 9293: Transmission Control Protocol (TCP)", author: "W. Eddy (IETF)", url: "https://www.rfc-editor.org/rfc/rfc9293" }
+  - { title: "net package — Go standard library", author: "The Go Authors", url: "https://pkg.go.dev/net" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net04Close from '../../components/mdx/Net04Close.astro';
+import Net04Handshake from '../../components/mdx/Net04Handshake.astro';
+import Net04States from '../../components/mdx/Net04States.astro';
+import Net04UdpVsTcp from '../../components/mdx/Net04UdpVsTcp.astro';
+import Net04WhyConn from '../../components/mdx/Net04WhyConn.astro';
+import Net04WhyNotTwo from '../../components/mdx/Net04WhyNotTwo.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Both UDP and TCP sit at the Transport layer (L4) above IP, yet they give your code very different primitives. UDP sends isolated datagrams with zero setup; TCP maintains shared connection state across both kernels so bytes arrive in order.
+
+## 1. UDP: send and forget
+
+**UDP (User Datagram Protocol)** wraps each write in an **8-byte header**—source port, destination port, length, and checksum—and hands it straight to IP. There is no handshake, no kernel connection state, and no delivery or ordering guarantee.
+
+<Net04UdpVsTcp />
+
+Unlike TCP's flat byte stream, UDP preserves **message boundaries**: one send produces one **datagram**, and one receive reads that exact datagram (or truncates it if the buffer is too small). With no setup round-trip, a DNS lookup (post 3) or live telemetry tick can fire one packet and move on.
+
+**The trap:** Sending payloads larger than the path MTU (post 2) over UDP. IP may fragment or silently drop oversized datagrams, and UDP will not split your write cleanly like TCP does.
+
+> **Say it in an interview:** UDP sends independent datagrams with an 8-byte header, preserves message boundaries, and holds no connection state—trading delivery guarantees for zero setup latency.
+
+## 2. Why a connection exists
+
+There is no physical wire reserved between client and server. A TCP **connection** is **shared state** in both OS kernels for one 4-tuple `(src IP, src port, dst IP, dst port)`, as specified in RFC 9293.
+
+<Net04WhyConn />
+
+Before data flows, both hosts must agree on two things: that the peer is reachable in both directions, and what **Initial Sequence Number (ISN)** each side starts counting bytes from. Fresh ISNs keep stray packets from an earlier connection on the same 4-tuple from looking like new data.
+
+**The trap:** Treating a TCP connection as free. Every open connection allocates kernel socket structures and send/receive buffers on both hosts, even when idle.
+
+> **Say it in an interview:** A TCP connection is shared kernel state keyed by the 4-tuple, holding both sides' sequence numbers and buffers so each host knows the peer is ready.
+
+## 3. The TCP 3-way handshake: why 2 steps are not enough
+
+RFC 9293 opens a TCP connection with a **3-way handshake**:
+
+1. **SYN:** Client sends `SYN` with its starting sequence number (`seq = 1000`).
+2. **SYN-ACK:** Server allocates state, picks its own starting sequence number (`seq = 5000`), and acknowledges the client (`ack = 1001`).
+3. **ACK:** Client acknowledges the server (`ack = 5001`), and data transfer begins.
+
+<Net04Handshake />
+
+Why not 2 steps? Because the network can delay a packet for seconds. Suppose a stale `SYN` from an earlier attempt reaches the server after the client has moved on.
+
+<Net04WhyNotTwo />
+
+In a 2-way design, the server would reply `SYN-ACK` and open a live connection—wasting memory waiting for a client that never wanted it. The third `ACK` forces the client to confirm it actually initiated *this* connection now.
+
+**The trap:** Assuming zero cost before the first HTTP or RPC byte. Every new TCP connection burns at least one round-trip time (RTT) on `SYN` + `SYN-ACK` before the first payload arrives.
+
+> **Say it in an interview:** The 3-way handshake (`SYN`, `SYN-ACK`, `ACK`) synchronizes both ISNs and prevents a delayed stale `SYN` from opening a half-open connection on the server.
+
+## 4. Connection states
+
+RFC 9293 defines a state machine for every TCP socket. Six states appear constantly in production debugging:
+
+- **`LISTEN`:** Server socket waiting for incoming `SYN` packets on a bound port.
+- **`SYN-SENT`:** Client sent `SYN` and is waiting for `SYN-ACK`.
+- **`SYN-RECEIVED`:** Server received `SYN`, sent `SYN-ACK`, and awaits the client's `ACK`.
+- **`ESTABLISHED`:** Handshake complete; both sides read and write bytes.
+- **`CLOSE-WAIT`:** Peer closed its write side (`FIN` received); local kernel waits for the local app to call `Close()`.
+- **`TIME-WAIT`:** Active closer waits briefly after sending the final `ACK` so stray packets from this 4-tuple expire before port reuse (post 6 covers `TIME_WAIT` exhaustion).
+
+<Net04States />
+
+**The trap:** Confusing `SYN-SENT` with `ESTABLISHED`. A spike in `SYN-SENT` points to unreachable peers or dropped `SYN-ACK` replies, whereas `CLOSE-WAIT` points to a bug in your own process.
+
+> **Say it in an interview:** The six core TCP states to know are `LISTEN`, `SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, `CLOSE-WAIT` (waiting on your app), and `TIME-WAIT` (the active closer's cooldown).
+
+## 5. The 4-way close
+
+TCP is full-duplex: bytes flow independently A→B and B→A. Closing takes four steps—a **`FIN`** and **`ACK`** in each direction.
+
+<Net04Close />
+
+When A calls `Close()`, its kernel sends `FIN`. B's kernel replies `ACK` and enters `CLOSE-WAIT`, while B's `Read()` sees EOF (`0` bytes). At this **half-close** point, B can finish sending data before calling `Close()` to send its `FIN`, which A acknowledges before entering `TIME-WAIT`.
+
+**The trap:** Blaming the network when sockets pile up in `CLOSE-WAIT`. `CLOSE-WAIT` means the peer already sent `FIN`, your kernel already replied `ACK`, and *your app* forgot to call `Close()`—a file-descriptor leak.
+
+> **Say it in an interview:** Closing TCP takes 4 steps (`FIN`/`ACK` each way) because each direction closes independently; sockets piling up in `CLOSE-WAIT` mean your app is leaking `Close()` calls.
+
+## 6. UDP vs TCP in Go
+
+Go's `net` package mirrors this split: `net.ListenPacket` reads datagrams with `ReadFrom`, while `net.Listen` accepts a per-client `net.Conn` byte stream.
+
+```go
+// UDP: one socket receives datagrams from any sender
+pc, _ := net.ListenPacket("udp", "127.0.0.1:9000")
+defer pc.Close()
+buf := make([]byte, 1024)
+n, addr, _ := pc.ReadFrom(buf) // one datagram + sender address
+pc.WriteTo(buf[:n], addr)
+
+// TCP: listener accepts a dedicated stream socket per client
+ln, _ := net.Listen("tcp", "127.0.0.1:9001")
+defer ln.Close()
+conn, _ := ln.Accept() // completes 3-way handshake
+defer conn.Close()     // sends FIN when handler exits
+```
+
+Notice there is no `Accept()` on the UDP socket: because UDP has no connections, one `PacketConn` handles datagrams from all senders using `ReadFrom` and `WriteTo`. On the TCP side, `defer conn.Close()` ensures the server sends its `FIN` instead of leaving sockets stranded in `CLOSE-WAIT`.
+
+**The trap:** Using a tiny `ReadFrom` buffer on UDP. If a sender transmits a 1,400-byte datagram and your buffer is 512 bytes, `ReadFrom` truncates and discards the remaining 888 bytes—unlike TCP, where the kernel keeps unread bytes for the next `Read()`.
+
+> **Say it in an interview:** In Go, UDP uses `net.ListenPacket` (`ReadFrom`/`WriteTo` per datagram with no `Accept`), whereas TCP uses `net.Listen` + `Accept` to hand each connection its own `net.Conn`.
+
+## Remember this
+
+1. UDP wraps each write in an 8-byte header, preserves message boundaries, and keeps no connection state.
+2. A TCP connection is shared kernel state for a 4-tuple, holding both sides' Initial Sequence Numbers (ISNs) and buffers.
+3. The 3-way handshake (`SYN`, `SYN-ACK`, `ACK`) costs one RTT and prevents delayed stale `SYN` segments from opening half-open connections.
+4. Core RFC 9293 states to recognize in production: `LISTEN`, `SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, `CLOSE-WAIT`, and `TIME-WAIT`.
+5. TCP closes in 4 steps (`FIN`/`ACK` per direction); half-close lets one side finish sending after the other sends `FIN`.
+6. Sockets stuck in `CLOSE-WAIT` mean your application forgot to call `Close()`, not that the network is hung.
+
+## Asked in interviews
+
+<InterviewQ q="When should you choose UDP over TCP, and what do you give up?">
+- Choose UDP for low-latency, loss-tolerant, or single-packet traffic such as DNS lookups, live telemetry, or real-time voice/video.
+- You gain an 8-byte header, zero handshake round-trips, and preserved datagram boundaries.
+- You give up ordered, guaranteed delivery—dropped or out-of-order packets are your application's problem.
+</InterviewQ>
+
+<InterviewQ q="Why does TCP need a 3-way handshake instead of 2-way?">
+- Both sides must exchange and acknowledge their Initial Sequence Numbers (ISNs) and prove two-way reachability.
+- In a 2-way handshake, a delayed duplicate `SYN` arriving late would cause the server to allocate state for a connection the client no longer wants.
+- The third `ACK` lets the client confirm the connection is fresh before the server enters `ESTABLISHED`.
+</InterviewQ>
+
+<InterviewQ q="Why does closing a TCP connection take 4 steps while opening takes 3?">
+- Opening combines the server's `SYN` and its `ACK` of the client's `SYN` into one `SYN-ACK` segment.
+- Closing handles two independent data streams (full-duplex): receiving `FIN` from A only means A is done writing.
+- B may still have data to send, so B sends `ACK` immediately (`CLOSE-WAIT`) and sends its own `FIN` later when B calls `Close()`.
+</InterviewQ>
+
+<InterviewQ q="You see thousands of sockets in CLOSE-WAIT on your backend server. What is happening?">
+- The remote peer already closed its write side by sending `FIN`, and your OS kernel already replied `ACK`.
+- The socket stays in `CLOSE-WAIT` waiting for your application process to call `Close()`.
+- Check for missing `Close()` calls, early returns without cleanup, or blocked handlers leaking file descriptors.
+</InterviewQ>
+
+<InterviewQ q="Which side enters TIME-WAIT after a normal 4-way close, and why does it exist?">
+- The active closer—the side that sent the first `FIN` and then sent the fourth and final `ACK`—enters `TIME-WAIT`.
+- It keeps the 4-tuple reserved briefly so any delayed packets from the old connection expire in the network.
+- That prevents stray packets from colliding with a new connection reusing the same `IP:port` 4-tuple.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Cả UDP và TCP đều nằm ở tầng Transport (L4) trên IP, nhưng cung cấp hai mô hình hoàn toàn khác nhau. UDP gửi từng gói độc lập không cần thiết lập; TCP giữ trạng thái kết nối ở nhân hai máy để dòng byte tới đúng thứ tự.
+
+## 1. UDP: gửi rồi thôi
+
+**UDP (User Datagram Protocol)** bọc mỗi lần ghi trong **header 8 byte**—port nguồn, port đích, độ dài và checksum—rồi đẩy thẳng xuống IP. Không có bắt tay, không trạng thái kết nối trong nhân OS, và không đảm bảo giao nhận hay thứ tự.
+
+<Net04UdpVsTcp />
+
+Khác với dòng byte phẳng của TCP, UDP giữ nguyên **ranh giới bản tin**: một lần gửi tạo một **datagram**, một lần nhận đọc đúng datagram đó (hoặc cắt bớt nếu bộ đệm quá nhỏ). Vì không mất vòng bắt tay, truy vấn DNS (bài 3) hay nhịp telemetry trực tiếp có thể bắn gói đi ngay.
+
+**Cái bẫy:** Gửi dữ liệu lớn hơn path MTU (bài 2) qua UDP. IP có thể phân mảnh hoặc âm thầm đánh rơi datagram quá khổ, và UDP không tự chia nhỏ lần ghi gọn gàng như TCP.
+
+> **Điểm cần nhớ khi phỏng vấn:** UDP sends independent datagrams with an 8-byte header, preserves message boundaries, and holds no connection state—trading delivery guarantees for zero setup latency.
+
+## 2. Vì sao cần kết nối
+
+Không có sợi dây riêng nào nối client với server. Một **kết nối** TCP là **trạng thái dùng chung** trong nhân hai OS cho một bộ 4 `(IP nguồn, port nguồn, IP đích, port đích)`, theo RFC 9293.
+
+<Net04WhyConn />
+
+Trước khi dữ liệu chảy, hai máy phải thống nhất hai việc: đầu kia thông suốt cả hai chiều, và **Initial Sequence Number (ISN)** mà mỗi bên bắt đầu đếm byte. ISN mới giúp gói lạc từ kết nối cũ trên cùng bộ 4 không bị nhận nhầm thành dữ liệu mới.
+
+**Cái bẫy:** Xem kết nối TCP là miễn phí. Mỗi kết nối đang mở đều chiếm cấu trúc socket và bộ đệm gửi/nhận trong nhân hai máy, kể cả khi nhàn rỗi.
+
+> **Điểm cần nhớ khi phỏng vấn:** A TCP connection is shared kernel state keyed by the 4-tuple, holding both sides' sequence numbers and buffers so each host knows the peer is ready.
+
+## 3. Bắt tay 3 bước TCP: vì sao 2 bước chưa đủ
+
+RFC 9293 mở kết nối TCP bằng **bắt tay 3 bước (3-way handshake)**:
+
+1. **SYN:** Client gửi `SYN` kèm số thứ tự khởi đầu (`seq = 1000`).
+2. **SYN-ACK:** Server cấp phát trạng thái, chọn số thứ tự riêng (`seq = 5000`), và xác nhận client (`ack = 1001`).
+3. **ACK:** Client xác nhận server (`ack = 5001`), và quá trình truyền dữ liệu bắt đầu.
+
+<Net04Handshake />
+
+Vì sao không dừng ở 2 bước? Mạng có thể làm trễ gói tin nhiều giây. Giả sử một gói `SYN` cũ từ lần thử trước tới server khi client đã bỏ qua từ lâu.
+
+<Net04WhyNotTwo />
+
+Nếu chỉ có 2 bước, server sẽ trả `SYN-ACK` và mở ngay kết nối—tốn bộ nhớ chờ một client không hề muốn nối. `ACK` thứ ba ép client xác nhận mình thực sự muốn mở kết nối *ngay lúc này*.
+
+**Cái bẫy:** Nghĩ byte HTTP hay RPC đầu tiên không tốn phí mở màn. Mỗi kết nối TCP mới mất ít nhất một vòng khứ hồi (RTT) cho `SYN` + `SYN-ACK` trước khi payload đầu tiên tới server.
+
+> **Điểm cần nhớ khi phỏng vấn:** The 3-way handshake (`SYN`, `SYN-ACK`, `ACK`) synchronizes both ISNs and prevents a delayed stale `SYN` from opening a half-open connection on the server.
+
+## 4. Các trạng thái kết nối
+
+RFC 9293 định nghĩa máy trạng thái cho mọi socket TCP. Sáu trạng thái hay gặp nhất khi debug production:
+
+- **`LISTEN`:** Socket server chờ gói `SYN` tới trên port đã bind.
+- **`SYN-SENT`:** Client đã gửi `SYN` và đang chờ `SYN-ACK`.
+- **`SYN-RECEIVED`:** Server nhận `SYN`, gửi `SYN-ACK`, đang chờ `ACK` từ client.
+- **`ESTABLISHED`:** Bắt tay xong; hai bên đọc ghi byte bình thường.
+- **`CLOSE-WAIT`:** Đầu kia đã đóng chiều ghi (`FIN` đã tới); nhân cục bộ chờ app gọi `Close()`.
+- **`TIME-WAIT`:** Bên chủ động đóng chờ ngắn sau khi gửi `ACK` cuối để gói lạc của bộ 4 tan hết trước khi dùng lại port (bài 6 nói sâu về cạn kiệt `TIME_WAIT`).
+
+<Net04States />
+
+**Cái bẫy:** Nhầm `SYN-SENT` với `ESTABLISHED`. `SYN-SENT` tăng vọt báo hiệu đầu kia không tới được hoặc `SYN-ACK` bị rơi, còn `CLOSE-WAIT` báo lỗi ngay trong tiến trình của bạn.
+
+> **Điểm cần nhớ khi phỏng vấn:** The six core TCP states to know are `LISTEN`, `SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, `CLOSE-WAIT` (waiting on your app), and `TIME-WAIT` (the active closer's cooldown).
+
+## 5. Đóng kết nối 4 bước
+
+TCP song công (full-duplex): byte chảy độc lập A→B và B→A. Đóng kết nối cần bốn bước—một **`FIN`** và **`ACK`** cho mỗi chiều.
+
+<Net04Close />
+
+Khi A gọi `Close()`, nhân của A gửi `FIN`. Nhân của B trả `ACK` và vào `CLOSE-WAIT`, còn `Read()` của B nhận EOF (`0` byte). Ở điểm **half-close** này, B vẫn gửi nốt dữ liệu được trước khi gọi `Close()` để gửi `FIN`, rồi A gửi `ACK` cuối và vào `TIME-WAIT`.
+
+**Cái bẫy:** Đổ lỗi cho mạng khi socket dồn ứ ở `CLOSE-WAIT`. `CLOSE-WAIT` nghĩa là đầu kia đã gửi `FIN`, nhân OS của bạn đã trả `ACK`, và *app của bạn* quên gọi `Close()`—lỗi rò rỉ file descriptor.
+
+> **Điểm cần nhớ khi phỏng vấn:** Closing TCP takes 4 steps (`FIN`/`ACK` each way) because each direction closes independently; sockets piling up in `CLOSE-WAIT` mean your app is leaking `Close()` calls.
+
+## 6. UDP và TCP trong Go
+
+Gói `net` của Go phản ánh đúng ranh giới này: `net.ListenPacket` đọc datagram qua `ReadFrom`, còn `net.Listen` chấp nhận từng luồng `net.Conn` riêng cho mỗi client.
+
+```go
+// UDP: một socket nhận datagram từ mọi người gửi
+pc, _ := net.ListenPacket("udp", "127.0.0.1:9000")
+defer pc.Close()
+buf := make([]byte, 1024)
+n, addr, _ := pc.ReadFrom(buf) // một datagram + địa chỉ người gửi
+pc.WriteTo(buf[:n], addr)
+
+// TCP: listener nhận một socket luồng riêng cho từng client
+ln, _ := net.Listen("tcp", "127.0.0.1:9001")
+defer ln.Close()
+conn, _ := ln.Accept() // hoàn tất bắt tay 3 bước
+defer conn.Close()     // gửi FIN khi handler kết thúc
+```
+
+Để ý rằng socket UDP không có `Accept()`: vì UDP không có kết nối, một `PacketConn` duy nhất xử lý datagram từ mọi người gửi bằng `ReadFrom` và `WriteTo`. Ở phía TCP, `defer conn.Close()` đảm bảo server gửi `FIN` thay vì để socket kẹt mãi ở `CLOSE-WAIT`.
+
+**Cái bẫy:** Dùng bộ đệm `ReadFrom` quá nhỏ với UDP. Nếu bên gửi bắn một datagram 1.400 byte mà bộ đệm của bạn chỉ 512 byte, `ReadFrom` cắt cụt và vứt bỏ 888 byte còn lại—khác với TCP, nơi nhân giữ lại byte chưa đọc cho lần `Read()` sau.
+
+> **Điểm cần nhớ khi phỏng vấn:** In Go, UDP uses `net.ListenPacket` (`ReadFrom`/`WriteTo` per datagram with no `Accept`), whereas TCP uses `net.Listen` + `Accept` to hand each connection its own `net.Conn`.
+
+## Cần nhớ
+
+1. UDP bọc mỗi lần ghi trong header 8 byte, giữ nguyên ranh giới bản tin và không giữ trạng thái kết nối.
+2. Kết nối TCP là trạng thái dùng chung trong nhân hai máy cho một bộ 4, giữ Initial Sequence Number (ISN) và bộ đệm của cả hai bên.
+3. Bắt tay 3 bước (`SYN`, `SYN-ACK`, `ACK`) tốn một RTT và chặn gói `SYN` cũ đi lạc mở kết nối nửa vời.
+4. Sáu trạng thái RFC 9293 hay gặp khi vận hành: `LISTEN`, `SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, `CLOSE-WAIT` và `TIME-WAIT`.
+5. TCP đóng theo 4 bước (`FIN`/`ACK` mỗi chiều); half-close cho phép một bên gửi nốt dữ liệu sau khi bên kia đã gửi `FIN`.
+6. Socket kẹt ở `CLOSE-WAIT` nghĩa là ứng dụng của bạn quên gọi `Close()`, không phải mạng bị treo.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Khi nào nên chọn UDP thay vì TCP, và bạn phải đánh đổi gì?">
+- Chọn UDP cho lưu lượng cần độ trễ thấp, chịu được mất gói hoặc chỉ gửi một gói như truy vấn DNS, telemetry trực tiếp, hay thoại/video thời gian thực.
+- Bạn được header 8 byte, không mất vòng bắt tay, và giữ nguyên ranh giới datagram.
+- Bạn đánh đổi việc giao nhận có thứ tự và đảm bảo—gói bị rơi hay đến lệch thứ tự là việc ứng dụng tự lo.
+</InterviewQ>
+
+<InterviewQ q="Vì sao TCP cần bắt tay 3 bước thay vì 2 bước?">
+- Cả hai bên phải trao đổi, xác nhận Initial Sequence Number (ISN) của nhau và chứng minh thông suốt hai chiều.
+- Nếu chỉ bắt tay 2 bước, một gói `SYN` cũ đến trễ sẽ khiến server cấp phát trạng thái cho kết nối mà client không còn cần nữa.
+- Gói `ACK` thứ ba giúp client xác nhận kết nối là mới trước khi server vào `ESTABLISHED`.
+</InterviewQ>
+
+<InterviewQ q="Vì sao đóng kết nối TCP cần 4 bước trong khi mở chỉ cần 3 bước?">
+- Khi mở, server gộp `SYN` của mình và `ACK` cho `SYN` của client vào chung một gói `SYN-ACK`.
+- Khi đóng, hai chiều dữ liệu độc lập nhau (full-duplex): nhận `FIN` từ A chỉ có nghĩa A đã ghi xong.
+- B có thể vẫn còn dữ liệu cần gửi, nên B trả `ACK` ngay (`CLOSE-WAIT`) và chỉ gửi `FIN` của mình sau khi B gọi `Close()`.
+</InterviewQ>
+
+<InterviewQ q="Thấy hàng nghìn socket nằm ở CLOSE-WAIT trên server backend thì đang xảy ra chuyện gì?">
+- Đầu kia đã đóng chiều ghi bằng `FIN`, và nhân OS của bạn đã trả `ACK` rồi.
+- Socket nằm ở `CLOSE-WAIT` để chờ tiến trình ứng dụng của bạn gọi `Close()`.
+- Cần kiểm tra chỗ thiếu `Close()`, nhánh return sớm quên dọn dẹp, hoặc handler bị treo làm rò rỉ file descriptor.
+</InterviewQ>
+
+<InterviewQ q="Bên nào vào TIME-WAIT sau khi đóng 4 bước bình thường, và vì sao trạng thái này tồn tại?">
+- Bên chủ động đóng—bên gửi `FIN` đầu tiên rồi gửi `ACK` thứ tư cuối cùng—sẽ vào `TIME-WAIT`.
+- Nó giữ bộ 4 tạm thời để mọi gói tin đi lạc từ kết nối cũ tan hết trên mạng.
+- Nhờ vậy gói lạc không va chạm với một kết nối mới dùng lại đúng bộ 4 `IP:port` đó.
+</InterviewQ>
+
+</Vi>

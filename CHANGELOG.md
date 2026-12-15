@@ -4,6 +4,18 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-15 — Series Mạng máy tính (`net`): đợt 1 (bài 2–4, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave1`):**
+  - Kiểm chứng nguồn thực tế tại `docs/superpowers/notes/net-cases.md`: Cloudflare Path MTU Discovery (2015) + RFC 1918 cho bài 2, Dyn DNS outage (10/2016) + RFC 1035 + kết quả `dig` thật trên máy cho bài 3, RFC 9293 cho bài 4.
+  - Viết 3 bài bậc thang (`draft: true`, mỗi bài 6 mục + 6 hình SVG `Net02*`..`Net04*`, khối cuối bài 2 mục `Remember this / Cần nhớ` + 5 `<InterviewQ>`):
+    - Bài 2 `net-ip-subnets-nat` (2.395 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng kiến thức bắt buộc, `set-03`..`05` tình huống kèm `NetQ02Set3`..`5`).
+    - Bài 3 `net-dns` (2.356 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ03Set3`..`5`).
+    - Bài 4 `net-udp-and-tcp-connections` (2.621 từ EN+VI) + quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm `NetQ04Set3`..`5`).
+  - Đăng ký cả 3 slug vào `src/data/quiz/domains.ts` (`interview`, `v2`, `QUIZ_APPLIED: 2`).
+- **Ai quyết:** Khang yêu cầu làm tiếp mỗi lần 3 bài theo chuẩn bài mẫu số 1.
+- **Chưa chốt:** chờ Khang xem 3 bài 2–4 và quiz trên local trước khi merge PR và chạy tiếp đợt 2 (bài 5–7).
+
 ## 2026-12-15 — Series Mạng máy tính (`net`): công cụ bậc thang, khung series và bài mẫu số 1
 
 - **Đã làm (nhánh `feat/network-series`, worktree `.claude/worktrees/network-series`):**

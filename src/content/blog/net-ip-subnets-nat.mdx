@@ -1,0 +1,295 @@
+---
+title: "IP, Subnets, and NAT"
+title_vi: "IP, Subnet và NAT"
+description: "How IPv4 addresses, CIDR subnets, RFC 1918 private ranges, NAT translation, MTU black holes, and IPv6 shape routing and debugging."
+description_vi: "Cách địa chỉ IPv4, chia mạng CIDR, dải IP nội bộ RFC 1918, bảng dịch NAT, hố đen MTU và IPv6 ảnh hưởng trực tiếp tới định tuyến và gỡ lỗi."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "ip", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "Path MTU discovery in practice", author: "Marek Majkowski (Cloudflare)", url: "https://blog.cloudflare.com/path-mtu-discovery-in-practice/" }
+  - { title: "RFC 1918: Address Allocation for Private Internets", author: "Y. Rekhter et al. (IETF)", url: "https://www.rfc-editor.org/rfc/rfc1918" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net02Cidr from '../../components/mdx/Net02Cidr.astro';
+import Net02Ipv4 from '../../components/mdx/Net02Ipv4.astro';
+import Net02Ipv6 from '../../components/mdx/Net02Ipv6.astro';
+import Net02Mtu from '../../components/mdx/Net02Mtu.astro';
+import Net02Nat from '../../components/mdx/Net02Nat.astro';
+import Net02PrivatePublic from '../../components/mdx/Net02PrivatePublic.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Post 1 showed that an IP address picks the machine. Now we look inside that address: how 32 bits split into subnets, why private IPs need NAT, how MTU limits stall connections, and how IPv6 removes the address crunch.
+
+## 1. IPv4 addresses
+
+An **IPv4 address** is a 32-bit unsigned integer. For readability, we write it as four 8-bit **octets** separated by dots, like `192.168.1.42`.
+
+<Net02Ipv4 />
+
+Each octet ranges from `0` to `255` (`2^8 = 256` values). Across 32 bits, IPv4 gives `2^32 = 4,294,967,296` (~4.3 billion) addresses—far fewer than today's phones, laptops, containers, and cloud VMs.
+
+**The trap:** Treating an IPv4 address as four independent numbers or a string. In the kernel, `192.168.1.42` is one 32-bit integer, and any octet above `255` (like `192.168.1.300`) is invalid.
+
+> **Say it in an interview:** An IPv4 address is a 32-bit integer written as four 8-bit octets (0–255), giving ~4.3 billion total addresses.
+
+## 2. CIDR and subnets
+
+Routers group contiguous addresses into **subnets** using **CIDR** (Classless Inter-Domain Routing) notation, written as `<ip>/<prefix>`, such as `10.0.4.0/24`.
+
+<Net02Cidr />
+
+The prefix length tells routers how many leading bits identify the **network**; the remaining `32 - prefix` bits identify **hosts** inside it:
+
+- **`/24`** leaves `8` host bits (`256` addresses), or **254 usable IPs** after reserving `.0` (network) and `.255` (broadcast).
+- **`/16`** leaves `16` host bits (`65,536` addresses), or **65,534 usable IPs**.
+- **`/26`** leaves `6` host bits (`64` addresses), or **62 usable IPs**.
+- **`/32`** leaves `0` host bits—naming one exact IPv4 host.
+
+**The trap:** Sizing a cloud VPC subnet by total addresses instead of usable hosts. A `/26` has 62 usable IPs (and clouds reserve 2–3 more for gateway/internal use), so 60–64 servers exhaust it immediately.
+
+> **Say it in an interview:** CIDR splits 32 bits into network prefix bits and host bits; usable hosts equal `2^(32 - prefix) - 2` after reserving network and broadcast addresses.
+
+## 3. Private vs public IPs
+
+Because ~4.3 billion public IPv4 addresses cannot cover every device, **RFC 1918** reserves three ranges for **private networks** (home Wi-Fi, office LANs, cloud VPCs):
+
+- `10.0.0.0/8` (`10.0.0.0` – `10.255.255.255`)
+- `172.16.0.0/12` (`172.16.0.0` – `172.31.255.255`)
+- `192.168.0.0/16` (`192.168.0.0` – `192.168.255.255`)
+
+<Net02PrivatePublic />
+
+Anyone can use `10.0.0.0/16` internally without registering it. Because thousands of organizations reuse the exact same RFC 1918 ranges, private IPs are **unroutable on the public Internet**—public routers drop them because no single global owner exists.
+
+**The trap:** Picking `10.0.0.0/16` or `192.168.1.0/24` for every VPC or office. When two companies merge or link over VPN, overlapping private CIDRs collide and cannot route without renumbering or translation.
+
+> **Say it in an interview:** RFC 1918 reserves `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` for private use; public routers drop them because they are reused globally and not uniquely owned.
+
+## 4. NAT and what it hides
+
+A laptop with private IP `192.168.1.10` reaches public servers through **NAT** (Network Address Translation), specifically **SNAT** (Source NAT) with port translation.
+
+<Net02Nat />
+
+When `192.168.1.10:51001` dials out, the NAT gateway rewrites the source to its public IP (`203.0.113.5`) and an unused port (`:40001`), storing `(192.168.1.10:51001 ↔ 203.0.113.5:40001)` in a **translation table**. Replies to `203.0.113.5:40001` are rewritten back to `192.168.1.10:51001`.
+
+This creates two practical consequences:
+
+1. **Inbound connections fail by default.** Unsolicited external traffic has no entry in the NAT table, so the gateway drops it without explicit **port forwarding**.
+2. **Logs see the NAT IP, not the client.** Thousands of mobile users or office laptops share one public IP, so IP-based rate-limiting or bans can block an entire office or carrier block.
+
+**The trap:** Exhausting NAT gateway ports. Like a single client (Post 1), a NAT gateway has ~65,535 ports per public IP; too many concurrent outbound connections to one target exhaust its port pool.
+
+> **Say it in an interview:** NAT rewrites private `IP:port` pairs to a public `IP:port` using a state table for outbound traffic, which blocks unsolicited inbound connections and hides individual clients behind one shared public IP.
+
+## 5. MTU and fragmentation
+
+Link layers cap frame payloads at the **MTU** (Maximum Transmission Unit). Standard Ethernet uses a **1,500-byte MTU**—leaving ~**1,460 bytes** of payload after a 20-byte IPv4 header and 20-byte transport header.
+
+<Net02Mtu />
+
+If a 1,500-byte packet enters a VPN tunnel or carrier link with extra headers (say, MTU 1,400) and has the **DF (Don't Fragment)** bit set to `1`, the router drops it and returns an **ICMP "Fragmentation Needed"** message so the sender shrinks its packets (**Path MTU Discovery / PMTUD**).
+
+In a 2015 Cloudflare postmortem, Marek Majkowski showed how this fails: when firewalls drop ICMP, or anycast/ECMP routing sends the ICMP reply to a different server, the sender never shrinks its packets. Small packets pass, while large payloads stall silently in a **PMTUD black hole**.
+
+**The trap:** Dropping all ICMP on firewalls. Blocking ICMP "Fragmentation Needed" breaks PMTUD and hangs large transfers while health checks stay green.
+
+> **Say it in an interview:** Standard Ethernet MTU is 1,500 bytes; when DF=1 is set and a bottleneck router's ICMP "Fragmentation Needed" reply is dropped or misrouted, large transfers stall in a PMTUD black hole.
+
+## 6. IPv6 in short
+
+**IPv6** expands addresses from 32 bits to **128 bits**, written in hex like `2001:0db8:85a3::8a2e:0370:7334` (`3.4 × 10^38` addresses).
+
+<Net02Ipv6 />
+
+With `3.4 × 10^38` addresses, every device can hold a globally unique IPv6 address—removing the need for address-sharing NAT. Because IPv4-only services still exist, networks run **dual-stack** (both IPv4 and IPv6 on each host).
+
+**The trap:** Assuming "no NAT" means "no firewall." A global IPv6 host is directly reachable unless firewall rules restrict inbound ports.
+
+> **Say it in an interview:** IPv6 uses 128-bit addresses (`3.4 × 10^38` total) so NAT is not needed for address scarcity, and dual-stack networks run IPv4 and IPv6 side by side during transition.
+
+## Remember this
+
+1. IPv4 is a 32-bit integer written as four 8-bit octets (`0–255`), totaling ~4.3 billion addresses.
+2. CIDR (`/prefix`) splits 32 bits into network and host bits; usable hosts = `2^(32 - prefix) - 2`.
+3. RFC 1918 reserves `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` for private use; public routers drop them.
+4. NAT rewrites private `IP:port` to a shared public `IP:port` via a state table, hiding clients and blocking unsolicited inbound traffic.
+5. Ethernet MTU is 1,500 bytes; dropping ICMP "Fragmentation Needed" when `DF=1` creates a silent PMTUD black hole.
+6. IPv6 expands addresses to 128 bits to remove address-scarcity NAT, while dual-stack keeps IPv4 compatibility.
+
+## Asked in interviews
+
+<InterviewQ q="How many usable host IPs are in a 10.0.4.0/24 subnet, and why not 256?">
+- `/24` leaves `8` host bits (`2^8 = 256` addresses).
+- Network (`.0`) and broadcast (`.255`) are reserved.
+- That leaves **254 usable host IPs** (`.1`–`.254`).
+</InterviewQ>
+
+<InterviewQ q="Why do public Internet routers drop packets addressed to 10.0.0.5 or 192.168.1.10?">
+- RFC 1918 reserves them strictly for private networks.
+- Thousands of offices and VPCs reuse the exact same private IPs.
+- Without global uniqueness, public routers have no single destination to route to.
+</InterviewQ>
+
+<InterviewQ q="If two laptops behind the same office NAT open connections using local port 51001, how do replies return to the right laptop?">
+- NAT rewrites each laptop's private `IP:port` to its public IP plus a unique mapped port (e.g. `:40001`, `:40002`).
+- Both mappings are stored in the NAT translation table.
+- Replies to `:40001` or `:40002` are translated back to the matching internal `IP:port`.
+</InterviewQ>
+
+<InterviewQ q="Why can small packets succeed while large responses hang silently across a VPN tunnel?">
+- Tunnel encapsulation shrinks the path MTU below Ethernet's 1,500 bytes.
+- With `DF=1` and a dropped or ECMP-misrouted ICMP "Fragmentation Needed" reply, the sender never shrinks packets.
+- Small packets pass; 1,500-byte packets vanish in a PMTUD black hole.
+</InterviewQ>
+
+<InterviewQ q="Why does IPv6 eliminate the need for NAT, and why do networks still run dual-stack?">
+- 128-bit IPv6 (`3.4 × 10^38` addresses) removes public IP scarcity.
+- Firewalls still filter inbound traffic independently of NAT.
+- Dual-stack keeps IPv4 and IPv6 running together to reach legacy IPv4-only services.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Bài 1 chỉ ra địa chỉ IP dùng để chọn máy trên mạng. Giờ ta xem bên trong địa chỉ đó: 32 bit chia thành subnet ra sao, vì sao IP nội bộ cần NAT, giới hạn MTU làm treo kết nối thế nào, và IPv6 giải quyết thiếu địa chỉ ra sao.
+
+## 1. Địa chỉ IPv4
+
+Một **địa chỉ IPv4** là số nguyên không dấu 32-bit, viết thành bốn **octet** 8-bit ngăn bởi dấu chấm như `192.168.1.42`.
+
+<Net02Ipv4 />
+
+Mỗi octet nhận giá trị `0–255` (`2^8 = 256`). Tổng cộng IPv4 có `2^32 = 4.294.967.296` (~4,3 tỷ) địa chỉ—quá ít so với hàng tỷ điện thoại, laptop, container và máy ảo hiện nay.
+
+**Cái bẫy:** Xem IPv4 như bốn số độc lập hay chuỗi ký tự. Trong nhân OS, `192.168.1.42` là một số nguyên 32-bit, và mọi octet lớn hơn `255` (như `192.168.1.300`) đều sai.
+
+> **Điểm cần nhớ khi phỏng vấn:** An IPv4 address is a 32-bit integer written as four 8-bit octets (0–255), giving ~4.3 billion total addresses.
+
+## 2. CIDR và subnet
+
+Router gom các địa chỉ liên tiếp thành **subnet** bằng ký hiệu **CIDR** (Classless Inter-Domain Routing) dạng `<ip>/<prefix>`, ví dụ `10.0.4.0/24`.
+
+<Net02Cidr />
+
+Độ dài prefix cho biết số bit đầu định danh **mạng**; `32 - prefix` bit còn lại định danh **máy (host)**:
+
+- **`/24`** còn `8` bit host (`256` địa chỉ), tức **254 IP dùng được** sau khi trừ `.0` (mạng) và `.255` (broadcast).
+- **`/16`** còn `16` bit host (`65.536` địa chỉ), tức **65.534 IP dùng được**.
+- **`/26`** còn `6` bit host (`64` địa chỉ), tức **62 IP dùng được**.
+- **`/32`** còn `0` bit host—chỉ đích danh đúng một IPv4 duy nhất.
+
+**Cái bẫy:** Tính sức chứa subnet cloud VPC theo tổng địa chỉ thay vì IP dùng được. Một `/26` chỉ còn 62 IP (chưa kể cloud giữ thêm 2–3 IP nội bộ), nên 60–64 server sẽ cạn IP ngay.
+
+> **Điểm cần nhớ khi phỏng vấn:** CIDR splits 32 bits into network prefix bits and host bits; usable hosts equal `2^(32 - prefix) - 2` after reserving network and broadcast addresses.
+
+## 3. IP nội bộ (private) và IP công cộng (public)
+
+Vì ~4,3 tỷ IPv4 công cộng không đủ, **RFC 1918** dành riêng ba dải cho **mạng nội bộ (private)** (Wi-Fi nhà, văn phòng, cloud VPC):
+
+- `10.0.0.0/8` (`10.0.0.0` – `10.255.255.255`)
+- `172.16.0.0/12` (`172.16.0.0` – `172.31.255.255`)
+- `192.168.0.0/16` (`192.168.0.0` – `192.168.255.255`)
+
+<Net02PrivatePublic />
+
+Ai cũng có thể dùng `10.0.0.0/16` nội bộ mà không cần đăng ký. Vì hàng nghìn công ty dùng trùng dải RFC 1918, IP nội bộ **không định tuyến được trên Internet công cộng**—router công cộng sẽ hủy ngay vì không có chủ sở hữu duy nhất.
+
+**Cái bẫy:** Mặc định chọn `10.0.0.0/16` hoặc `192.168.1.0/24` cho mọi VPC hay văn phòng. Khi hai công ty nối VPN hoặc sáp nhập, dải CIDR trùng nhau sẽ đụng độ và không định tuyến được.
+
+> **Điểm cần nhớ khi phỏng vấn:** RFC 1918 reserves `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` for private use; public routers drop them because they are reused globally and not uniquely owned.
+
+## 4. NAT và những gì nó che giấu
+
+Laptop mang IP nội bộ `192.168.1.10` ra Internet qua **NAT** (Network Address Translation), cụ thể là **SNAT** kèm dịch cổng.
+
+<Net02Nat />
+
+Khi `192.168.1.10:51001` kết nối đi ra, NAT gateway đổi nguồn thành IP công cộng của nó (`203.0.113.5`) kèm một cổng trống (`:40001`) và lưu `(192.168.1.10:51001 ↔ 203.0.113.5:40001)` vào **bảng ánh xạ**. Gói trả lời về `:40001` được đổi ngược về `192.168.1.10:51001`.
+
+Hệ quả thực tế:
+
+1. **Kết nối tự ý gọi vào sẽ rớt.** Lưu lượng lạ từ ngoài không có dòng khớp trong bảng NAT nên bị chặn, trừ khi bật **port forwarding**.
+2. **Log server chỉ thấy IP của NAT.** Hàng nghìn điện thoại hay laptop văn phòng dùng chung một IP công cộng, nên chặn theo IP nguồn dễ khóa nhầm cả văn phòng.
+
+**Cái bẫy:** Làm cạn cổng NAT gateway. Giống một máy client (Bài 1), mỗi IP công cộng trên NAT chỉ có ~65.535 cổng; mở quá nhiều kết nối đồng thời tới một đích sẽ làm hết cổng ánh xạ.
+
+> **Điểm cần nhớ khi phỏng vấn:** NAT rewrites private `IP:port` pairs to a public `IP:port` using a state table for outbound traffic, which blocks unsolicited inbound connections and hides individual clients behind one shared public IP.
+
+## 5. MTU và phân mảnh gói tin
+
+Tầng liên kết giới hạn kích thước khung tại **MTU** (Maximum Transmission Unit). Ethernet chuẩn dùng **MTU 1.500 byte**, chừa ~**1.460 byte** dữ liệu sau 20 byte header IPv4 và 20 byte header vận chuyển.
+
+<Net02Mtu />
+
+Nếu gói 1.500 byte bật cờ **DF (Don't Fragment) = 1** đi qua đường hầm VPN chỉ chịu MTU 1.400 byte, router sẽ hủy gói và trả **ICMP "Fragmentation Needed"** để bên gửi thu nhỏ gói (**Path MTU Discovery / PMTUD**).
+
+Sự cố Cloudflare năm 2015 do Marek Majkowski phân tích cho thấy: khi tường lửa chặn ICMP, hoặc anycast/ECMP đẩy gói ICMP về nhầm server khác, bên gửi không biết để thu nhỏ gói. Gói nhỏ vẫn qua, còn dữ liệu lớn treo im lặng trong **hố đen PMTUD**.
+
+**Cái bẫy:** Chặn sạch ICMP trên tường lửa. Chặn ICMP "Fragmentation Needed" làm gãy PMTUD và treo các truyền tải lớn dù health check vẫn xanh.
+
+> **Điểm cần nhớ khi phỏng vấn:** Standard Ethernet MTU is 1,500 bytes; when DF=1 is set and a bottleneck router's ICMP "Fragmentation Needed" reply is dropped or misrouted, large transfers stall in a PMTUD black hole.
+
+## 6. Tóm tắt về IPv6
+
+**IPv6** mở rộng địa chỉ từ 32 lên **128 bit**, viết dạng hex như `2001:0db8:85a3::8a2e:0370:7334` (`3,4 × 10^38` địa chỉ).
+
+<Net02Ipv6 />
+
+Nhờ `3,4 × 10^38` địa chỉ, mọi thiết bị đều có thể mang IPv6 công cộng duy nhất—bỏ nhu cầu NAT vì thiếu IP. Để tương thích dịch vụ chỉ chạy IPv4, mạng vận hành **dual-stack** (chạy song song IPv4 và IPv6).
+
+**Cái bẫy:** Nghĩ "không NAT" là "không cần tường lửa". Máy mang IPv6 công cộng có thể bị gọi thẳng từ ngoài nếu tường lửa không khóa cổng vào.
+
+> **Điểm cần nhớ khi phỏng vấn:** IPv6 uses 128-bit addresses (`3.4 × 10^38` total) so NAT is not needed for address scarcity, and dual-stack networks run IPv4 and IPv6 side by side during transition.
+
+## Cần nhớ
+
+1. IPv4 là số nguyên 32-bit viết thành bốn octet 8-bit (`0–255`), tổng ~4,3 tỷ địa chỉ.
+2. CIDR (`/prefix`) chia 32 bit thành bit mạng và bit host; số IP dùng được = `2^(32 - prefix) - 2`.
+3. RFC 1918 dành `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` cho mạng nội bộ; router công cộng sẽ hủy chúng.
+4. NAT đổi `IP:port` nội bộ sang `IP:port` công cộng qua bảng trạng thái, che giấu client và chặn kết nối tự ý gọi vào.
+5. MTU Ethernet chuẩn là 1.500 byte; rớt ICMP "Fragmentation Needed" khi `DF=1` tạo hố đen PMTUD im lặng.
+6. IPv6 dùng 128 bit để bỏ NAT do thiếu IP, còn dual-stack giữ tương thích với IPv4.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Subnet 10.0.4.0/24 có bao nhiêu IP dùng được cho máy, và vì sao không phải 256?">
+- `/24` chừa `8` bit host (`2^8 = 256` địa chỉ).
+- Địa chỉ mạng (`.0`) và broadcast (`.255`) bị giữ riêng.
+- Còn lại **254 IP dùng được** (`.1`–`.254`).
+</InterviewQ>
+
+<InterviewQ q="Vì sao router Internet công cộng hủy gói tin gửi tới 10.0.0.5 hoặc 192.168.1.10?">
+- RFC 1918 dành các dải này riêng cho mạng nội bộ.
+- Hàng nghìn văn phòng và VPC dùng trùng chính xác các IP đó.
+- Vì không duy nhất toàn cầu, router công cộng không thể định tuyến tới một đích cụ thể.
+</InterviewQ>
+
+<InterviewQ q="Nếu hai laptop sau cùng một NAT văn phòng cùng dùng cổng nội bộ 51001, gói trả lời về đúng máy bằng cách nào?">
+- NAT đổi `IP:port` riêng của từng máy sang IP công cộng kèm cổng ánh xạ riêng (như `:40001`, `:40002`).
+- Cả hai ánh xạ được lưu trong bảng trạng thái NAT.
+- Gói trả về `:40001` hoặc `:40002` được dịch ngược về đúng `IP:port` nội bộ.
+</InterviewQ>
+
+<InterviewQ q="Vì sao gói nhỏ vẫn qua bình thường trong khi phản hồi lớn bị treo im lặng qua đường hầm VPN?">
+- Đường hầm bọc thêm header làm MTU thực tế nhỏ hơn 1.500 byte của Ethernet.
+- Khi bật `DF=1` và ICMP "Fragmentation Needed" bị rớt hoặc ECMP đẩy nhầm, bên gửi không thu nhỏ gói.
+- Gói nhỏ lọt qua được; gói 1.500 byte rơi vào hố đen PMTUD.
+</InterviewQ>
+
+<InterviewQ q="Vì sao IPv6 không còn cần NAT, và vì sao mạng vẫn chạy dual-stack?">
+- IPv6 128-bit (`3,4 × 10^38` địa chỉ) xóa bỏ tình trạng khan hiếm IP công cộng.
+- Tường lửa vẫn lọc kết nối vào độc lập với NAT.
+- Dual-stack chạy song song IPv4 và IPv6 để gọi tới dịch vụ cũ chỉ hỗ trợ IPv4.
+</InterviewQ>
+
+</Vi>
