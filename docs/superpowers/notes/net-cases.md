@@ -126,5 +126,41 @@ Verified primary write-ups and specifications for the 14-post `net-*` series. Ca
   - `dig +short www.cloudflare.com A` → `104.16.123.96`, `104.16.124.96`.
   - `curl -sI https://blog.cloudflare.com/` → `cf-cache-status: UPDATING`, `age: 303` on the edge cache.
 
-## Candidates for Posts 11–14 (verify before writing each post)
-- **Post 11–14:** GitHub/Cloudflare retry-storm postmortems; AWS us-east-1 DNS outage (October 2025); 2012 Linux leap-second incidents; the October 2021 Facebook outage (link to `/blog/backend-http-request-lifecycle/` instead of retelling).
+## Verified for Post 11 (`net-websocket-sse-grpc`)
+
+- **Discord at 5M concurrent users over WebSockets (2017)**
+  - **Title:** How Discord Scaled Elixir to 5,000,000 Concurrent Users
+  - **Author:** Stanislav Vishnevskiy (Discord CTO & Co-founder)
+  - **URL:** `https://discord.com/blog/how-discord-scaled-elixir-to-5-000-000-concurrent-users` (verified HTTP 200)
+  - **Facts used in Post 11:** Every user connects over a WebSocket and gets a session process; one Erlang VM session node held up to 500,000 live sessions; large-guild event publishes took 900 ms–2.1 s at peak before fan-out work was distributed; a single `send/2` cost 30–70 μs. Optional companion (verified same fetch): "Maxjourney" (2023, `https://discord.com/blog/maxjourney-pushing-discords-limits-with-a-million-plus-online-users-in-a-single-server`) — Midjourney's server crossed 1M+ online users in one guild; ~90% of user-guild connections were made passive, cutting fan-out work ~90%; relays hold up to 15,000 sessions each.
+- **RFC 6455 (The WebSocket Protocol)** — `https://www.rfc-editor.org/rfc/rfc6455` (verified HTTP 200). The HTTP `Upgrade` handshake, `Sec-WebSocket-Key/Accept`, frame opcode structure.
+- **MDN — Using server-sent events** — `https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events` (verified HTTP 200). `text/event-stream`, `event:`/`id:`/`data:` lines, auto-reconnect.
+- **Real local run (2026-12-15), use verbatim:**
+  - `curl -N https://stream.wikimedia.org/v2/stream/recentchange --max-time 4` returns a live SSE stream (Wikimedia EventStreams): `:ok`, then `event: message`, `id: [{"topic":"eqiad.mediawiki.recentchange","partition":0,"offset":-1},...]`, `data: {"$schema":"/mediawiki/recentchange/1.0.0",...}` — a public, real SSE endpoint.
+- **Idle-timeout fact (nginx docs, verified HTTP 200):** `https://nginx.org/en/docs/http/ngx_http_proxy_module.html` — `proxy_read_timeout` defaults to 60 s; a proxied long-lived connection that sends nothing for that long is closed.
+
+## Verified for Post 12 (`net-server-io-epoll`)
+
+- **WhatsApp: 2M+ TCP connections on one server (2012)**
+  - **Title:** 1 million is so 2011
+  - **Author:** WhatsApp blog
+  - **URL:** `https://blog.whatsapp.com/1-million-is-so-2011` (verified HTTP 200)
+  - **Facts used in Post 12:** `sysctl kern.ipc.numopensockets` on one box: **2,277,845** open sockets, sustained with CPU 37.9% user / 41.9% idle on a 24-core Xeon (FreeBSD 8.2, Erlang R14B03 — lightweight per-connection processes on a VM, not OS threads); kernel limits raised by hand: `kern.ipc.maxsockets=2400000`, `kern.maxfiles=3000000`, `kern.maxfilesperproc=2700000`. Supporting (same search, slides live): Rick Reed, "Scaling to Millions of Simultaneous Connections", Erlang Factory SF 2012 — initial loading ~200k conns, first bottleneck ~425k, 1M then 2M conns, accidental peak 2.8M; summary: "contention, contention, contention".
+- **The C10K problem (historical frame)** — Dan Kegel, `http://www.kegel.com/c10k.html` (verified HTTP 200; note the `.txt` variant is dead — cite the `.html`).
+- **epoll(7) Linux manual page** — `https://man7.org/linux/man-pages/man7/epoll.7.html` (verified HTTP 200). Level-triggered vs edge-triggered, O(1) active-fd delivery vs scanning every fd.
+- **nginx — Inside nginx: How we designed for performance & scale** — `https://www.nginx.com/blog/inside-nginx-how-we-designed-for-performance-scale/` (verified HTTP 200). Real event-driven server: worker per core, no thread per connection.
+- **Real local values (2026-12-15, author machine is macOS — do NOT claim local epoll):** `ulimit -n` → `1048576`, `ulimit -Hn` → `unlimited`. Frame limits as per-OS config, cite the WhatsApp/Linux sources for the classic tight defaults.
+- **Go samples may run locally** (goroutine-per-connection cost, accept-loop timing) — any run must paste real output.
+
+## Verified for Post 13 (`net-reliable-systems-on-unreliable-networks`)
+
+- **AWS DynamoDB disruption, us-east-1, September 20, 2015 (the retry-storm classic)**
+  - **Title:** Summary of the Amazon DynamoDB Service Disruption and Related Impacts in the US-East Region
+  - **Author:** Amazon Web Services
+  - **URL:** `https://aws.amazon.com/message/5467D2/` (verified HTTP 200)
+  - **Facts used in Post 13:** 2:19 am PDT a brief network disruption sent a burst of storage servers to the metadata service for membership data; Global Secondary Index adoption had made some membership lists large enough that processing neared the time limit; simultaneous requests slowed the service further, servers that failed removed themselves and **retried, keeping the metadata service overloaded**; by 2:37 am the customer request error rate stabilized at **~55%**. AWS initially **could not add capacity because the overloaded metadata service would not accept the administrative requests**; at 5:06 am they paused requests to the metadata service — retry activity dropped, load relived, capacity added — and by 7:10 am error rates returned to near normal. Cascade (partial failure): SQS, EC2 Auto Scaling (backlog until 10:52 am) and CloudWatch degraded because they kept internal state in DynamoDB; the Console login blocked tens of seconds on one long timeout set on a call that did not even need to succeed — the fix was to fail fast.
+  - Lesson pair for the post: uncontrolled retries keep a bad state alive (2:19 → 5:06), and the way out was pausing the retry pressure, not adding capacity into the storm; a too-long timeout on a non-critical call can turn a partial failure into a full stall.
+- **Real local experiment (agent runs it, pastes real output):** a small Go program simulating N clients retrying a failing dependency — once with a fixed delay (aligned retries → bursty storm), once with exponential backoff + jitter (spread) — print per-second request counts.
+
+## Candidates for Post 14 (verify before writing)
+- **Post 14:** AWS us-east-1 DNS outage (October 2025); the October 2021 Facebook outage (link to `/blog/backend-http-request-lifecycle/` instead of retelling); GitHub/Cloudflare postmortems with packet captures a reader can follow.
