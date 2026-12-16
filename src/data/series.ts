@@ -2301,8 +2301,8 @@ const net: Series = {
       slug: N.debug,
       topic: { en: 'Debugging & mock interview', vi: 'Debug & phỏng vấn tổng hợp' },
       hook: {
-        en: 'Isolating failures layer by layer with ping, dig, curl -w, ss, and tcpdump; typing a URL end-to-end.',
-        vi: 'Khoanh vùng lỗi từng tầng bằng ping, dig, curl -w, ss, tcpdump và trả lời trọn vẹn "gõ một URL".',
+        en: 'Find the failing layer with dig, ping, traceroute, curl -w, ss and tcpdump; walk the type-a-URL journey; answer like a senior round.',
+        vi: 'Khoanh vùng tầng hỏng bằng dig, ping, traceroute, curl -w, ss và tcpdump; đi hết hành trình gõ URL; trả lời như một vòng senior.',
       },
       act: 'ops',
       builds: [N.reliable],

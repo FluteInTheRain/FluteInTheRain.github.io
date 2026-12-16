@@ -164,3 +164,15 @@ Verified primary write-ups and specifications for the 14-post `net-*` series. Ca
 
 ## Candidates for Post 14 (verify before writing)
 - **Post 14:** AWS us-east-1 DNS outage (October 2025); the October 2021 Facebook outage (link to `/blog/backend-http-request-lifecycle/` instead of retelling); GitHub/Cloudflare postmortems with packet captures a reader can follow.
+
+## Verified for Post 14 (`net-debugging-and-mock-interview`)
+
+- **AWS DynamoDB DNS failure, us-east-1, October 19-20, 2025 (a service that looked down was healthy; the name was empty)**
+  - **Title:** Summary of the Amazon DynamoDB Service Disruption in the Northern Virginia (US-EAST-1) Region
+  - **Author:** Amazon Web Services
+  - **URL:** `https://aws.amazon.com/message/101925/` (fetched 2026-12-16)
+  - **Facts used in Post 14 (all PDT):** event started 11:48 PM on Oct 19 with rising DynamoDB API error rates; a latent race condition in the DynamoDB DNS management system (a DNS Planner plus redundant DNS Enactors writing plans to Route53) left an incorrect **empty DNS record** for the regional endpoint `dynamodb.us-east-1.amazonaws.com`; clients "immediately began experiencing DNS failures and failed to connect"; 12:38 AM engineers identified DynamoDB's DNS state as the source; 2:25 AM all DNS information restored; customers reconnected "as cached DNS records expired between 2:25 AM and 2:40 AM"; DynamoDB recovery complete 2:40 AM. Cascade: EC2 launches (DWFM lease timeouts, congestive collapse after recovery) and NLB health-check flapping lasted until 1:50 PM / 2:09 PM.
+  - Lesson for the post: the symptom was "DynamoDB errors", the failing layer was name resolution; `dig` on the endpoint would show an empty answer while the servers were fine; and recovery trailed the fix by up to 15 minutes because of cached answers (TTL).
+- **Dropped:** the October 2021 Facebook outage (already told in `backend-http-request-lifecycle`, Post 3 links it); GitHub/Cloudflare packet-capture postmortems (not verified, one case is enough).
+- **No claims about specific companies' interview rounds.** The "how a senior round runs" section is the series' own method, not a survey result.
+- **Local runs (2026-12-16, macOS, Wi-Fi):** `ping example.com` 4 sent / 0 received; `traceroute -n -q 1 example.com` ten `*` hops; `curl -w` timing of `https://example.com/` and the five failure signatures; `netstat -an -p tcp` on a local listener; `tcpdump -i en0` returned "You don't have permission to capture" (no root), so no capture is shown.
