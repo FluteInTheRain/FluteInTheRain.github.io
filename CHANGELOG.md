@@ -4,6 +4,12 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-16 — Series Mạng máy tính (`net`): public cả 14 bài
+
+- **Đã làm:** gỡ `draft: true` khỏi 14 bài `net-*`, thêm series vào `AGENTS.md` (khuôn cuối bài), mở PR gộp đợt 4 + bài 14 vào `main`.
+- **Ai quyết:** Khang bảo merge và public ngay sau khi bài 14 xong (chưa review dark mode bằng mắt).
+- **Chưa chốt:** dark mode của hình bài 11–14 chỉ đo overflow bằng script, chưa ai xem; `Net14Capture` là hình bố cục, không phải capture sống.
+
 ## 2026-12-16 — Series Mạng máy tính (`net`): bài 14 cuối series (chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave4`):**
