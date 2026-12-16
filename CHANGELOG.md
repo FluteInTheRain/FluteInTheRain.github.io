@@ -4,6 +4,16 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-16 — Series Mạng máy tính (`net`): đợt 4 (bài 11–13, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave4`):**
+  - Nguồn thực tế đã kiểm chứng ở `docs/superpowers/notes/net-cases.md` (commit `45929369`), gồm lần chạy SSE thật.
+  - Bài 11 `net-websocket-sse-grpc`, bài 12 `net-server-io-epoll`, bài 13 `net-reliable-systems-on-unreliable-networks`, mỗi bài kèm quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm hình `NetQ11..13Set3`..`5`) và hình trong bài (`Net12*`, `Net13*`).
+  - Đăng ký bài 12–13 vào `domains.ts` (`interview`, `v2`, content version 2).
+  - Cổng: `ladder.ts --all --strict` 13/13 sạch (0 early, 0 parity), `check:quiz-mix` đúng mục tiêu, 759 test pass, build 223 trang.
+- **Ai quyết:** Khang giao đợt 4; AI giữ khuôn bài 1–10.
+- **Chưa chốt:** Khang chưa review bài 12–13 trên dev server; 13 bài vẫn `draft: true`; còn bài 14 (debug + mock interview, link về mọi câu trả lời).
+
 ## 2026-12-15 — Series Mạng máy tính (`net`): đợt 3 (bài 8–10, chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave3`):**
