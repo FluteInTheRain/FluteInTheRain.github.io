@@ -27,217 +27,261 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-Post 7 rode an HTTP request over one TCP connection, and nothing hid the bytes. HTTPS is HTTP inside a TLS wrapper.
+A **shop app** on café Wi-Fi sends a login to `example.com`. Plain HTTP is not safe for that. We fix what breaks, step by step.
+
+| Idea | The problem it solves |
+|---|---|
+| **Plain HTTP risk** | Who can read my login? |
+| **Certificate** | Is this the *right* server? |
+| **TLS 1.2 handshake** | How do we get a shared secret, and at what cost? |
+| **TLS 1.3** | Can that cost shrink? |
+| **Resumption** | Must a returning client pay again? |
+| **SNI and mTLS** | Which certificate, and can the server check me too? |
 
 ## 1. Everyone on the path can read plain HTTP
 
-HTTP is text on a wire: the request line, every header, and often the body travel as readable bytes.
+The app sends `POST /login` with the password in the body. HTTP is text on a wire: every byte is readable.
 
 <Net08Eavesdropper />
 
-Between laptop and server sit hops you control nothing about — the café router, the ISP (post 2). Any of them can read — and change — the request. A Wi-Fi password only scrambles the air up to the router; the next hop reads plain bytes again. Encryption fixes the reading, but not the harder question: did you encrypt for the *right* server? Certificates answer that.
+Between phone and server sit hops you do not control: the café router, the ISP (post 2). Any can read and change the request. The Wi-Fi password only scrambles the air up to the router. So we must hide the bytes, and hide them from the *right* server.
 
-**The trap:** A hashed password is not safe over plain HTTP — a readable hash replays like the password itself.
+**The core idea:** plain HTTP is readable and changeable at every hop, so protection must come from a layer above TCP.
+
+- **Hash is no cure.** A hashed password over plain HTTP replays like the password itself.
 
 > **Say it in an interview:** Plain HTTP is readable and changeable at every hop; confidentiality, integrity and authentication must come from above TCP.
 
 ## 2. What a certificate proves, and the chain of trust
 
-Encryption now hides the bytes from everyone — including an impostor who answered. A **certificate** closes that gap: a **certificate authority (CA)** signs a binding between a domain name and the server's public key.
+Suppose the café router answers as `example.com`. The app encrypts for it, and only the impostor reads the bytes. A **certificate** closes that gap: a **certificate authority (CA)** signs a binding between a domain name and the server's public key.
 
 <Net08Chain />
 
-The browser never trusts the leaf directly: it walks a **chain of trust**, each certificate signed by the one above, ending at a **root CA** in the OS or browser trust store. On my machine (2026-12-15), `openssl s_client -connect example.com:443 -servername example.com` showed that real chain, ending at a root cross-signed by *AAA Certificate Services*. Let's Encrypt learned the hard way: when the cross-sign from DST Root CA X3 expired (2021-09-30 14:01:15 GMT), clients trusting only that root — Android under 7.1.1 without updates, OpenSSL 1.0.x with its chain-verification quirk — began rejecting otherwise-fine certificates; an extended cross-sign kept old Android alive. When a root dies in the *client's* store, valid certificates stop verifying.
+The app walks a **chain of trust**: each certificate is signed by the one above, and the top is a **root CA** in the OS or browser trust store. On my machine (2026-12-15), `openssl s_client -connect example.com:443 -servername example.com` showed that real chain, ending at a root cross-signed by *AAA Certificate Services*.
 
-**The trap:** A valid certificate proves control of a name, not honesty — scam sites get valid certificates too.
+Let's Encrypt paid for this. When the DST Root CA X3 cross-sign expired (2021-09-30 14:01:15 GMT), clients trusting only that root rejected good certificates: Android under 7.1.1 and OpenSSL 1.0.x.
+
+**The core idea:** a certificate binds a name to a public key, verified down a chain to a root in the client's store.
+
+- **Valid is not honest.** It proves control of a name; scam sites get valid ones too.
+- **Dead root.** If a root dies in the *client's* store, valid certificates stop verifying.
 
 > **Say it in an interview:** A certificate binds a name to a public key, verified down a chain to a root in the client's store.
 
 ## 3. The TLS 1.2 handshake: key exchange costs an extra round trip
 
-Both sides can now verify keys, but still share no secret — building one costs round trips on top of the TCP handshake (post 4). Four flights:
+The app can verify the server's key, but they share no secret yet. Building one costs round trips on top of TCP's handshake (post 4). TLS 1.2 uses four flights:
 
-1. **ClientHello** — cipher suites and randoms.
-2. **ServerHello + Certificate + ServerHelloDone** — the server picks a suite and sends its chain.
-3. **ClientKeyExchange + ChangeCipherSpec + Finished** — the client sends the pre-master secret, encrypted with the server's public key.
-4. **ChangeCipherSpec + Finished** — the server proves matching keys.
+1. **ClientHello:** cipher suites and randoms.
+2. **ServerHello + Certificate + ServerHelloDone:** the server picks a suite and sends its chain.
+3. **ClientKeyExchange + ChangeCipherSpec + Finished:** the client sends the pre-master secret, encrypted to the server's key.
+4. **ChangeCipherSpec + Finished:** the server proves it derived the same keys.
 
 <Net08Tls12 />
 
-Flights 1–2 cost one round trip, flights 3–4 another: two TLS round trips after TCP's one. Assume a 100 ms RTT — a cold HTTPS request waits about 300 ms before its first HTTP byte.
+Flights 1-2 cost one round trip, 3-4 another. Assume a 100 ms RTT: TCP's one plus TLS's two means about 300 ms before the first HTTP byte.
 
-**The trap:** Counting only the TCP handshake as setup; TLS costs twice that, and dashboards stopping at `connect` miss it.
+**The core idea:** TLS 1.2 spends two round trips on key exchange after TCP's one.
+
+- **Hidden cost.** Dashboards that stop at `connect` miss two thirds of it.
 
 > **Say it in an interview:** TLS 1.2 spends two round trips on key exchange after the TCP handshake's one: ~300 ms of setup on a 100 ms path.
 
 ## 4. TLS 1.3: one round trip
 
-Those two round trips exist because TLS 1.2 separates key exchange from proving identity. TLS 1.3 (RFC 8446) fuses them: the client sends a **key share** in its ClientHello, the server replies with its share, certificate and `Finished`, and the client's `Finished` rides out with the first HTTP request. One round trip, not two.
+300 ms before a login is too slow. TLS 1.3 (RFC 8446) fuses key exchange and identity: the client sends a **key share** in its ClientHello, the server replies with its share, certificate and `Finished`, and the client's `Finished` rides with the first HTTP request.
 
 <Net08Tls13 />
 
-Measured on my machine (2026-12-15): the same command negotiated TLS 1.3 with `Verification: OK`, and `curl -w` showed the TLS phase at `0.1487s` against a `0.0588s` TCP connect — about 90 ms extra, one round trip.
+Measured on my machine (2026-12-15): the same command negotiated TLS 1.3 with `Verification: OK`, and `curl -w` showed the TLS phase at `0.1487s` against a `0.0588s` TCP connect. About 90 ms extra, one round trip.
 
-**The trap:** "One round trip" is not free — a cold connection still pays TCP's RTT plus TLS's RTT.
+**The core idea:** TLS 1.3 finishes in one round trip because the key share rides the ClientHello.
+
+- **Not free.** A cold connection still pays TCP's RTT plus one.
 
 > **Say it in an interview:** TLS 1.3 finishes in one round trip: the key share rides the ClientHello, and the client's Finished travels with the first request.
 
 ## 5. Session resumption: not paying the full handshake again
 
-One round trip is still a round trip, and most connections come from returning clients. After a full handshake the server hands the client a **session ticket** — data encrypted with a key only the server holds. The next ClientHello presents it; the server decrypts, both sides re-derive keys, and the certificate flight disappears. TLS 1.2 drops to one round trip; TLS 1.3 resumption reuses the same idea.
+The app reconnects every few minutes, and one round trip is still a round trip. After a full handshake the server hands over a **session ticket**: data encrypted with a key only the server holds. The next ClientHello presents it, both sides re-derive keys, and the certificate flight disappears.
 
 <Net08Resumption />
 
-**The trap:** Tickets live and die by the server's ticket key; lose it and resumption silently becomes a full handshake.
+**The core idea:** a ticket lets a returning client skip the certificate flight.
 
-> **Say it in an interview:** Resumption reuses a server-encrypted ticket to skip the certificate flight — and silently falls back when the server cannot decrypt it.
+- **Silent fallback.** Lose the server's ticket key and resumption quietly becomes a full handshake.
+
+> **Say it in an interview:** Resumption reuses a server-encrypted ticket to skip the certificate flight, and silently falls back when the server cannot decrypt it.
 
 ## 6. SNI: many sites on one address, and mTLS: both sides prove identity
 
-Two details round out the picture: which certificate to pick, and who else proves identity.
+Two last problems. First, `example.com` shares an address with other sites, so which certificate? The ClientHello carries the **Server Name Indication (SNI)** extension (RFC 6066): the client names the site, and the server picks the matching certificate. Connect by IP or send no name, and you get the default certificate.
 
-One address often serves many sites, so the ClientHello carries the **Server Name Indication (SNI)** extension (RFC 6066): the client names the site, the server picks the matching certificate. Connect by IP or send no name, and you get the default certificate — verification fails.
-
-Sometimes the server must also prove the client. **Mutual TLS (mTLS)** flips the model: the client presents a certificate too, and the handshake verifies both directions — partner gateways and internal APIs get trust from the wire itself.
+Second, a partner gateway must know *who* calls it. **Mutual TLS (mTLS)** flips the model: the client presents a certificate too, and both directions are verified.
 
 <Net08SniMtls />
 
-**The trap:** Health checks that dial the IP without a name verify the default certificate — green checks, broken site.
+**The core idea:** SNI names the site so one address serves many certificates; mTLS makes the client prove identity too.
+
+- **Green check, broken site.** A health check that dials the IP without a name verifies the default certificate.
 
 > **Say it in an interview:** SNI names the site in the ClientHello so one address serves many certificates; mTLS makes the client prove identity too.
 
 ## Remember this
 
-1. Plain HTTP is readable and changeable at every hop; TLS adds confidentiality, integrity and authentication above TCP.
-2. A certificate binds a name to a public key, verified down a chain to a root in the client's store — a dead root (DST Root CA X3, 2021) breaks valid certificates.
-3. TLS 1.2 spends 2 round trips of key exchange after TCP's 1: ~300 ms of setup on a 100 ms path.
-4. TLS 1.3 (RFC 8446) fuses the exchange into one round trip; measured, TLS added about 90 ms.
-5. Resumption with a ticket skips the certificate flight and cuts the handshake to 1 RTT; a lost ticket key silently falls back.
-6. SNI lets one address serve many certificates; mTLS makes the client prove identity too.
+1. Plain HTTP is readable at every hop; TLS adds confidentiality, integrity, authentication.
+2. A certificate binds a name to a key via a chain to a root; a dead root breaks valid certificates.
+3. TLS 1.2 costs 2 round trips after TCP's 1: ~300 ms on a 100 ms path.
+4. TLS 1.3 needs one round trip; measured, about 90 ms extra.
+5. A ticket skips the certificate flight; a lost ticket key silently falls back.
+6. SNI picks the certificate; mTLS makes the client prove identity too.
 
 ## Asked in interviews
 
 <InterviewQ q="What does HTTPS add over plain HTTP?">
 - Confidentiality and integrity: hops cannot read or change the bytes.
 - Authentication: the chain proves the endpoint controls the name.
-- It hides neither your connection, DNS, nor a compromised endpoint.
+- It hides neither the connection, DNS, nor a compromised endpoint.
 </InterviewQ>
 
 <InterviewQ q="How does a browser verify a certificate, and what broke when DST Root CA X3 expired?">
 - It walks signatures from leaf through intermediates to a root in the OS store.
-- 2021-09-30: the cross-sign expired; old Android and OpenSSL 1.0.x rejected valid certificates.
+- 2021-09-30: old Android and OpenSSL 1.0.x rejected valid certificates.
 - "Valid" means verifiable against the client's store, not "honest".
 </InterviewQ>
 
 <InterviewQ q="Round trips for a cold HTTPS request in TLS 1.2, and what changed in 1.3?">
-- TLS 1.2: TCP's 1 RTT plus 2 TLS round trips = 3 before the first request byte.
-- TLS 1.3: the key share rides the ClientHello, so TLS costs 1 round trip.
+- TLS 1.2: TCP's 1 RTT plus 2 TLS round trips = 3.
+- TLS 1.3: the key share rides the ClientHello, so TLS costs 1.
 - On a 100 ms path: about 300 ms versus 200 ms.
 </InterviewQ>
 
 <InterviewQ q="What is session resumption, and why can it silently stop working?">
-- The server issues a ticket encrypted with its own key; presenting it skips the certificate flight.
-- Restart or rotate ticket keys without sharing, and resumption falls back to a full handshake.
-- No error appears — only latency regresses.
+- A ticket encrypted with the server's key skips the certificate flight.
+- Restart or unshared key rotation: full handshake again.
+- No error appears, only latency regresses.
 </InterviewQ>
 
 <InterviewQ q="What is SNI, and when would you use mTLS?">
-- SNI (RFC 6066) names the site in the ClientHello so one IP:443 serves many certificates.
-- Tools connecting without a name get the default certificate.
-- mTLS makes the client present a certificate too — partner gateways, internal APIs.
+- SNI (RFC 6066) names the site so one IP:443 serves many certificates.
+- No name sent means the default certificate.
+- mTLS makes the client present a certificate too: partner gateways, internal APIs.
 </InterviewQ>
 
 </En>
 
 <Vi>
 
-Bài 7 đã cho một request HTTP chạy trên một kết nối TCP, và không gì che giấu byte. HTTPS là HTTP nằm trong lớp bọc TLS.
+Một **app mua sắm** trên Wi-Fi quán cà phê gửi đăng nhập tới `example.com`. HTTP thường không an toàn cho việc đó. Ta sửa từng chỗ hỏng.
+
+| Ý tưởng | Vấn đề nó giải quyết |
+|---|---|
+| **Rủi ro HTTP thường** | Ai đọc được đăng nhập của tôi? |
+| **Chứng chỉ** | Đây có phải server *đúng* không? |
+| **Bắt tay TLS 1.2** | Làm sao có bí mật chung, và tốn gì? |
+| **TLS 1.3** | Chi phí đó có giảm được không? |
+| **Tiếp tục phiên** | Client quay lại có phải trả lại không? |
+| **SNI và mTLS** | Dùng chứng chỉ nào, và server có kiểm chứng được tôi không? |
 
 ## 1. Ai trên đường truyền cũng đọc được HTTP thường
 
-HTTP là chữ thô trên dây: dòng request, mọi header và thường cả body đi dưới dạng byte đọc được.
+App gửi `POST /login` với mật khẩu trong body. HTTP là chữ thô trên dây: mọi byte đều đọc được.
 
 <Net08Eavesdropper />
 
-Giữa laptop và server là những mắt xích bạn không kiểm soát được — router quán cà phê, ISP (bài 2). Bất kỳ bên nào cũng đọc được — và sửa được — request. Mật khẩu Wi-Fi chỉ xáo trộn sóng tới router; chặng kế tiếp lại đọc byte thường. Mã hóa giải quyết chuyện bị đọc, nhưng chưa trả lời câu hỏi khó hơn: bạn có mã hóa cho *đúng* server không? Chứng chỉ trả lời điều đó.
+Giữa điện thoại và server là những mắt xích bạn không kiểm soát: router quán cà phê, ISP (bài 2). Bên nào cũng đọc và sửa được request. Mật khẩu Wi-Fi chỉ xáo trộn sóng tới router. Vậy phải che byte, và che khỏi *đúng* server.
 
-**Cái bẫy:** Mật khẩu đã hash vẫn không an toàn trên HTTP thường — hash đọc được replay như chính mật khẩu.
+**Ý chính:** HTTP thường đọc và sửa được ở mọi mắt xích, nên phần bảo vệ phải đến từ một lớp nằm trên TCP.
+
+- **Hash không cứu được.** Mật khẩu đã hash qua HTTP thường vẫn replay như chính mật khẩu.
 
 > **Điểm cần nhớ khi phỏng vấn:** Plain HTTP is readable and changeable at every hop; confidentiality, integrity and authentication must come from above TCP.
 
 ## 2. Chứng chỉ chứng minh điều gì, và chuỗi tin cậy
 
-Giờ mã hóa đã che byte khỏi mọi người — kể cả một kẻ mạo danh đã trả lời. Một **chứng chỉ (certificate)** lấp khoảng trống đó: một **tổ chức cấp chứng chỉ (CA)** ký lên sự gắn kết giữa tên miền và public key của server.
+Giả sử router quán cà phê trả lời là `example.com` và app mã hóa cho nó. Chỉ kẻ mạo danh đọc được byte. Một **chứng chỉ (certificate)** lấp khoảng trống đó: một **tổ chức cấp chứng chỉ (CA)** ký lên sự gắn kết giữa tên miền và public key của server.
 
 <Net08Chain />
 
-Trình duyệt không bao giờ tin trực tiếp chứng chỉ lá: nó đi qua **chuỗi tin cậy**, mỗi chứng chỉ được bậc trên ký, kết thúc ở **root CA** trong kho tin cậy của OS. Trên máy tôi (2026-12-15), `openssl s_client -connect example.com:443 -servername example.com` cho thấy chuỗi thật đó, kết thúc ở một root được ký chéo bởi *AAA Certificate Services*. Let's Encrypt hiểu điều này theo cách đắt nhất: khi chữ ký chéo từ DST Root CA X3 hết hạn (14:01:15 GMT ngày 30-09-2021), những client chỉ tin root đó — Android dưới 7.1.1 không cập nhật, OpenSSL 1.0.x với lỗi duyệt chuỗi — bắt đầu từ chối những chứng chỉ vốn vẫn tốt; một chữ ký chéo kéo dài giúp Android cũ sống tiếp. Khi một root chết trong kho của *client*, chứng chỉ hợp lệ cũng không duyệt được.
+App đi qua **chuỗi tin cậy**: mỗi chứng chỉ được bậc trên ký, đỉnh là một **root CA** trong kho tin cậy của OS hoặc trình duyệt. Trên máy tôi (2026-12-15), `openssl s_client -connect example.com:443 -servername example.com` cho thấy chuỗi thật đó, kết thúc ở một root được ký chéo bởi *AAA Certificate Services*.
 
-**Cái bẫy:** Chứng chỉ hợp lệ chứng minh quyền sở hữu một cái tên, không phải sự trung thực — trang lừa đảo vẫn xin được chứng chỉ hợp lệ.
+Let's Encrypt đã trả giá cho điều này. Khi chữ ký chéo DST Root CA X3 hết hạn (14:01:15 GMT ngày 30-09-2021), client chỉ tin root đó từ chối chứng chỉ tốt: Android dưới 7.1.1 và OpenSSL 1.0.x.
+
+**Ý chính:** chứng chỉ gắn một cái tên với public key, được duyệt theo chuỗi tới root trong kho của client.
+
+- **Hợp lệ không có nghĩa trung thực.** Nó chứng minh quyền sở hữu một cái tên; trang lừa đảo vẫn xin được chứng chỉ hợp lệ.
+- **Root chết.** Root chết trong kho của *client* thì chứng chỉ hợp lệ cũng không duyệt được.
 
 > **Điểm cần nhớ khi phỏng vấn:** A certificate binds a name to a public key, verified down a chain to a root in the client's store.
 
 ## 3. Bắt tay TLS 1.2: trao đổi khóa tốn thêm một vòng khứ hồi
 
-Hai bên giờ kiểm chứng được khóa của nhau, nhưng vẫn chưa có bí mật chung — dựng bí mật đó tốn vòng khứ hồi trên nền bắt tay TCP (bài 4). Bốn đợt gói:
+App kiểm chứng được khóa của server, nhưng hai bên chưa có bí mật chung. Dựng nó tốn vòng khứ hồi, cộng trên bắt tay TCP (bài 4). TLS 1.2 dùng bốn đợt gói:
 
-1. **ClientHello** — các bộ mã và số ngẫu nhiên.
-2. **ServerHello + Certificate + ServerHelloDone** — server chọn bộ mã và gửi chuỗi chứng chỉ.
-3. **ClientKeyExchange + ChangeCipherSpec + Finished** — client gửi pre-master secret, mã hóa bằng public key của server.
-4. **ChangeCipherSpec + Finished** — server chứng minh hai bên tính ra cùng bộ khóa.
+1. **ClientHello:** các bộ mã và số ngẫu nhiên.
+2. **ServerHello + Certificate + ServerHelloDone:** server chọn bộ mã và gửi chuỗi chứng chỉ.
+3. **ClientKeyExchange + ChangeCipherSpec + Finished:** client gửi pre-master secret, mã hóa theo khóa của server.
+4. **ChangeCipherSpec + Finished:** server chứng minh đã tính ra cùng bộ khóa.
 
 <Net08Tls12 />
 
-Đợt 1–2 tốn một vòng khứ hồi, đợt 3–4 tốn thêm một vòng nữa: hai vòng TLS sau một vòng TCP. Giả sử RTT 100 ms — một request HTTPS lạnh chờ khoảng 300 ms trước byte HTTP đầu tiên.
+Đợt 1-2 tốn một vòng khứ hồi, đợt 3-4 thêm một vòng. Giả sử RTT 100 ms: một vòng TCP cộng hai vòng TLS là khoảng 300 ms trước byte HTTP đầu tiên.
 
-**Cái bẫy:** Chỉ tính bắt tay TCP là chi phí thiết lập; TLS đắt gấp đôi, và dashboard dừng ở `connect` sẽ không thấy.
+**Ý chính:** TLS 1.2 tốn hai vòng khứ hồi trao đổi khóa sau một vòng của TCP.
+
+- **Chi phí ẩn.** Dashboard dừng ở `connect` bỏ sót hai phần ba chi phí thiết lập.
 
 > **Điểm cần nhớ khi phỏng vấn:** TLS 1.2 spends two round trips on key exchange after the TCP handshake's one: ~300 ms of setup on a 100 ms path.
 
 ## 4. TLS 1.3: một vòng khứ hồi
 
-Hai vòng đó tồn tại vì TLS 1.2 tách việc trao đổi khóa khỏi việc chứng minh danh tính. TLS 1.3 (RFC 8446) gộp chúng lại: client gửi **key share** ngay trong ClientHello, server đáp lại bằng share, chứng chỉ và `Finished`, còn `Finished` của client đi cùng request HTTP đầu tiên. Một vòng khứ hồi, thay vì hai.
+300 ms trước khi đăng nhập là quá chậm. TLS 1.3 (RFC 8446) gộp trao đổi khóa và danh tính: client gửi **key share** ngay trong ClientHello, server đáp bằng share, chứng chỉ và `Finished`, còn `Finished` của client đi cùng request HTTP đầu tiên.
 
 <Net08Tls13 />
 
-Đo trên máy tôi (2026-12-15): cùng lệnh đó thương lượng TLS 1.3 với `Verification: OK`, còn `curl -w` cho pha TLS `0.1487s` trên nền TCP connect `0.0588s` — thêm khoảng 90 ms, một vòng khứ hồi.
+Đo trên máy tôi (2026-12-15): cùng lệnh đó thương lượng TLS 1.3 với `Verification: OK`, còn `curl -w` cho pha TLS `0.1487s` trên nền TCP connect `0.0588s`. Thêm khoảng 90 ms, một vòng khứ hồi.
 
-**Cái bẫy:** "Một vòng khứ hồi" không miễn phí — kết nối lạnh vẫn trả RTT của TCP cộng RTT của TLS.
+**Ý chính:** TLS 1.3 xong trong một vòng khứ hồi vì key share đi ngay trong ClientHello.
+
+- **Không miễn phí.** Kết nối lạnh vẫn trả RTT của TCP cộng một.
 
 > **Điểm cần nhớ khi phỏng vấn:** TLS 1.3 finishes in one round trip: the key share rides the ClientHello, and the client's Finished travels with the first request.
 
 ## 5. Tiếp tục phiên: không trả giá bắt tay đầy đủ lần nữa
 
-Một vòng khứ hồi vẫn là một vòng khứ hồi, và phần lớn kết nối đến từ client quay lại. Sau một lần bắt tay đầy đủ, server đưa client một **session ticket** — dữ liệu được mã hóa bằng khóa chỉ server giữ. ClientHello lần sau trình nó; server giải mã, hai bên tính lại khóa, và đợt chứng chỉ biến mất. TLS 1.2 rơi xuống một vòng; phần tiếp tục phiên của TLS 1.3 tái dụng ý tưởng đó.
+App kết nối lại mỗi vài phút, và một vòng khứ hồi vẫn là một vòng. Sau bắt tay đầy đủ, server đưa một **session ticket**: dữ liệu mã hóa bằng khóa chỉ server giữ. ClientHello lần sau trình nó, hai bên tính lại khóa, và đợt chứng chỉ biến mất.
 
 <Net08Resumption />
 
-**Cái bẫy:** Ticket sống chết cùng ticket key phía server; mất khóa là mọi lần tiếp tục phiên lặng lẽ trở thành bắt tay đầy đủ.
+**Ý chính:** ticket cho client quay lại bỏ qua đợt chứng chỉ.
 
-> **Điểm cần nhớ khi phỏng vấn:** Resumption reuses a server-encrypted ticket to skip the certificate flight — and silently falls back when the server cannot decrypt it.
+- **Rơi về lặng lẽ.** Mất ticket key của server là tiếp tục phiên âm thầm thành bắt tay đầy đủ.
+
+> **Điểm cần nhớ khi phỏng vấn:** Resumption reuses a server-encrypted ticket to skip the certificate flight, and silently falls back when the server cannot decrypt it.
 
 ## 6. SNI: nhiều trang web chung một địa chỉ, và mTLS: hai bên cùng chứng minh danh tính
 
-Hai chi tiết gói lại bức tranh: chọn chứng chỉ nào, và ai nữa chứng minh danh tính.
+Hai vấn đề cuối. Thứ nhất, `example.com` dùng chung địa chỉ với trang khác, vậy chứng chỉ nào? ClientHello mang phần mở rộng **Server Name Indication (SNI)** (RFC 6066): client nêu tên trang, server chọn chứng chỉ khớp. Nối bằng IP hoặc không gửi tên, bạn nhận chứng chỉ mặc định.
 
-Một địa chỉ thường phục vụ nhiều trang, nên ClientHello mang phần mở rộng **Server Name Indication (SNI)** (RFC 6066): client nêu tên trang mình cần, server chọn chứng chỉ khớp. Nối bằng IP hoặc không gửi tên, bạn nhận chứng chỉ mặc định — duyệt thất bại.
-
-Có lúc server cũng phải kiểm chứng client. **Mutual TLS (mTLS)** đảo ngược mô hình: client cũng trình chứng chỉ, và bắt tay xác minh cả hai chiều — cổng đối tác và API nội bộ có niềm tin từ chính đường truyền.
+Thứ hai, cổng đối tác phải biết *ai* đang gọi. **Mutual TLS (mTLS)** đảo ngược mô hình: client cũng trình chứng chỉ, và cả hai chiều đều được xác minh.
 
 <Net08SniMtls />
 
-**Cái bẫy:** Health check quay số IP mà không gửi tên sẽ duyệt chứng chỉ mặc định — check xanh, site chết.
+**Ý chính:** SNI nêu tên trang để một địa chỉ phục vụ nhiều chứng chỉ; mTLS bắt client cũng chứng minh danh tính.
+
+- **Check xanh, site chết.** Health check quay số IP mà không gửi tên sẽ duyệt chứng chỉ mặc định.
 
 > **Điểm cần nhớ khi phỏng vấn:** SNI names the site in the ClientHello so one address serves many certificates; mTLS makes the client prove identity too.
 
 ## Cần nhớ
 
-1. HTTP thường đọc và sửa được ở mọi mắt xích; TLS cộng thêm bảo mật, toàn vẹn và xác thực trên nền TCP.
-2. Chứng chỉ gắn tên với public key, duyệt theo chuỗi tới root trong kho của client — root chết (DST Root CA X3, 2021) làm chứng chỉ hợp lệ cũng không duyệt được.
-3. TLS 1.2 tốn 2 vòng khứ hồi trao đổi khóa sau 1 vòng của TCP: ~300 ms thiết lập trên đường 100 ms.
-4. TLS 1.3 (RFC 8446) gộp trao đổi khóa còn một vòng; đo thực tế, TLS tốn thêm khoảng 90 ms.
-5. Tiếp tục phiên bằng ticket bỏ đợt chứng chỉ, cắt bắt tay còn 1 RTT; mất ticket key thì lặng lẽ rơi về bắt tay đầy đủ.
-6. SNI cho một địa chỉ phục vụ nhiều chứng chỉ; mTLS bắt client cũng chứng minh danh tính.
+1. HTTP thường đọc được ở mọi mắt xích; TLS thêm bảo mật, toàn vẹn và xác thực.
+2. Chứng chỉ gắn tên với khóa qua chuỗi tới root; root chết làm chứng chỉ hợp lệ cũng hỏng.
+3. TLS 1.2 tốn 2 vòng khứ hồi sau 1 vòng của TCP: ~300 ms trên đường 100 ms.
+4. TLS 1.3 cần một vòng; đo thực tế thêm khoảng 90 ms.
+5. Ticket bỏ đợt chứng chỉ; mất ticket key thì lặng lẽ rơi về bắt tay đầy đủ.
+6. SNI chọn chứng chỉ; mTLS bắt client cũng chứng minh danh tính.
 
 ## Câu hỏi phỏng vấn
 
@@ -249,26 +293,26 @@ Có lúc server cũng phải kiểm chứng client. **Mutual TLS (mTLS)** đảo
 
 <InterviewQ q="Trình duyệt kiểm tra chứng chỉ thế nào, và điều gì hỏng khi DST Root CA X3 hết hạn?">
 - Nó duyệt chữ ký từ lá qua intermediate tới root trong kho của OS.
-- 30-09-2021: chữ ký chéo hết hạn; Android cũ và OpenSSL 1.0.x từ chối chứng chỉ hợp lệ.
+- 30-09-2021: Android cũ và OpenSSL 1.0.x từ chối chứng chỉ hợp lệ.
 - "Hợp lệ" nghĩa là duyệt được trong kho của client, không phải "trung thực".
 </InterviewQ>
 
 <InterviewQ q="Số vòng khứ hồi cho một request HTTPS lạnh trong TLS 1.2, và TLS 1.3 đổi gì?">
-- TLS 1.2: TCP 1 RTT cộng 2 vòng TLS = 3 vòng trước byte request đầu.
-- TLS 1.3: key share đi trong ClientHello nên TLS chỉ còn 1 vòng.
+- TLS 1.2: TCP 1 RTT cộng 2 vòng TLS = 3.
+- TLS 1.3: key share đi trong ClientHello nên TLS chỉ còn 1.
 - Trên đường 100 ms: khoảng 300 ms so với 200 ms.
 </InterviewQ>
 
 <InterviewQ q="Tiếp tục phiên là gì, và vì sao nó có thể ngừng hoạt động mà không báo lỗi?">
-- Server cấp một ticket mã hóa bằng khóa của mình; trình ticket giúp bỏ đợt chứng chỉ.
-- Restart hoặc xoay ticket key mà không chia sẻ thì mọi lần tiếp tục rơi về bắt tay đầy đủ.
-- Không có lỗi nào hiện ra — chỉ độ trễ quay về mức cũ.
+- Ticket mã hóa bằng khóa của server giúp bỏ đợt chứng chỉ.
+- Restart hoặc xoay khóa không chia sẻ: lại bắt tay đầy đủ.
+- Không có lỗi nào hiện ra, chỉ độ trễ tăng lại.
 </InterviewQ>
 
 <InterviewQ q="SNI là gì, và khi nào bạn dùng mTLS?">
-- SNI (RFC 6066) nêu tên trang trong ClientHello để một IP:443 phục vụ nhiều chứng chỉ.
-- Công cụ nối không kèm tên nhận chứng chỉ mặc định.
-- mTLS bắt client cũng trình chứng chỉ — dùng cho cổng đối tác, API nội bộ.
+- SNI (RFC 6066) nêu tên trang để một IP:443 phục vụ nhiều chứng chỉ.
+- Không gửi tên thì nhận chứng chỉ mặc định.
+- mTLS bắt client cũng trình chứng chỉ: cổng đối tác, API nội bộ.
 </InterviewQ>
 
 </Vi>

@@ -25,17 +25,27 @@ import Net07StatusCodes from '../../components/mdx/Net07StatusCodes.astro';
 import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
 import Vi from '../../components/mdx/Vi.astro';
 
+
 <En>
 
-TCP provides a reliable, ordered byte stream, but has no idea where one message ends and the next begins. HTTP/1.1 (RFC 9112) sits on top of TCP and turns that byte stream into structured requests and responses.
+A **web app** in a browser must load order 42 from an **API** server behind a proxy. TCP only moves bytes, so we build the conversation on top, one problem at a time.
+
+| Idea | The problem it solves |
+|---|---|
+| **Request and response** | How do both sides read the same message? |
+| **Methods** | What may I retry after a timeout? |
+| **Status codes** | Who failed, and how? |
+| **Persistent connection** | How do I reuse the socket and find where a body ends? |
+| **Caching** | How do I skip the request? |
+| **CORS** | Why does the browser block a call that `curl` allows? |
 
 ## 1. Request and response over TCP
 
-Every HTTP/1.1 message is plain text with four parts: a **start line**, **headers**, a mandatory **blank line** (`\r\n`), and an optional **body**. A request starts with method, target, and version (`GET /orders/42 HTTP/1.1`); a response starts with version, status code, and reason (`HTTP/1.1 200 OK`).
+TCP gives a stream of bytes with no message boundaries. HTTP/1.1 (RFC 9112) adds a text format. Every message has a **start line**, **headers**, a **blank line** (`\r\n`), and an optional **body**. A request starts with method, target and version (`GET /orders/42 HTTP/1.1`); a response starts with version and **status code** (`HTTP/1.1 200 OK`).
 
 <Net07Anatomy />
 
-Headers are `Name: Value` pairs separated by `\r\n`, and HTTP/1.1 requires `Host` on every request so one IP can serve multiple domains. The blank line (`\r\n\r\n` after the last header) tells the parser where headers end and the body begins. Running `curl -si http://example.com/` shows real headers on the wire:
+Headers are `Name: Value` lines; the blank line tells the parser where the body begins. `Host` is required. A real response on the wire:
 
 <TerminalOutput command="curl -si http://example.com/" label="HTTP/1.1 · example.com" caption="Real HTTP/1.1 response headers followed by the blank line and HTML body.">
 ```text
@@ -51,131 +61,158 @@ Allow: GET, HEAD
 ```
 </TerminalOutput>
 
-**The trap:** Assuming header names are case-sensitive or `Host` is optional. Header names are case-insensitive (`content-type` equals `Content-Type`), while omitting `Host` triggers `400 Bad Request` under RFC 9112.
+**The core idea:** HTTP/1.1 is plain text on TCP: start line, headers, blank line, body.
+
+- **`Host` is required.** Without it: `400 Bad Request`.
 
 > **Say it in an interview:** HTTP/1.1 frames messages over TCP using a start line, key-value headers, a blank line (`\r\n`), and an optional body.
 
 ## 2. HTTP methods: safe vs safe to repeat
 
-RFC 9110 classifies methods by two questions: does it change server state, and what happens if a client retries after a timeout? A **safe** method (`GET`, `HEAD`, `OPTIONS`) is read-only. A method that is **safe to repeat** (`GET`, `PUT`, `DELETE`) leaves the server in the same final state whether run once or five times.
+`POST /orders` times out. Was the order created? A retry might create it twice. The **method** answers with two properties. A **safe** method (`GET`, `HEAD`, `OPTIONS`) is read-only. A method that is **safe to repeat** (`GET`, `PUT`, `DELETE`) ends in the same server state after one call or five.
 
 <Net07Methods />
 
-`POST` is neither safe nor safe to repeat: retrying a timed-out `POST /orders` can create a duplicate order. `PUT` replaces the full resource at `/users/42`, so repeating it overwrites with the same data and ends in the same state. `DELETE /users/42` leaves the user deleted even if the retry returns `404` instead of `200`. `PATCH` depends on the payload: setting `{"email": "a@b.com"}` is safe to repeat, whereas `{"balance_delta": -10}` is not.
+- **`POST`** is neither: a retried `POST /orders` can create a duplicate order.
+- **`PUT`** and **`DELETE`** end in the same state when repeated, even if the `DELETE` retry returns `404`.
+- **`PATCH`** depends: `{"email": "a@b.com"}` is safe to repeat, `{"balance_delta": -10}` is not.
 
-**The trap:** Using `GET` for state changes like `/logout` or `/delete?id=5`. Browsers and link prefetchers assume `GET` is read-only and may fire it automatically.
+**The core idea:** the method tells a client (and any proxy) whether a retry can do harm.
+
+- **No state changes in `GET`.** Prefetchers may fire `/logout` on their own.
 
 > **Say it in an interview:** `GET` is read-only (safe), `PUT` and `DELETE` are safe to repeat because the final server state stays identical, and `POST` is unsafe to blindly retry.
 
 ## 3. Status codes: 2xx, 3xx, 4xx, and 5xx
 
-The first digit names who owns the result: `2xx` success (`200 OK`, `201 Created`, `204 No Content`), `3xx` redirect or cache validation (`301`/`302`, `304 Not Modified`), `4xx` client error (`400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `429 Too Many Requests`), and `5xx` server failure.
+The first digit of the **status code** says who owns the result: `2xx` success (`200`, `201`, `204`), `3xx` redirect or cache validation (`301`, `304 Not Modified`), `4xx` client error (`400`, `401`, `403`, `404`, `429`), `5xx` server failure.
 
 <Net07StatusCodes />
 
-Interviews pair `502`, `503`, and `504` along a `Client -> Proxy -> Upstream` path:
+Our API sits behind a proxy (`Client -> Proxy -> Upstream`), so three codes matter:
 
-- **`502 Bad Gateway`:** Proxy reached the upstream, which crashed, closed early, or sent malformed HTTP.
-- **`503 Service Unavailable`:** Server is overloaded, out of workers, or in maintenance (often sends `Retry-After`).
-- **`504 Gateway Timeout`:** Upstream accepted the request but failed to reply before the proxy's read timeout expired.
+- **`502 Bad Gateway`:** the upstream crashed, closed early, or sent bad HTTP.
+- **`503 Service Unavailable`:** overload or maintenance (often with `Retry-After`).
+- **`504 Gateway Timeout`:** the upstream did not reply before the proxy's read timeout.
 
-**The trap:** Retrying `4xx` errors or confusing `401` with `403`. `401 Unauthorized` means missing or invalid credentials; `403 Forbidden` means the server knows who you are, and you lack permission.
+**The core idea:** read the first digit to know who must fix it, then the full code for how.
+
+- **Do not retry `4xx`.**
+- **`401` vs `403`.** `401` is missing or invalid credentials; `403` is known you without permission.
 
 > **Say it in an interview:** `4xx` is a client error, while `5xx` is a server failure: `502` means a broken upstream reply, `503` means overload or maintenance, and `504` means the upstream timed out.
 
 ## 4. Persistent connections and chunked transfer
 
-Opening a new TCP connection per asset wastes round trips and burns ephemeral ports. HTTP/1.1 (RFC 9112) uses **persistent connections by default** (`Connection: keep-alive`): the client reuses the same TCP socket across sequential requests.
+The page needs 30 assets, not one order. A new TCP connection for each wastes round trips. HTTP/1.1 **keeps connections open by default** (`Connection: keep-alive`): the client reuses one socket for many requests.
 
 <Net07Persistent />
 
-Because the server no longer closes the socket after each response, the sender must frame every body with one of two headers:
+But the server no longer closes the socket after each response, so the receiver cannot wait for EOF. The sender must mark where each body ends:
 
-1. **`Content-Length: N`** when total bytes are known upfront. The receiver reads `N` bytes, then waits for the next response.
-2. **`Transfer-Encoding: chunked`** when streaming unknown-length output (like `example.com` above). Each chunk starts with its hex size plus `\r\n`, and `0\r\n\r\n` marks the end.
+1. **`Content-Length: N`** when the size is known. The receiver reads `N` bytes, then waits for the next response.
+2. **`Transfer-Encoding: chunked`** when it is unknown (like `example.com` above). Each chunk starts with its hex size; `0\r\n\r\n` marks the end.
 
-**The trap:** Sending both `Content-Length` and `Transfer-Encoding: chunked`, or omitting both on `keep-alive`. Disagreement between proxy and backend causes request smuggling; omitting both hangs the client waiting for EOF.
+**The core idea:** one socket carries many messages, so every body must say where it ends.
+
+- **Never both.** A proxy and backend that disagree let requests be smuggled.
+- **Never neither.** The client hangs waiting for EOF.
 
 > **Say it in an interview:** HTTP/1.1 reuses TCP sockets via `keep-alive`, so every body needs `Content-Length` or `Transfer-Encoding: chunked` to mark where one response ends.
 
 ## 5. Caching headers: Cache-Control and ETag
 
-The fastest request is the one never sent. `Cache-Control: max-age=60` lets browsers and proxies reuse a local copy for 60 seconds with zero network traffic, while `Cache-Control: no-store` forbids caching sensitive data anywhere.
+The fastest request is the one never sent. `Cache-Control: max-age=60` lets browsers and proxies reuse a local copy for 60 seconds. `no-store` forbids caching sensitive data.
 
 <Net07CacheFlow />
 
-After `max-age` expires, the copy is stale, not useless. If the server sent an **`ETag`** (e.g. `ETag: "v1a2"`), the client sends **`If-None-Match: "v1a2"`**. If unchanged, the server replies **`304 Not Modified`** with no body, refreshing the cache without re-sending bytes. (`Last-Modified` and `Age: 2` in the `curl` output above also track cache freshness.)
+After `max-age` the copy is stale, not useless. If the server sent an **`ETag`** (a version label, e.g. `ETag: "v1a2"`), the client sends **`If-None-Match: "v1a2"`**. If nothing changed, the server replies **`304 Not Modified`** with no body and the cache is refreshed.
 
-**The trap:** Confusing `no-cache` with `no-store`. `Cache-Control: no-cache` stores the response but requires server revalidation before use; `no-store` disables caching completely.
+**The core idea:** `max-age` skips the request; `ETag` makes the request cheap.
+
+- **`no-cache` is not `no-store`.** `no-cache` stores but must revalidate before use; `no-store` disables caching.
 
 > **Say it in an interview:** `Cache-Control: max-age` skips the network while fresh; after expiry, `ETag` plus `If-None-Match` returns `304 Not Modified` with an empty body.
 
 ## 6. CORS: Same-Origin Policy and preflight
 
-Browsers enforce the **Same-Origin Policy (SOP)**: JavaScript on `https://app.example.com` cannot read responses from `https://api.other.com` because the scheme, host, or port differs. **CORS** lets an API opt in via response headers.
+Last problem: the app is at `https://app.example.com`, the API at `https://api.other.com`. The browser enforces the **Same-Origin Policy (SOP)**: JavaScript cannot read a response from another origin (different scheme, host or port). **CORS** lets the API opt in with headers.
 
 <Net07CorsPreflight />
 
-For simple requests (`GET`, `HEAD`, or form `POST` with no custom headers), the browser sends `Origin` and checks `Access-Control-Allow-Origin`. For **non-simple requests**—like `POST` with `Content-Type: application/json`, `PUT`/`DELETE`, or custom headers (`Authorization`, `X-Api-Key`)—the browser first sends an **`OPTIONS` preflight** with `Access-Control-Request-Method` and `Access-Control-Request-Headers`. Only if the server allows the origin, method, and headers does the browser send the real request.
+- **Simple request** (`GET`, `HEAD`, or a form `POST`): the browser sends `Origin` and checks `Access-Control-Allow-Origin` in the reply.
+- **Non-simple request** (`application/json`, `PUT`/`DELETE`, or headers like `Authorization`): the browser first sends an **`OPTIONS` preflight** with `Access-Control-Request-Method` and `Access-Control-Request-Headers`. The real request goes out only if the server allows it.
 
-**The trap:** Testing with `curl` and wondering why the browser fails, or returning `Access-Control-Allow-Origin: *` with `Access-Control-Allow-Credentials: true`. `curl` ignores CORS; only browsers enforce it, and browsers reject `*` when credentials are allowed.
+**The core idea:** the browser, not the server, blocks the read; a preflight asks permission before a risky request.
+
+- **`curl` ignores CORS.** What works in `curl` can fail in the browser.
+- **`*` plus credentials fails:** `Access-Control-Allow-Credentials: true` needs a named origin.
 
 > **Say it in an interview:** Browsers enforce CORS, not `curl`; `application/json` or custom headers trigger an `OPTIONS` preflight before the real request.
 
 ## Remember this
 
-1. HTTP/1.1 messages are plain text over TCP: start line, headers (`Host` required), blank line (`\r\n`), and optional body.
-2. `GET` is safe (read-only); `PUT` and `DELETE` are safe to repeat; `POST` is neither and must not be blindly retried.
-3. `4xx` is a client error (`401` unauthenticated vs `403` unauthorized); `502` is a broken upstream reply, `503` is overload/maintenance, `504` is an upstream timeout.
-4. `Connection: keep-alive` reuses TCP sockets, requiring `Content-Length` or `Transfer-Encoding: chunked` (`0\r\n\r\n`) to frame bodies.
-5. `Cache-Control: max-age` serves fresh local copies; `no-store` forbids caching; `ETag` + `If-None-Match` enables `304 Not Modified`.
-6. Only browsers enforce CORS; `Content-Type: application/json` or custom headers trigger an `OPTIONS` preflight.
+1. HTTP/1.1 is plain text over TCP: start line, headers (`Host` required), blank line, optional body.
+2. `GET` is safe; `PUT` and `DELETE` are safe to repeat; `POST` is neither, so do not blindly retry it.
+3. `4xx` is the client (`401` no credentials, `403` no permission); `502` bad upstream reply, `503` overload, `504` upstream timeout.
+4. `keep-alive` reuses sockets, so bodies need `Content-Length` or `chunked` (`0\r\n\r\n`).
+5. `max-age` skips the network; `no-store` forbids caching; `ETag` + `If-None-Match` gives `304`.
+6. Only browsers enforce CORS; JSON or custom headers trigger an `OPTIONS` preflight.
 
 ## Asked in interviews
 
 <InterviewQ q="What is the difference between 502 Bad Gateway, 503 Service Unavailable, and 504 Gateway Timeout?">
-- `502 Bad Gateway`: proxy reached the upstream, but it crashed, closed early, or sent invalid HTTP.
-- `503 Service Unavailable`: server or proxy is overloaded, out of workers, or in maintenance (often returns `Retry-After`).
-- `504 Gateway Timeout`: upstream accepted the request but failed to reply before the proxy's read timeout.
+- `502`: the upstream crashed, closed early, or sent invalid HTTP.
+- `503`: overload or maintenance (often `Retry-After`).
+- `504`: the upstream did not reply before the proxy's read timeout.
 </InterviewQ>
 
 <InterviewQ q="Why does HTTP/1.1 need Content-Length or Transfer-Encoding: chunked with keep-alive?">
-- TCP is a raw byte stream with no built-in message boundaries.
-- With `keep-alive`, the server keeps the socket open instead of closing it to signal EOF.
-- `Content-Length` declares exact bytes upfront; `chunked` prefixes hex sizes and ends with `0\r\n\r\n`.
+- TCP has no message boundaries.
+- With `keep-alive`, the server does not close the socket to signal EOF.
+- `Content-Length` declares the bytes; `chunked` prefixes hex sizes and ends with `0\r\n\r\n`.
 </InterviewQ>
 
 <InterviewQ q="Which HTTP methods are safe to repeat on a timeout, and why is POST different?">
-- `GET`, `PUT`, and `DELETE` leave the server in the same final state when repeated.
-- `POST` creates new resources or side effects each time, risking duplicates on retry.
-- `PATCH` depends on the payload: setting a value is safe to repeat; incrementing is not.
+- `GET`, `PUT` and `DELETE` end in the same state when repeated.
+- `POST` creates something new each time, so a retry can duplicate.
+- `PATCH` depends: setting a value is safe to repeat; incrementing is not.
 </InterviewQ>
 
 <InterviewQ q="How do Cache-Control and ETag work together to save bandwidth?">
-- While `Cache-Control: max-age=N` is fresh, the browser skips the network completely.
-- After expiry, the browser sends `If-None-Match: "<etag>"` to revalidate.
-- If unchanged, the server replies `304 Not Modified` with no body.
+- While `max-age` is fresh, the browser skips the network.
+- After expiry it sends `If-None-Match: "<etag>"`.
+- If unchanged, the server replies `304` with no body.
 </InterviewQ>
 
 <InterviewQ q="Why does a browser send OPTIONS before a cross-origin JSON POST, while curl does not?">
-- CORS is enforced by browsers under SOP; `curl` and backend clients ignore it.
-- `Content-Type: application/json` is non-simple, triggering an `OPTIONS` preflight.
-- The browser sends the `POST` only if preflight headers allow the origin, method, and headers.
+- Browsers enforce CORS under SOP; `curl` ignores it.
+- `application/json` is non-simple, so it triggers an `OPTIONS` preflight.
+- The `POST` goes out only if the preflight allows it.
 </InterviewQ>
 
 </En>
 
 <Vi>
 
-TCP cho một dòng byte tin cậy và đúng thứ tự, nhưng không biết bản tin kết thúc ở đâu. HTTP/1.1 (RFC 9112) nằm trên TCP, biến dòng byte đó thành các request và response có cấu trúc.
+Một **web app** trong trình duyệt cần tải đơn hàng 42 từ một server **API**, đi qua một proxy. TCP chỉ chuyển byte, nên ta dựng cuộc trò chuyện lên trên, mỗi lần giải một vấn đề.
+
+| Ý tưởng | Vấn đề nó giải |
+|---|---|
+| **Request và response** | Làm sao hai bên đọc cùng một bản tin? |
+| **Method** | Sau timeout thì được retry cái gì? |
+| **Mã trạng thái** | Ai hỏng, và hỏng kiểu gì? |
+| **Kết nối giữ lâu** | Làm sao dùng lại socket mà vẫn biết body kết thúc ở đâu? |
+| **Caching** | Làm sao bỏ qua request? |
+| **CORS** | Vì sao trình duyệt chặn lệnh mà `curl` cho qua? |
 
 ## 1. Request và response trên TCP
 
-Mỗi bản tin HTTP/1.1 là văn bản thuần gồm bốn phần: **dòng đầu**, **header**, một **dòng trống** (`\r\n`), và **body** tùy chọn. Request mở đầu bằng method, đường dẫn và phiên bản (`GET /orders/42 HTTP/1.1`); response mở đầu bằng phiên bản, mã trạng thái và mô tả (`HTTP/1.1 200 OK`).
+TCP đưa một dòng byte không có ranh giới bản tin. HTTP/1.1 (RFC 9112) thêm một định dạng văn bản thuần. Mỗi bản tin có **dòng đầu**, **header**, một **dòng trống** (`\r\n`) và **body** tùy chọn. Request mở đầu bằng method, đường dẫn và phiên bản (`GET /orders/42 HTTP/1.1`); response mở đầu bằng phiên bản và **mã trạng thái** (`HTTP/1.1 200 OK`).
 
 <Net07Anatomy />
 
-Header là cặp `Tên: Giá trị` ngăn bởi `\r\n`, và HTTP/1.1 bắt buộc có `Host` để một IP phục vụ nhiều tên miền. Dòng trống (`\r\n\r\n` sau header cuối) báo cho bộ đọc biết chỗ kết thúc header để bắt đầu đọc body. Lệnh `curl -si http://example.com/` cho thấy header thật trên dây:
+Header là các dòng `Tên: Giá trị`; dòng trống báo cho bộ đọc biết body bắt đầu. `Host` là bắt buộc. Một response thật trên dây:
 
 <TerminalOutput command="curl -si http://example.com/" label="HTTP/1.1 · example.com" caption="Header HTTP/1.1 thật trên dây, theo sau là dòng trống và body HTML.">
 ```text
@@ -191,116 +228,134 @@ Allow: GET, HEAD
 ```
 </TerminalOutput>
 
-**Cái bẫy:** Nghĩ tên header phân biệt hoa thường hoặc bỏ qua `Host`. Tên header không phân biệt hoa thường (`content-type` giống `Content-Type`), còn thiếu `Host` sẽ nhận `400 Bad Request` theo RFC 9112.
+**Ý chính:** HTTP/1.1 là văn bản thuần trên TCP: dòng đầu, header, dòng trống, body.
+
+- **`Host` là bắt buộc.** Thiếu thì nhận `400 Bad Request`.
 
 > **Điểm cần nhớ khi phỏng vấn:** HTTP/1.1 frames messages over TCP using a start line, key-value headers, a blank line (`\r\n`), and an optional body.
 
 ## 2. Các HTTP method: chỉ đọc hay gửi lại an toàn
 
-RFC 9110 chia method theo hai câu hỏi: request có đổi dữ liệu server không, và chuyện gì xảy ra nếu retry sau timeout? Method **safe** (`GET`, `HEAD`, `OPTIONS`) chỉ đọc. Method **gửi lại an toàn** (`GET`, `PUT`, `DELETE`) giữ nguyên trạng thái cuối của server dù chạy một hay nhiều lần.
+`POST /orders` bị timeout. Đơn đã tạo chưa? Retry có thể tạo đơn hai lần. **Method** trả lời bằng hai tính chất. Method **safe** (`GET`, `HEAD`, `OPTIONS`) chỉ đọc. Method **gửi lại an toàn** (`GET`, `PUT`, `DELETE`) cho cùng trạng thái server dù gọi một hay năm lần.
 
 <Net07Methods />
 
-`POST` không safe cũng không an toàn khi gửi lại: retry `POST /orders` dễ tạo đơn trùng. `PUT` thay toàn bộ tài nguyên tại `/users/42`, nên lặp lại vẫn cho cùng kết quả cuối. `DELETE /users/42` giữ người dùng ở trạng thái đã xóa kể cả khi lần hai trả `404`. `PATCH` tùy vào payload: gán `{"email": "a@b.com"}` thì an toàn khi lặp lại, còn `{"balance_delta": -10}` thì không.
+- **`POST`** không thuộc loại nào: retry `POST /orders` có thể tạo đơn trùng.
+- **`PUT`** và **`DELETE`** lặp lại vẫn ra cùng trạng thái, kể cả khi retry `DELETE` trả `404`.
+- **`PATCH`** tùy: `{"email": "a@b.com"}` lặp lại an toàn, `{"balance_delta": -10}` thì không.
 
-**Cái bẫy:** Dùng `GET` cho thao tác đổi dữ liệu như `/logout` hay `/delete?id=5`. Trình duyệt và bộ tải trước link mặc định `GET` chỉ đọc nên có thể tự chạy ngầm.
+**Ý chính:** method cho client (và proxy) biết retry có thể gây hại hay không.
+
+- **`GET` không được đổi dữ liệu.** Bộ tải trước có thể tự gọi `/logout`.
 
 > **Điểm cần nhớ khi phỏng vấn:** `GET` is read-only (safe), `PUT` and `DELETE` are safe to repeat because the final server state stays identical, and `POST` is unsafe to blindly retry.
 
 ## 3. Mã trạng thái: 2xx, 3xx, 4xx và 5xx
 
-Chữ số đầu chỉ rõ bên chịu lỗi: `2xx` thành công (`200`, `201`, `204`), `3xx` chuyển hướng hoặc xác nhận cache (`301`/`302`, `304`), `4xx` lỗi client (`400`, `401`, `403`, `404`, `429`), và `5xx` lỗi phía server.
+Chữ số đầu của **mã trạng thái** cho biết ai chịu trách nhiệm: `2xx` thành công (`200`, `201`, `204`), `3xx` chuyển hướng hoặc xác nhận cache (`301`, `304 Not Modified`), `4xx` lỗi client (`400`, `401`, `403`, `404`, `429`), `5xx` lỗi server.
 
 <Net07StatusCodes />
 
-Phỏng vấn hay hỏi bộ ba `502`, `503`, `504` trên đường `Client -> Proxy -> Upstream`:
+API của ta nằm sau proxy (`Client -> Proxy -> Upstream`), nên ba mã này quan trọng:
 
-- **`502 Bad Gateway`:** Proxy chạm được upstream, nhưng upstream sập, đóng socket sớm hoặc trả HTTP lỗi.
-- **`503 Service Unavailable`:** Server quá tải, hết worker hoặc bảo trì (thường kèm `Retry-After`).
-- **`504 Gateway Timeout`:** Upstream nhận request nhưng xử lý quá lâu vượt read timeout của proxy.
+- **`502 Bad Gateway`:** upstream sập, đóng sớm hoặc trả HTTP lỗi.
+- **`503 Service Unavailable`:** quá tải hoặc bảo trì (thường kèm `Retry-After`).
+- **`504 Gateway Timeout`:** upstream không trả lời kịp trước read timeout của proxy.
 
-**Cái bẫy:** Retry lỗi `4xx` hoặc nhầm `401` với `403`. `401 Unauthorized` là thiếu hoặc sai thông tin đăng nhập; `403 Forbidden` là đã biết danh tính nhưng không đủ quyền.
+**Ý chính:** nhìn chữ số đầu để biết ai phải sửa, rồi nhìn cả mã để biết lỗi kiểu gì.
+
+- **Đừng retry `4xx`.**
+- **`401` và `403`.** `401` là thiếu hoặc sai đăng nhập; `403` là biết bạn nhưng không đủ quyền.
 
 > **Điểm cần nhớ khi phỏng vấn:** `4xx` is a client error, while `5xx` is a server failure: `502` means a broken upstream reply, `503` means overload or maintenance, and `504` means the upstream timed out.
 
 ## 4. Kết nối giữ lâu và chunked transfer
 
-Mở TCP mới cho từng tài nguyên tốn vòng bắt tay và đốt cạn cổng tạm. HTTP/1.1 (RFC 9112) giữ kết nối mặc định (`Connection: keep-alive`): client dùng lại cùng socket TCP cho nhiều request nối tiếp.
+Trang cần 30 tài nguyên, không chỉ một đơn hàng. Mở TCP mới cho từng cái tốn nhiều vòng bắt tay. HTTP/1.1 **giữ kết nối mặc định** (`Connection: keep-alive`): client dùng lại một socket cho nhiều request.
 
 <Net07Persistent />
 
-Vì server không đóng socket sau mỗi response, bên gửi phải đánh dấu ranh giới body bằng một trong hai header:
+Nhưng server không đóng socket sau mỗi response, nên bên nhận không thể chờ EOF. Bên gửi phải đánh dấu body kết thúc ở đâu:
 
-1. **`Content-Length: N`** khi biết trước tổng số byte. Bên nhận đếm đủ `N` byte rồi chờ response kế tiếp.
-2. **`Transfer-Encoding: chunked`** khi stream dữ liệu chưa rõ tổng cỡ (như `example.com` ở trên). Mỗi mảnh mở đầu bằng độ dài hex kèm `\r\n`, kết thúc bằng `0\r\n\r\n`.
+1. **`Content-Length: N`** khi biết kích thước. Bên nhận đọc đủ `N` byte rồi chờ response kế tiếp.
+2. **`Transfer-Encoding: chunked`** khi chưa biết (như `example.com` ở trên). Mỗi mảnh mở đầu bằng độ dài hex; `0\r\n\r\n` là kết thúc.
 
-**Cái bẫy:** Gửi cả `Content-Length` lẫn `Transfer-Encoding: chunked`, hoặc thiếu cả hai trên `keep-alive`. Proxy và backend bất đồng gây request smuggling; thiếu cả hai làm client treo chờ EOF.
+**Ý chính:** một socket chở nhiều bản tin, nên mỗi body phải tự nói nó kết thúc ở đâu.
+
+- **Đừng gửi cả hai.** Proxy và backend hiểu khác nhau sẽ cho phép smuggle request.
+- **Đừng thiếu cả hai.** Client treo chờ EOF.
 
 > **Điểm cần nhớ khi phỏng vấn:** HTTP/1.1 reuses TCP sockets via `keep-alive`, so every body needs `Content-Length` or `Transfer-Encoding: chunked` to mark where one response ends.
 
 ## 5. Header caching: Cache-Control và ETag
 
-Request nhanh nhất là request không cần gửi. `Cache-Control: max-age=60` cho phép dùng bản lưu cục bộ 60 giây không qua mạng, còn `Cache-Control: no-store` cấm lưu dữ liệu nhạy cảm ở bất kỳ đâu.
+Request nhanh nhất là request không gửi. `Cache-Control: max-age=60` cho trình duyệt và proxy dùng bản lưu 60 giây. `no-store` cấm lưu dữ liệu nhạy cảm.
 
 <Net07CacheFlow />
 
-Khi hết `max-age`, bản cache cũ đi nhưng vẫn dùng để kiểm tra lại. Nếu server trả **`ETag`** (ví dụ `ETag: "v1a2"`), client gửi **`If-None-Match: "v1a2"`**. Nếu chưa đổi, server trả **`304 Not Modified`** không body, gia hạn cache mà không tốn băng thông. (`Last-Modified` và `Age: 2` trong kết quả `curl` cũng dùng để tính tuổi cache.)
+Hết `max-age`, bản lưu cũ đi nhưng chưa vô dụng. Nếu server trả **`ETag`** (nhãn phiên bản, ví dụ `ETag: "v1a2"`), client gửi **`If-None-Match: "v1a2"`**. Nếu chưa đổi, server trả **`304 Not Modified`** không body và cache được gia hạn.
 
-**Cái bẫy:** Nhầm `no-cache` với `no-store`. `Cache-Control: no-cache` vẫn lưu bản cache nhưng buộc hỏi lại server trước khi dùng; `no-store` mới tắt cache hoàn toàn.
+**Ý chính:** `max-age` bỏ qua request; `ETag` làm request rẻ đi.
+
+- **`no-cache` khác `no-store`.** `no-cache` vẫn lưu nhưng phải hỏi lại trước khi dùng; `no-store` tắt cache.
 
 > **Điểm cần nhớ khi phỏng vấn:** `Cache-Control: max-age` skips the network while fresh; after expiry, `ETag` plus `If-None-Match` returns `304 Not Modified` with an empty body.
 
 ## 6. CORS: Same-Origin Policy và preflight
 
-Trình duyệt áp dụng **Same-Origin Policy (SOP)**: JavaScript ở `https://app.example.com` không được đọc response từ `https://api.other.com` vì khác scheme, host hoặc port. **CORS** cho phép API mở quyền qua header.
+Vấn đề cuối: app ở `https://app.example.com`, API ở `https://api.other.com`. Trình duyệt áp dụng **Same-Origin Policy (SOP)**: JavaScript không được đọc response từ origin khác (khác scheme, host hoặc port). **CORS** cho API mở quyền bằng header.
 
 <Net07CorsPreflight />
 
-Với request đơn giản (`GET`, `HEAD`, hoặc `POST` form không header tự đặt), trình duyệt gửi `Origin` và kiểm tra `Access-Control-Allow-Origin`. Với **request không đơn giản**—như `POST` kèm `Content-Type: application/json`, `PUT`/`DELETE`, hoặc header như `Authorization`, `X-Api-Key`—trình duyệt gửi trước **`OPTIONS` preflight** hỏi `Access-Control-Request-Method` và `Access-Control-Request-Headers`. Chỉ khi server cho phép đủ origin, method và header, trình duyệt mới gửi request thật.
+- **Request đơn giản** (`GET`, `HEAD`, hoặc `POST` form): trình duyệt gửi `Origin` và kiểm tra `Access-Control-Allow-Origin` trong phản hồi.
+- **Request không đơn giản** (`application/json`, `PUT`/`DELETE`, hoặc header như `Authorization`): trình duyệt gửi trước một **`OPTIONS` preflight** kèm `Access-Control-Request-Method` và `Access-Control-Request-Headers`. Request thật chỉ đi khi server cho phép.
 
-**Cái bẫy:** Test bằng `curl` thấy chạy rồi thắc mắc sao trình duyệt lỗi, hoặc trả `Access-Control-Allow-Origin: *` cùng `Access-Control-Allow-Credentials: true`. `curl` bỏ qua CORS; chỉ trình duyệt kiểm tra, và trình duyệt từ chối `*` khi cho phép credentials.
+**Ý chính:** chính trình duyệt, không phải server, chặn việc đọc; preflight là xin phép trước khi gửi request rủi ro.
+
+- **`curl` bỏ qua CORS.** Chạy được trong `curl` vẫn có thể lỗi trong trình duyệt.
+- **`*` cộng credentials thì hỏng:** `Access-Control-Allow-Credentials: true` cần origin cụ thể.
 
 > **Điểm cần nhớ khi phỏng vấn:** Browsers enforce CORS, not `curl`; `application/json` or custom headers trigger an `OPTIONS` preflight before the real request.
 
 ## Cần nhớ
 
-1. Bản tin HTTP/1.1 là văn bản thuần trên TCP: dòng đầu, header (bắt buộc `Host`), dòng trống (`\r\n`) và body tùy chọn.
-2. `GET` chỉ đọc (safe); `PUT` và `DELETE` gửi lại an toàn; `POST` không an toàn khi tự ý retry.
-3. `4xx` là lỗi client (`401` chưa xác thực vs `403` không đủ quyền); `502` là upstream trả hỏng, `503` quá tải/bảo trì, `504` upstream timeout.
-4. `Connection: keep-alive` dùng lại socket TCP, bắt buộc có `Content-Length` hoặc `Transfer-Encoding: chunked` (`0\r\n\r\n`).
-5. `Cache-Control: max-age` dùng bản lưu không gọi mạng; `no-store` cấm lưu cache; `ETag` + `If-None-Match` trả `304 Not Modified`.
-6. Chỉ trình duyệt kiểm tra CORS; `Content-Type: application/json` hoặc header tự đặt kích hoạt `OPTIONS` preflight.
+1. HTTP/1.1 là văn bản thuần trên TCP: dòng đầu, header (bắt buộc `Host`), dòng trống, body tùy chọn.
+2. `GET` safe; `PUT` và `DELETE` gửi lại an toàn; `POST` không, nên đừng tự ý retry.
+3. `4xx` là lỗi client (`401` thiếu đăng nhập, `403` thiếu quyền); `502` upstream trả hỏng, `503` quá tải, `504` upstream timeout.
+4. `keep-alive` dùng lại socket, nên body cần `Content-Length` hoặc `chunked` (`0\r\n\r\n`).
+5. `max-age` bỏ qua mạng; `no-store` cấm lưu; `ETag` + `If-None-Match` cho `304`.
+6. Chỉ trình duyệt kiểm tra CORS; JSON hoặc header tự đặt kích hoạt `OPTIONS` preflight.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="502 Bad Gateway, 503 Service Unavailable và 504 Gateway Timeout khác nhau ở điểm nào?">
-- `502 Bad Gateway`: proxy chạm được upstream, nhưng upstream sập, đóng sớm hoặc trả HTTP lỗi.
-- `503 Service Unavailable`: server hoặc proxy quá tải, hết worker hoặc bảo trì (thường kèm `Retry-After`).
-- `504 Gateway Timeout`: upstream nhận request nhưng không kịp trả lời trước read timeout của proxy.
+- `502`: upstream sập, đóng sớm hoặc trả HTTP lỗi.
+- `503`: quá tải hoặc bảo trì (thường kèm `Retry-After`).
+- `504`: upstream không trả lời kịp trước read timeout của proxy.
 </InterviewQ>
 
 <InterviewQ q="Vì sao HTTP/1.1 cần Content-Length hoặc Transfer-Encoding: chunked khi bật keep-alive?">
-- TCP là dòng byte thô, không có ranh giới bản tin sẵn.
-- Với `keep-alive`, server giữ socket mở thay vì đóng kết nối để báo EOF.
-- `Content-Length` báo trước đúng số byte; `chunked` ghi độ dài hex trước mỗi mảnh và kết thúc bằng `0\r\n\r\n`.
+- TCP không có ranh giới bản tin.
+- Với `keep-alive`, server không đóng socket để báo EOF.
+- `Content-Length` báo số byte; `chunked` ghi độ dài hex trước mỗi mảnh và kết thúc bằng `0\r\n\r\n`.
 </InterviewQ>
 
 <InterviewQ q="Những HTTP method nào an toàn khi retry lúc timeout, và vì sao POST khác biệt?">
-- `GET`, `PUT` và `DELETE` giữ nguyên trạng thái cuối của server khi lặp lại.
-- `POST` tạo tài nguyên hoặc tác vụ mới mỗi lần gọi, dễ tạo trùng nếu retry.
-- `PATCH` tùy payload: gán giá trị thì an toàn khi lặp lại; cộng dồn thì không.
+- `GET`, `PUT` và `DELETE` lặp lại vẫn ra cùng trạng thái.
+- `POST` tạo thứ mới mỗi lần, nên retry có thể tạo trùng.
+- `PATCH` tùy: gán giá trị thì lặp lại an toàn; cộng dồn thì không.
 </InterviewQ>
 
 <InterviewQ q="Cache-Control và ETag phối hợp với nhau như thế nào để tiết kiệm băng thông?">
-- Khi `Cache-Control: max-age=N` còn hạn, trình duyệt bỏ qua mạng hoàn toàn.
-- Khi hết hạn, trình duyệt gửi `If-None-Match: "<etag>"` để kiểm tra lại.
-- Nếu chưa đổi, server trả `304 Not Modified` không có body.
+- Khi `max-age` còn hạn, trình duyệt bỏ qua mạng.
+- Hết hạn thì gửi `If-None-Match: "<etag>"`.
+- Nếu chưa đổi, server trả `304` không body.
 </InterviewQ>
 
 <InterviewQ q="Vì sao trình duyệt gửi OPTIONS trước lệnh POST JSON khác origin, còn curl thì không?">
-- CORS do trình duyệt kiểm tra theo SOP; `curl` và backend client bỏ qua.
-- `Content-Type: application/json` không đơn giản, kích hoạt `OPTIONS` preflight.
-- Trình duyệt chỉ gửi `POST` thật nếu preflight cho phép origin, method và header.
+- Trình duyệt kiểm tra CORS theo SOP; `curl` bỏ qua.
+- `application/json` không đơn giản, nên kích hoạt `OPTIONS` preflight.
+- `POST` thật chỉ đi nếu preflight cho phép.
 </InterviewQ>
 
 </Vi>

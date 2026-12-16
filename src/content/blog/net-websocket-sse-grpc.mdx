@@ -29,33 +29,46 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-Every protocol so far has one shape: the client asks, the server answers. This post climbs from the cost of keeping that shape — polling — to connections that stay open so the server speaks first, then to what breaks when every user holds one.
+A small **chat page** needs news from the server the moment it happens. We start with the obvious fix and replace it each time it hurts.
+
+| Idea | The problem it solves |
+|---|---|
+| **Polling** | How does a page learn something changed? |
+| **WebSocket** | How can both sides talk whenever they want? |
+| **SSE** | What if only the server needs to talk? |
+| **gRPC streaming** | How do two backend services stream to each other? |
+| **Fan-out** | What does one connection per user cost? |
+| **Idle timeout** | Why do quiet connections die behind a proxy? |
 
 ## 1. Beyond request/response: what polling costs
 
-HTTP (post 7) is a question-answer protocol: the server cannot speak until asked. To learn that anything changed, the client must ask again on a timer: **polling**. Assume a 1 s interval on a 100 ms path: every second costs a round trip for the chance of news, and an event just after a poll waits nearly a second. At scale, 10,000 clients polling once a second is 10,000 requests per second — nearly all empty.
+HTTP (post 7) is question and answer: the server cannot speak until asked. So the chat page asks again on a timer. This is **polling**. At a 1 s interval on a 100 ms path, a message that arrives just after a poll waits almost a second. With 10,000 pages polling, that is 10,000 requests per second, nearly all empty.
 
 <Net11Polling />
 
-**The trap:** Tightening the loop. Polling twice as fast doubles the requests without making the data instant — empty responses are pure overhead, freshness still capped by the interval.
+**The core idea:** polling asks on a timer, so freshness is capped by the interval and empty answers are pure load.
 
-> **Say it in an interview:** Polling asks on a timer — every empty response is wasted load and news waits one interval; the alternative is a connection where the server speaks first.
+- **Polling faster.** Twice as fast means twice the requests, and the data is still not instant.
+
+> **Say it in an interview:** Polling asks on a timer: empty responses are wasted load and news waits one interval; the fix is a connection where the server speaks first.
 
 ## 2. WebSocket: upgrading one HTTP connection
 
-Instead of asking over and over, the client can ask once to change the rules. A **WebSocket** (RFC 6455) starts as an ordinary HTTP request: a `GET /chat` carrying `Upgrade: websocket`, `Connection: Upgrade` and a `Sec-WebSocket-Key`. The server does not answer `200` — it answers **`101 Switching Protocols`** with a `Sec-WebSocket-Accept` derived from the key. From that byte on, the connection stops being HTTP: either side sends length-framed **text or binary frames** with no request in between. Still the same TCP connection — over TLS (post 8), one tunnel changing meaning halfway.
+The chat page now also sends messages, so both sides must talk at any moment. Instead of asking over and over, the page asks once to change the rules. A **WebSocket** (RFC 6455) starts as an ordinary `GET /chat` with `Upgrade: websocket`, `Connection: Upgrade` and a `Sec-WebSocket-Key`. The server answers **`101 Switching Protocols`** with a `Sec-WebSocket-Accept` made from the key, not `200`. From that byte the connection is no longer HTTP: either side sends length-framed **text or binary frames** with no request in between. It is still the same TCP connection, over TLS (post 8).
 
 <Net11Upgrade />
 
-**The trap:** Believing the upgrade bought a new transport. Underneath is one TCP connection (post 4) with one ordered byte stream, and after the `101` nothing keeps it alive — heartbeats and reconnecting are the app's job.
+**The core idea:** a WebSocket is one HTTP request that turns the connection into a two-way frame channel.
 
-> **Say it in an interview:** A WebSocket is an HTTP GET with Upgrade headers that becomes a full-duplex frame protocol after the 101 — one TCP connection, both directions, liveness now the application's.
+- **Expecting it to stay alive.** Underneath is one TCP connection (post 4); after the `101` heartbeats and reconnecting are the app's job.
+
+> **Say it in an interview:** A WebSocket is an HTTP GET with Upgrade headers that becomes a two-way frame protocol after the 101; liveness is the app's.
 
 ## 3. SSE: server-to-client over plain HTTP
 
-Half the "server speaks first" cases need one direction only — and one direction needs no upgrade. **Server-Sent Events (SSE)** keep plain HTTP and never end the response: the server answers `Content-Type: text/event-stream`, then writes events forever — an `event:` name, an `id:` to resume from, a `data:` payload, a blank line between events (MDN). The Wikimedia recent-changes feed is a public SSE stream — real run, 2026-12-15:
+The page also shows a notification feed, and there only the server talks. One direction needs no upgrade. **Server-Sent Events (SSE)** keep plain HTTP and never end the response: the server answers `Content-Type: text/event-stream`, then writes events forever. Each has an `event:` name, an `id:`, a `data:` payload and a blank line after it (MDN). The Wikimedia recent-changes feed is a public SSE stream, real run 2026-12-15:
 
-<TerminalOutput command="curl -N https://stream.wikimedia.org/v2/stream/recentchange --max-time 4" label="zsh · curl -N · Wikimedia EventStreams" caption="Real output from 2026-12-15: a comment line (:ok), then one event — the event name, an id the browser stores, and the JSON payload, separated by a blank line.">
+<TerminalOutput command="curl -N https://stream.wikimedia.org/v2/stream/recentchange --max-time 4" label="zsh · curl -N · Wikimedia EventStreams" caption="Real output from 2026-12-15: a comment line (:ok), then one event: the event name, an id the browser stores, and the JSON payload, separated by a blank line.">
 ```text
 :ok
 
@@ -65,116 +78,138 @@ data: {"$schema":"/mediawiki/recentchange/1.0.0","meta":{"uri":"https://www.wiki
 ```
 </TerminalOutput>
 
-The browser's `EventSource` handles failure itself: on a drop it reconnects and sends `Last-Event-ID`, so the server replays everything after the last event seen — no second protocol.
+The browser's `EventSource` handles failure itself: on a drop it reconnects and sends `Last-Event-ID`, so the server replays what came after the last event seen.
 
 <Net11Sse />
 
-**The trap:** Treating "never ends" as free. Each SSE client pins one connection and one held response for the page's life — it inherits every section 6 problem, and client-to-server traffic needs a separate request.
+**The core idea:** SSE is one never-ending HTTP response, one direction, with reconnect built into the browser.
 
-> **Say it in an interview:** SSE is one long text/event-stream response — server-to-client only, over plain HTTP, the browser reconnects and resumes from Last-Event-ID itself.
+- **Treating "never ends" as free.** Each client pins one connection for the life of the page (section 6 applies).
+- **Sending data upstream.** That needs a separate request.
+
+> **Say it in an interview:** SSE is one long text/event-stream response, server-to-client only; the browser reconnects and resumes from Last-Event-ID itself.
 
 ## 4. gRPC: streaming calls on HTTP/2
 
-Between one-shot request/response and an hours-long session sits a third shape: a call that streams. HTTP/2 (post 9) already multiplexes many streams over one connection; **gRPC** rides that. Each call is one HTTP/2 stream, and besides **unary** — one request, one response — there are three streaming shapes: **server-streaming** (one request, many responses: watch this key), **client-streaming** (many requests, one response: upload this batch) and **bidirectional** (both sides stream in one call).
+Behind the page, the chat service must watch a key in another service. HTTP/2 (post 9) already multiplexes many streams over one connection, and **gRPC** rides that: each call is one HTTP/2 stream. Besides **unary** (one request, one response) there are **server-streaming** (one request, many responses: watch this key), **client-streaming** (many requests, one response: upload this batch) and **bidirectional** (both stream in one call).
 
 <Net11Grpc />
 
-**The trap:** Stretching a call into a session. A gRPC stream lives and dies with its call: if the connection drops nobody reconnects it — the app rebuilds the call, unlike SSE's built-in `EventSource` reconnect.
+**The core idea:** gRPC maps each call to an HTTP/2 stream, so streaming calls share one connection.
 
-> **Say it in an interview:** gRPC maps each call to one HTTP/2 stream — unary, server-streaming, client-streaming or bidirectional — streaming calls share one connection through HTTP/2's multiplexing.
+- **Stretching a call into a session.** A stream lives and dies with its call. If the connection drops, the app rebuilds the call; nothing reconnects it like `EventSource`.
+
+> **Say it in an interview:** gRPC maps each call to one HTTP/2 stream (unary, server-, client-streaming or bidirectional); calls share one connection.
 
 ## 5. Sessions at scale: one connection per user
 
-Whichever protocol you picked, the server now holds one live session per user. Discord's 2017 write-up: **5,000,000 concurrent users, every one on a WebSocket with a session process per connection**, one Erlang VM node holding up to **500,000 sessions**. An event to a large guild is one delivery per member session; at peak those publishes took **900 ms to 2.1 s** until Discord spread the fan-out across nodes. The 2023 Maxjourney run pushed one guild past **1,000,000 online users** — about **90% passive**, relays up to **15,000 sessions each**.
+The chat grows. Whatever protocol we chose, the server now holds one live session per user. Discord's 2017 write-up: **5,000,000 concurrent users, each on a WebSocket with a session process**, one Erlang VM node holding up to **500,000 sessions**. An event to a large guild is one delivery per member session. At peak those publishes took **900 ms to 2.1 s** until Discord spread the fan-out across nodes. The 2023 Maxjourney run pushed one guild past **1,000,000 online users**, about **90% passive**, with relays of up to **15,000 sessions each**.
 
 <Net11Fanout />
 
-**The trap:** Budgeting a broadcast as one event. One "user joined" in a million-member guild is a million deliveries — events times connected sessions, and even silent members cost their session.
+**The core idea:** one connection per user turns a broadcast into one delivery per session.
 
-> **Say it in an interview:** One connection per user turns a broadcast into per-session fan-out — Discord hit 5,000,000 concurrent WebSocket sessions and spread the work when large-guild publishes hit 900 ms–2.1 s at peak.
+- **Budgeting a broadcast as one event.** "User joined" in a million-member guild is a million deliveries, and silent members still cost a session.
+
+> **Say it in an interview:** One connection per user turns a broadcast into per-session fan-out; Discord spread it across nodes when publishes hit 900 ms-2.1 s.
 
 ## 6. Long-lived connections behind proxies and load balancers
 
-Production traffic crosses proxies and load balancers (post 10), and a connection that lives for hours meets them differently than a 100 ms request. nginx's `proxy_read_timeout` **defaults to 60 s**: a silent proxied connection is simply closed. A chat quiet for a minute dies silently. Two defenses: a **heartbeat** (a small frame or comment every 30 s, well under the timeout), and sticky routing (consistent hashing on the session ID, post 10) so a reconnect lands back on the session's node.
+In production connections cross proxies and load balancers (post 10). nginx's `proxy_read_timeout` **defaults to 60 s**, so a silent proxied connection is simply closed. A chat quiet for a minute dies without a sound. Two defenses: a **heartbeat** (a small frame or comment every 30 s, under the timeout), and sticky routing (consistent hashing on the session ID, post 10) so a reconnect lands on the session's node.
 
 <Net11IdleTimeout />
 
-**The trap:** Testing with no proxy in the path. Two developers never idle 60 s, so the timeout is invisible in dev — until a quiet production hour produces "random" disconnects exactly one idle timeout long, reconnecting onto a sessionless node.
+**The core idea:** a proxy closes any silent connection at its idle timeout, so the app must keep it talking.
 
-> **Say it in an interview:** Behind a proxy a long-lived connection dies at the idle timeout — nginx closes a silent proxied connection at its 60 s default — so heartbeats and sticky reconnect routing are the app's job.
+- **Testing without a proxy.** Two developers never idle 60 s, so the timeout only shows up as "random" production disconnects, and the reconnect lands on a node with no session.
+
+> **Say it in an interview:** Behind a proxy a silent connection dies at the idle timeout (nginx: 60 s), so heartbeats and sticky reconnect routing are the app's job.
 
 ## Remember this
 
-1. Polling pays a round trip per ask and caps freshness at the interval; a long-lived connection lets the server speak first.
-2. A WebSocket is an HTTP GET with Upgrade headers that becomes a bidirectional frame protocol after the 101; liveness is the application's.
-3. SSE is one unending `text/event-stream` response: server-to-client only, the browser reconnects and resumes from `Last-Event-ID`.
-4. gRPC rides HTTP/2: each call is a stream — unary, server-streaming, client-streaming or bidirectional, concurrent on one connection.
-5. One connection per user turns broadcasts into per-session fan-out — Discord held 5,000,000 concurrent sessions, 2023 relays 15,000 each.
-6. Proxies close silent connections (nginx: 60 s default) — heartbeats keep them alive, sticky routing sends reconnects to the session's node.
+1. Polling caps freshness at the interval; a long-lived connection lets the server speak first.
+2. A WebSocket is an HTTP GET with Upgrade that becomes a two-way frame channel after the 101.
+3. SSE is one unending `text/event-stream` response: server-to-client only, and the browser resumes from `Last-Event-ID`.
+4. gRPC rides HTTP/2: each call is a stream (unary, server-, client-streaming or bidirectional) on one connection.
+5. One connection per user makes a broadcast a per-session fan-out; Discord held 5,000,000 sessions.
+6. Proxies close silent connections (nginx: 60 s); heartbeats keep them alive, sticky routing sends reconnects home.
 
 ## Asked in interviews
 
 <InterviewQ q="Compare polling, SSE and WebSocket for a live feed.">
-- Polling: ask on a timer — empty responses are wasted load, news waits up to one interval.
-- SSE: one held-open HTTP response, server-to-client only; the browser reconnects and resumes from `Last-Event-ID`.
-- WebSocket: an upgraded connection, frames both ways; the app owns heartbeats and reconnecting.
+- Polling: ask on a timer; empty responses are wasted load, news waits one interval.
+- SSE: one held-open response, server-to-client; the browser resumes from `Last-Event-ID`.
+- WebSocket: an upgraded connection, frames both ways; the app owns heartbeats.
 </InterviewQ>
 
 <InterviewQ q="Walk me through the WebSocket handshake.">
 - Client sends a GET with `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Key`.
-- Server answers `101 Switching Protocols` with `Sec-WebSocket-Accept` derived from the key — not a 200.
-- After that byte: length-framed text or binary frames, both ways, same TCP (TLS) connection.
+- Server answers `101 Switching Protocols` with `Sec-WebSocket-Accept`, not a 200.
+- Then frames both ways on the same connection.
 </InterviewQ>
 
 <InterviewQ q="When would you pick gRPC streaming instead of WebSocket?">
-- gRPC streams are call-scoped HTTP/2 streams: typed messages, many concurrent calls, service-to-service.
-- WebSocket fits an hours-long browser session where either side talks.
-- A dropped gRPC stream is reconnected by app code only — weigh that before making it client-facing.
+- gRPC: call-scoped HTTP/2 streams, typed messages, service-to-service.
+- WebSocket: an hours-long browser session where either side talks.
+- A dropped gRPC stream is reconnected only by app code; weigh that for client-facing use.
 </InterviewQ>
 
 <InterviewQ q="Users report disconnects after about a minute of idleness. Where do you look?">
-- Idle timeouts on the proxies and balancers in the path — nginx closes silent connections at its 60 s default.
-- Add an app heartbeat under the timeout (a small frame every 30 s) so the connection is never silent.
-- Confirm which hop closed it; a regular one-minute pattern is the fingerprint.
+- Idle timeouts on the proxies and balancers in the path; nginx closes silent connections at 60 s.
+- Add a heartbeat under the timeout (a small frame every 30 s).
+- A regular one-minute pattern is the fingerprint.
 </InterviewQ>
 
 <InterviewQ q="One event is published to a channel with a million connected users. What does the server do?">
-- One delivery per member session — a million sends, not one; cost scales with events times sessions.
-- Discord 2017: 5,000,000 concurrent sessions, one node up to 500,000, large-guild publishes 900 ms–2.1 s at peak before the fan-out was spread.
-- 2023: ~90% passive, relays up to 15,000 sessions each — spread the fan-out.
+- One delivery per member session: a million sends, cost = events times sessions.
+- Discord 2017: 5,000,000 sessions, up to 500,000 per node, publishes 900 ms-2.1 s at peak.
+- 2023: about 90% passive, relays of 15,000 sessions each; spread the fan-out.
 </InterviewQ>
 
 </En>
 
 <Vi>
 
-Mọi giao thức trước giờ chỉ có một hình dạng: client hỏi, server trả lời. Bài này leo từ cái giá của việc giữ hình dạng đó — polling — tới kết nối giữ nguyên mở cho server nói trước, rồi những gì gãy khi mỗi người dùng giữ một kết nối.
+Một **trang chat** nhỏ cần tin từ server ngay khi nó xảy ra. Ta bắt đầu bằng cách làm hiển nhiên nhất, rồi thay nó mỗi khi nó gây đau.
+
+| Ý tưởng | Vấn đề nó giải |
+|---|---|
+| **Polling** | Trang biết có thay đổi bằng cách nào? |
+| **WebSocket** | Làm sao hai bên nói bất cứ lúc nào? |
+| **SSE** | Nếu chỉ server cần nói thì sao? |
+| **gRPC streaming** | Hai service backend stream cho nhau thế nào? |
+| **Fan-out** | Mỗi người một kết nối tốn gì? |
+| **Idle timeout** | Sao kết nối im lặng chết sau proxy? |
 
 ## 1. Xa hơn request/response: cái giá của polling
 
-HTTP (bài 7) là giao thức hỏi–đáp: server không nói được cho tới khi được hỏi. Muốn biết có gì thay đổi, client phải hỏi lại theo chu kỳ: **polling**. Giả sử chu kỳ 1 giây trên đường 100 ms: mỗi giây tốn một vòng khứ hồi chỉ để xin tin, và sự kiện ngay sau lần poll vẫn chờ gần một giây. Ở quy mô lớn, 10.000 client poll mỗi giây là 10.000 request mỗi giây — gần như toàn rỗng.
+HTTP (bài 7) là hỏi và đáp: server không nói được cho tới khi được hỏi. Nên trang chat hỏi lại theo chu kỳ. Đó là **polling**. Với chu kỳ 1 giây trên đường 100 ms, tin đến ngay sau lần poll phải chờ gần một giây. Có 10.000 trang poll thì là 10.000 request mỗi giây, gần như toàn rỗng.
 
 <Net11Polling />
 
-**Cái bẫy:** Siết chu kỳ lại. Polling nhanh gấp đôi thì request tăng gấp đôi mà dữ liệu vẫn chẳng tức thời — response rỗng là phí tổn thuần, độ "tươi" vẫn chặn ở chu kỳ.
+**Ý chính:** polling hỏi theo chu kỳ, nên độ "tươi" bị chặn ở chu kỳ và câu trả lời rỗng chỉ là tải thừa.
 
-> **Điểm cần nhớ khi phỏng vấn:** Polling asks on a timer — every empty response is wasted load and news waits one interval; the alternative is a connection where the server speaks first.
+- **Poll nhanh hơn.** Nhanh gấp đôi thì request gấp đôi, mà dữ liệu vẫn chưa tức thời.
+
+> **Điểm cần nhớ khi phỏng vấn:** Polling asks on a timer: empty responses are wasted load and news waits one interval; the fix is a connection where the server speaks first.
 
 ## 2. WebSocket: nâng cấp một kết nối HTTP
 
-Thay vì hỏi đi hỏi lại, client có thể hỏi đúng một lần để đổi luật chơi. **WebSocket** (RFC 6455) bắt đầu như một request HTTP thường: `GET /chat` mang `Upgrade: websocket`, `Connection: Upgrade` và `Sec-WebSocket-Key`. Server không trả `200` — nó trả **`101 Switching Protocols`** kèm `Sec-WebSocket-Accept` suy ra từ key. Từ byte đó, kết nối không còn là HTTP: bên nào cũng gửi **frame text hoặc nhị phân** đánh độ dài, không cần request. Vẫn là một kết nối TCP — trên TLS (bài 8) là đường hầm đổi ý nghĩa giữa chừng.
+Trang chat giờ còn gửi tin, nên hai bên phải nói được bất cứ lúc nào. Thay vì hỏi đi hỏi lại, trang hỏi đúng một lần để đổi luật. **WebSocket** (RFC 6455) bắt đầu như một `GET /chat` thường với `Upgrade: websocket`, `Connection: Upgrade` và `Sec-WebSocket-Key`. Server không trả `200` mà trả **`101 Switching Protocols`** kèm `Sec-WebSocket-Accept` làm từ key. Từ byte đó kết nối không còn là HTTP: bên nào cũng gửi **frame text hoặc nhị phân** có độ dài, không cần request. Vẫn là một kết nối TCP, trên TLS (bài 8).
 
 <Net11Upgrade />
 
-**Cái bẫy:** Tưởng nâng cấp là mua được tầng vận chuyển mới. Bên dưới là một kết nối TCP (bài 4) với một dòng byte có thứ tự, và sau `101` không có gì giữ kết nối sống — heartbeat và nối lại là việc của ứng dụng.
+**Ý chính:** WebSocket là một request HTTP biến kết nối thành kênh frame hai chiều.
 
-> **Điểm cần nhớ khi phỏng vấn:** A WebSocket is an HTTP GET with Upgrade headers that becomes a full-duplex frame protocol after the 101 — one TCP connection, both directions, liveness now the application's.
+- **Mong nó tự sống.** Bên dưới vẫn là một kết nối TCP (bài 4); sau `101`, heartbeat và nối lại là việc của ứng dụng.
+
+> **Điểm cần nhớ khi phỏng vấn:** A WebSocket is an HTTP GET with Upgrade headers that becomes a two-way frame protocol after the 101; liveness is the app's.
 
 ## 3. SSE: server tới client trên HTTP thường
 
-Một nửa trường hợp "server nói trước" chỉ cần một chiều — mà một chiều thì chẳng cần nâng cấp. **Server-Sent Events (SSE)** giữ nguyên HTTP và không bao giờ kết thúc response: server trả `Content-Type: text/event-stream` rồi viết sự kiện mãi — dòng `event:` đặt tên, `id:` để tiếp tục, `data:` chứa dữ liệu, dòng trống ngăn cách (MDN). Luồng thay đổi gần đây của Wikimedia là stream SSE công khai — chạy thật ngày 15-12-2026:
+Trang còn hiện luồng thông báo, và ở đó chỉ server nói. Một chiều thì không cần nâng cấp. **Server-Sent Events (SSE)** giữ HTTP thường và không bao giờ kết thúc response: server trả `Content-Type: text/event-stream` rồi viết sự kiện mãi. Mỗi sự kiện có tên `event:`, `id:`, `data:` chứa dữ liệu và một dòng trống phía sau (MDN). Luồng thay đổi gần đây của Wikimedia là stream SSE công khai, chạy thật ngày 15-12-2026:
 
-<TerminalOutput command="curl -N https://stream.wikimedia.org/v2/stream/recentchange --max-time 4" label="zsh · curl -N · Wikimedia EventStreams" caption="Kết quả thật ngày 15-12-2026: một dòng chú thích (:ok), rồi một sự kiện — tên sự kiện, một id trình duyệt lưu lại, và payload JSON, ngăn cách bằng dòng trống.">
+<TerminalOutput command="curl -N https://stream.wikimedia.org/v2/stream/recentchange --max-time 4" label="zsh · curl -N · Wikimedia EventStreams" caption="Kết quả thật ngày 15-12-2026: một dòng chú thích (:ok), rồi một sự kiện: tên sự kiện, một id trình duyệt lưu lại, và payload JSON, ngăn cách bằng dòng trống.">
 ```text
 :ok
 
@@ -184,83 +219,92 @@ data: {"$schema":"/mediawiki/recentchange/1.0.0","meta":{"uri":"https://www.wiki
 ```
 </TerminalOutput>
 
-`EventSource` của trình duyệt tự lo phần lỗi: đứt kết nối là nó nối lại và gửi `Last-Event-ID`, nhờ đó server phát lại mọi sự kiện sau sự kiện cuối đã thấy — không cần giao thức thứ hai.
+`EventSource` của trình duyệt tự lo lỗi: đứt kết nối là nó nối lại và gửi `Last-Event-ID`, nên server phát lại những gì sau sự kiện cuối đã thấy.
 
 <Net11Sse />
 
-**Cái bẫy:** Coi "không bao giờ kết thúc" là miễn phí. Mỗi client SSE ghim một kết nối và một response trọn tuổi thọ trang — thừa hưởng mọi vấn đề ở mục 6, và chiều client-tới-server vẫn cần request riêng.
+**Ý chính:** SSE là một response HTTP không kết thúc, một chiều, trình duyệt có sẵn việc nối lại.
 
-> **Điểm cần nhớ khi phỏng vấn:** SSE is one long text/event-stream response — server-to-client only, over plain HTTP, the browser reconnects and resumes from Last-Event-ID itself.
+- **Coi "không kết thúc" là miễn phí.** Mỗi client ghim một kết nối suốt đời trang (mục 6 áp dụng).
+- **Gửi dữ liệu ngược lên.** Việc đó cần request riêng.
+
+> **Điểm cần nhớ khi phỏng vấn:** SSE is one long text/event-stream response, server-to-client only; the browser reconnects and resumes from Last-Event-ID itself.
 
 ## 4. gRPC: streaming call trên HTTP/2
 
-Giữa request/response một lần và phiên kéo dài hàng giờ có hình dạng thứ ba: một call biết stream. HTTP/2 (bài 9) vốn đã đa hợp nhiều stream trên một kết nối; **gRPC** đứng trên đó. Mỗi call là một stream HTTP/2, và ngoài **unary** — một request, một response — còn ba hình streaming: **server-streaming** (một request, nhiều response: theo dõi key này), **client-streaming** (nhiều request, một response: tải lên batch này) và **bidirectional** (cả hai bên cùng stream trong một call).
+Phía sau trang, service chat phải theo dõi một key ở service khác. HTTP/2 (bài 9) vốn đã đa hợp nhiều stream trên một kết nối, và **gRPC** chạy trên đó: mỗi call là một stream HTTP/2. Ngoài **unary** (một request, một response) còn có **server-streaming** (một request, nhiều response: theo dõi key này), **client-streaming** (nhiều request, một response: tải batch này) và **bidirectional** (cả hai cùng stream trong một call).
 
 <Net11Grpc />
 
-**Cái bẫy:** Kéo dài một call thành một phiên. Stream gRPC sống chết cùng call: kết nối đứt thì không ai nối lại — ứng dụng tự dựng lại call, khác với `EventSource` của SSE tự nối sẵn.
+**Ý chính:** gRPC gắn mỗi call với một stream HTTP/2, nên các call streaming dùng chung một kết nối.
 
-> **Điểm cần nhớ khi phỏng vấn:** gRPC maps each call to one HTTP/2 stream — unary, server-streaming, client-streaming or bidirectional — streaming calls share one connection through HTTP/2's multiplexing.
+- **Kéo một call thành một phiên.** Stream sống chết cùng call. Kết nối đứt thì ứng dụng tự dựng lại call; không gì nối lại như `EventSource`.
+
+> **Điểm cần nhớ khi phỏng vấn:** gRPC maps each call to one HTTP/2 stream (unary, server-, client-streaming or bidirectional); calls share one connection.
 
 ## 5. Phiên ở quy mô lớn: mỗi người dùng một kết nối
 
-Chọn giao thức nào thì server cũng giữ một phiên sống cho mỗi người dùng. Bài viết 2017 của Discord: **5.000.000 người dùng đồng thời, mỗi người một WebSocket kèm tiến trình phiên riêng**, một node Erlang VM giữ tới **500.000 phiên**. Sự kiện lên guild lớn là một lần phát cho từng phiên thành viên; lúc cao điểm mất **900 ms đến 2,1 s** cho tới khi Discord dàn fan-out ra nhiều node. Đợt Maxjourney 2023 đẩy một guild vượt **1.000.000 người online** — khoảng **90% thụ động**, relay tới **15.000 phiên mỗi relay**.
+Chat lớn dần. Chọn giao thức nào thì server cũng giữ một phiên sống cho mỗi người dùng. Bài viết 2017 của Discord: **5.000.000 người dùng đồng thời, mỗi người một WebSocket kèm một tiến trình phiên**, một node Erlang VM giữ tới **500.000 phiên**. Sự kiện lên guild lớn là một lần phát cho từng phiên thành viên. Lúc cao điểm các lần publish đó mất **900 ms đến 2,1 s** cho tới khi Discord dàn fan-out ra nhiều node. Đợt Maxjourney 2023 đẩy một guild vượt **1.000.000 người online**, khoảng **90% thụ động**, mỗi relay giữ tới **15.000 phiên**.
 
 <Net11Fanout />
 
-**Cái bẫy:** Tính budget cho broadcast như một sự kiện. Một "user joined" trong guild triệu thành viên là triệu lần phát — bằng số sự kiện nhân số phiên, và thành viên im lặng vẫn tốn một phiên.
+**Ý chính:** mỗi người một kết nối biến broadcast thành một lần phát cho từng phiên.
 
-> **Điểm cần nhớ khi phỏng vấn:** One connection per user turns a broadcast into per-session fan-out — Discord hit 5,000,000 concurrent WebSocket sessions and spread the work when large-guild publishes hit 900 ms–2.1 s at peak.
+- **Tính broadcast là một sự kiện.** "User joined" trong guild triệu người là triệu lần phát, và thành viên im lặng vẫn tốn một phiên.
+
+> **Điểm cần nhớ khi phỏng vấn:** One connection per user turns a broadcast into per-session fan-out; Discord spread it across nodes when publishes hit 900 ms-2.1 s.
 
 ## 6. Kết nối trường tồn sau proxy và load balancer
 
-Lưu lượng production qua proxy và load balancer (bài 10), và kết nối sống hàng giờ gặp chúng khác hẳn một request 100 ms. `proxy_read_timeout` của nginx **mặc định 60 giây**: kết nối proxy im lặng lâu vậy bị đóng thẳng. Cuộc chat im ắng một phút chết không một tiếng động. Hai lớp phòng thủ: **heartbeat** (một frame nhỏ mỗi 30 giây, thấp hơn timeout nhiều), và sticky routing (consistent hashing theo session ID, bài 10) đưa lần nối lại về node giữ phiên.
+Ở production, kết nối đi qua proxy và load balancer (bài 10). `proxy_read_timeout` của nginx **mặc định 60 giây**, nên kết nối proxy im lặng bị đóng thẳng. Cuộc chat im một phút chết không một tiếng động. Hai lớp phòng thủ: **heartbeat** (một frame hoặc chú thích nhỏ mỗi 30 giây, dưới timeout) và sticky routing (consistent hashing theo session ID, bài 10) để lần nối lại đáp về node của phiên.
 
 <Net11IdleTimeout />
 
-**Cái bẫy:** Kiểm thử mà không có proxy đứng giữa. Hai developer chẳng im ắng nổi 60 giây, nên timeout vô hình ở dev — tới một giờ vắng khách của production mới thấy ngắt "ngẫu nhiên" đúng bằng idle timeout, reconnect đáp vào node không phiên.
+**Ý chính:** proxy đóng mọi kết nối im lặng ở idle timeout, nên ứng dụng phải giữ nó có tiếng.
 
-> **Điểm cần nhớ khi phỏng vấn:** Behind a proxy a long-lived connection dies at the idle timeout — nginx closes a silent proxied connection at its 60 s default — so heartbeats and sticky reconnect routing are the app's job.
+- **Kiểm thử không có proxy.** Hai developer không im nổi 60 giây, nên timeout chỉ lộ ra thành ngắt "ngẫu nhiên" ở production, và lần nối lại đáp vào node không có phiên.
+
+> **Điểm cần nhớ khi phỏng vấn:** Behind a proxy a silent connection dies at the idle timeout (nginx: 60 s), so heartbeats and sticky reconnect routing are the app's job.
 
 ## Cần nhớ
 
-1. Polling trả một vòng khứ hồi mỗi lần hỏi và chặn độ "tươi" ở chu kỳ; kết nối trường tồn cho server nói trước.
-2. WebSocket là một HTTP GET mang header Upgrade, trở thành giao thức frame hai chiều sau con 101; liveness thuộc về ứng dụng.
-3. SSE là một response `text/event-stream` không kết thúc: một chiều server tới client, trình duyệt tự nối lại và tiếp tục từ `Last-Event-ID`.
-4. gRPC chạy trên HTTP/2: mỗi call một stream — unary, server-streaming, client-streaming hoặc bidirectional, đồng thời trên một kết nối.
-5. Mỗi người dùng một kết nối biến broadcast thành fan-out theo phiên — Discord giữ 5.000.000 phiên đồng thời, relay 2023 giữ 15.000 mỗi relay.
-6. Proxy đóng kết nối im lặng (nginx mặc định 60 giây) — heartbeat giữ nó sống, sticky routing đưa reconnect về node của phiên.
+1. Polling chặn độ "tươi" ở chu kỳ; kết nối trường tồn cho server nói trước.
+2. WebSocket là một HTTP GET mang Upgrade, thành kênh frame hai chiều sau con 101.
+3. SSE là một response `text/event-stream` không kết thúc: một chiều server tới client, trình duyệt tiếp tục từ `Last-Event-ID`.
+4. gRPC chạy trên HTTP/2: mỗi call là một stream (unary, server-, client-streaming hoặc bidirectional) trên một kết nối.
+5. Mỗi người một kết nối làm broadcast thành fan-out theo phiên; Discord giữ 5.000.000 phiên.
+6. Proxy đóng kết nối im lặng (nginx: 60 giây); heartbeat giữ sống, sticky routing đưa reconnect về nhà.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="So sánh polling, SSE và WebSocket cho một luồng dữ liệu trực tiếp.">
-- Polling: hỏi theo chu kỳ — response rỗng là lãng phí, tin mới chờ tối đa một chu kỳ.
-- SSE: một response HTTP giữ nguyên mở, một chiều server tới client; trình duyệt tự nối lại và tiếp tục từ `Last-Event-ID`.
-- WebSocket: kết nối đã nâng cấp, frame hai chiều; ứng dụng tự lo heartbeat và nối lại.
+- Polling: hỏi theo chu kỳ; response rỗng là tải thừa, tin chờ tối đa một chu kỳ.
+- SSE: một response giữ mở, server tới client; trình duyệt tiếp tục từ `Last-Event-ID`.
+- WebSocket: kết nối đã nâng cấp, frame hai chiều; ứng dụng tự lo heartbeat.
 </InterviewQ>
 
 <InterviewQ q="Dẫn tôi qua bắt tay WebSocket.">
 - Client gửi GET mang `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Key`.
-- Server trả `101 Switching Protocols` kèm `Sec-WebSocket-Accept` suy ra từ key — không phải 200.
-- Sau byte đó: frame text hoặc nhị phân, hai chiều, trên đúng kết nối TCP (TLS) cũ.
+- Server trả `101 Switching Protocols` kèm `Sec-WebSocket-Accept`, không phải 200.
+- Sau đó là frame hai chiều trên cùng kết nối.
 </InterviewQ>
 
 <InterviewQ q="Khi nào bạn chọn gRPC streaming thay vì WebSocket?">
-- Stream gRPC là call-scoped trên stream HTTP/2: thông điệp có kiểu, nhiều call đồng thời, service-tới-service.
-- WebSocket hợp phiên trình duyệt kéo dài hàng giờ, hai bên đều nói.
-- Stream gRPC đứt thì chỉ app tự nối lại — cân nhắc trước khi lấy nó làm kênh hướng client.
+- gRPC: stream HTTP/2 gắn với call, thông điệp có kiểu, service tới service.
+- WebSocket: phiên trình duyệt dài hàng giờ, hai bên đều nói.
+- Stream gRPC đứt thì chỉ code ứng dụng nối lại; cân nhắc khi dùng hướng client.
 </InterviewQ>
 
 <InterviewQ q="Người dùng báo bị ngắt kết nối sau khoảng một phút nhàn rỗi. Bạn tìm ở đâu?">
-- Idle timeout của proxy và balancer trên đường — nginx đóng kết nối im lặng ở mức mặc định 60 giây.
-- Thêm heartbeat ứng dụng dưới timeout (một frame nhỏ mỗi 30 giây) để kết nối không bao giờ im lặng.
-- Xác nhận hop nào đã đóng nó; nhịp đều đúng một phút là dấu vết tay.
+- Idle timeout của proxy và balancer trên đường; nginx đóng kết nối im lặng ở 60 giây.
+- Thêm heartbeat dưới timeout (một frame nhỏ mỗi 30 giây).
+- Nhịp đều đúng một phút là dấu vết tay.
 </InterviewQ>
 
 <InterviewQ q="Phát một sự kiện lên kênh có một triệu người dùng đang kết nối. Server thực sự làm gì?">
-- Một lần phát cho từng phiên thành viên — triệu lần gửi, không phải một; chi phí theo số sự kiện nhân số phiên.
-- Discord 2017: 5.000.000 phiên đồng thời, một node tới 500.000, publish guild lớn 900 ms–2,1 s lúc cao điểm trước khi dàn fan-out.
-- 2023: ~90% thụ động, relay tới 15.000 phiên mỗi relay — hãy dàn fan-out.
+- Một lần phát cho từng phiên thành viên: triệu lần gửi, chi phí = số sự kiện nhân số phiên.
+- Discord 2017: 5.000.000 phiên, tới 500.000 mỗi node, publish 900 ms-2,1 s lúc cao điểm.
+- 2023: khoảng 90% thụ động, relay 15.000 phiên mỗi relay; hãy dàn fan-out.
 </InterviewQ>
 
 </Vi>

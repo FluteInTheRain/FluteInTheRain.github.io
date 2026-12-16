@@ -26,246 +26,282 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-Post 4 covered the TCP handshake and teardown. Underneath, IP routers still drop, duplicate, and reorder packets. Here are the six mechanisms TCP uses to turn unreliable packets into an ordered byte stream.
+The sensor from post 4 uploads its 10 MB log over TCP, but IP underneath drops and reorders packets. We fix what goes wrong, one step at a time.
+
+| Idea | The problem it solves |
+|---|---|
+| **Sequence numbers** | Do bytes arrive in order? |
+| **Cumulative ACKs** | What has arrived? |
+| **Retransmission** | How is a lost piece resent? |
+| **Flow control** | Can the receiver keep up? |
+| **Congestion control** | Can the network keep up? |
+| **Nagle's algorithm** | Why do tiny writes stall? |
 
 ## 1. Sequence numbers
 
-Every TCP segment carries a 32-bit **sequence number (`SEQ`)** that counts **bytes**, not packets. Starting at `SEQ=1` (negotiated in `SYN`), a 3,000-byte write split into three 1,000-byte segments carries `SEQ=1`, `SEQ=1001`, and `SEQ=2001`.
+TCP cuts the log into **segments** (the pieces it sends), and they may arrive in any order. So TCP numbers every byte. A segment's **sequence number (`SEQ`)** is the number of its first byte. Starting at `SEQ=1` (agreed in the handshake), three 1,000-byte segments carry `SEQ=1`, `SEQ=1001` and `SEQ=2001`.
 
 <Net05SeqBytes />
 
-If `SEQ=2001` arrives before `SEQ=1001`, the receiver kernel holds `2001..3000` in a reassembly buffer and blocks `Read()` from seeing it until `1001..2000` fills the gap.
+If `SEQ=2001` arrives first, the kernel holds `2001..3000` in a reassembly buffer. `Read()` waits until `1001..2000` fills the gap.
 
-**The trap:** Assuming reordering corrupts data in `Read()`. `Read()` always sees bytes in exact write order, though a missing segment pauses delivery of buffered later bytes.
+**The core idea:** sequence numbers count bytes, so the receiver rebuilds the exact stream from segments in any order.
 
-> **Say it in an interview:** TCP sequence numbers count bytes, letting the receiver reorder out-of-order segments into the exact byte stream before `Read()`.
+
+> **Say it in an interview:** Sequence numbers count bytes, so the receiver can reorder segments into the exact stream.
 
 ## 2. Cumulative ACKs
 
-TCP **acknowledgments (`ACK`)** are **cumulative**: the `ACK` number names the **next contiguous byte expected**.
+Now the sensor must learn what arrived. The collector replies with an **acknowledgment (`ACK`)**. It is **cumulative**: the number is the **next contiguous byte expected**.
 
 <Net05Ack />
 
-Suppose `SEQ=1` (1,000 bytes) arrives, `SEQ=1001` is dropped, and `SEQ=2001` arrives. The receiver replies `ACK=1001` after the first segment. When `SEQ=2001` arrives out of order, `1001–2000` is still missing, so the receiver sends `ACK=1001` again—a **duplicate ACK**.
+`SEQ=1` arrives: `ACK=1001`. `SEQ=1001` is dropped, `SEQ=2001` arrives. Bytes `1001–2000` are still missing, so the collector repeats `ACK=1001`: a **duplicate ACK**.
 
-**The trap:** Reading `ACK=2001` as "packet 2001 arrived." It means every byte through `2000` arrived intact, and `2001` is expected next.
+**The core idea:** an ACK says "everything before this number arrived", so a gap makes duplicate ACKs.
 
-> **Say it in an interview:** A TCP ACK is cumulative and names the next contiguous byte expected, so gaps produce duplicate ACKs.
+- `ACK=2001` means bytes through `2000` arrived, not "packet 2001".
+
+> **Say it in an interview:** An ACK is cumulative: it names the next byte expected, so gaps make duplicate ACKs.
 
 ## 3. Retransmission
 
-When a segment is lost, TCP triggers **retransmission** in two ways:
+Byte `1001` is missing and must be sent again (**retransmission**). TCP has two triggers:
 
-1. **Retransmission Timeout (`RTO`):** A per-segment timer based on measured RTT. If no ACK advances past those bytes before expiry (often ≥200 ms floor on Linux), the sender resends—causing a noticeable stall.
-2. **Fast Retransmit (RFC 5681):** If later segments keep arriving, each triggers a duplicate ACK. Receiving **3 duplicate ACKs** for the same offset lets the sender resend immediately without waiting for RTO.
+1. **Retransmission timeout (`RTO`):** a timer based on the measured round-trip time (RTT). With no ACK past those bytes by expiry, the sender resends. On Linux it is at least ~200 ms.
+2. **Fast retransmit (RFC 5681):** each later segment makes another duplicate ACK. After **3 duplicate ACKs**, the sender resends at once.
 
 <Net05Retransmit />
 
-**The trap:** Expecting fast retransmit to save tail loss. If no later segments are in flight to trigger 3 duplicate ACKs, the sender must wait for RTO.
+**The core idea:** TCP resends on 3 duplicate ACKs while traffic flows, and on the slow timer when it does not.
 
-> **Say it in an interview:** TCP resends via fast retransmit on 3 duplicate ACKs when traffic flows, or falls back to a slow RTO timeout on tail loss.
+- **Tail loss.** If the last segment is lost, nothing arrives after it, so no duplicate ACKs. Only the timer helps.
+
+> **Say it in an interview:** Fast retransmit fires on 3 duplicate ACKs; tail loss waits for the slow RTO.
 
 ## 4. Flow control
 
-Even with zero packet loss, a fast sender can overflow a slow receiver whose app calls `Read()` too slowly. TCP prevents this with **flow control** via a **sliding window**.
+The sensor may send faster than the collector's app calls `Read()`, and the kernel buffer fills. TCP prevents this with **flow control**, a **sliding window**.
 
 <Net05FlowWindow />
 
-Every ACK advertises **`rwnd` (receive window)**—free bytes left in the receiver's kernel buffer. With a 4,000-byte buffer holding 3,000 unread bytes, `rwnd=1000`. The sender cannot keep more than `rwnd` unACKed bytes in flight; if `rwnd` hits `0`, it pauses until `Read()` drains space.
+Every ACK carries **`rwnd` (receive window)**: the free bytes in the receiver's buffer. A 4,000-byte buffer with 3,000 unread bytes says `rwnd=1000`. The sender keeps at most `rwnd` unacknowledged bytes in flight, and stops at `rwnd=0`.
 
-**The trap:** Confusing `rwnd` with network congestion. `rwnd` protects **one receiver's memory**; a stalled `Read()` loop throttles the sender even on a 100 Gbps link.
+**The core idea:** the receiver says how much room it has, so a fast sender cannot overflow a slow one.
 
-> **Say it in an interview:** Flow control uses the receiver's `rwnd` sliding window so a fast sender never overflows a slow receiver's buffer.
+- **Not congestion.** A stuck `Read()` loop slows the sender even on a 100 Gbps link.
+
+> **Say it in an interview:** Flow control: the receiver's `rwnd` stops a fast sender overflowing its buffer.
 
 ## 5. Congestion control
 
-`rwnd` protects the receiver, not shared routers. **Congestion control** (RFC 5681) adds a sender-side **`cwnd` (congestion window)**, capping in-flight bytes at `min(cwnd, rwnd)`.
+The collector has room, but the routers between the machines are shared, and `rwnd` ignores them. **Congestion control** (RFC 5681) adds a sender-side **`cwnd` (congestion window)**, so in-flight bytes stay under `min(cwnd, rwnd)`. It counts in **MSS**, the maximum segment size (about 1,460 bytes on Ethernet).
 
-- **Slow start:** Increases `cwnd` by 1 MSS per ACK—doubling `cwnd` every RTT until `ssthresh` or loss.
-- **Congestion avoidance (AIMD):** Above `ssthresh`, `cwnd` grows linearly (+1 MSS/RTT). On loss, 3 duplicate ACKs halve `cwnd` (fast recovery), while an RTO timeout resets `cwnd` to 1 MSS.
+- **Slow start:** `cwnd` grows 1 MSS per ACK, doubling each RTT, until `ssthresh` (a threshold) or a loss.
+- **Congestion avoidance (AIMD):** above `ssthresh`, +1 MSS per RTT. On 3 duplicate ACKs `cwnd` halves (fast recovery). On an RTO it drops to 1 MSS.
 
 <Net05Cwnd />
 
-**The trap:** Thinking "slow start" stays slow. It doubles every RTT, ramping fast on low-latency links but taking multiple round trips across oceans.
+**The core idea:** the sender probes for the network's capacity: fast at first, then carefully, then backs off on loss.
 
-> **Say it in an interview:** Congestion control caps in-flight bytes at `min(cwnd, rwnd)`: slow start doubles `cwnd` per RTT to `ssthresh`, then AIMD adds 1 MSS/RTT and cuts `cwnd` on loss.
+
+> **Say it in an interview:** In-flight bytes are capped at `min(cwnd, rwnd)`; `cwnd` doubles, then adds 1 MSS/RTT, and drops on loss.
 
 ## 6. Nagle's algorithm and the delayed ACK trap
 
-RFC 896 introduced **Nagle's algorithm** so tiny writes would not flood links with 40-byte headers: if unACKed data is in flight, buffer any write smaller than 1 MSS until an ACK arrives or 1 MSS fills.
+Now the sensor sends small readings: a 20-byte header, then a 50-byte body. Each segment adds ~40 bytes of headers, which wastes the link. **Nagle's algorithm** (RFC 896) holds a write smaller than 1 MSS while earlier data is unacknowledged, until an ACK arrives.
 
-Trouble hits when Nagle meets **Delayed ACK**, where the receiver waits 40–200 ms to piggyback an ACK onto a reply:
+It clashes with **delayed ACK**: the receiver waits 40–200 ms so it can attach its ACK to a reply.
 
 <Net05NagleTrap />
 
-In a **write-write-read** pattern (e.g., `Write(header)`, `Write(body)`, `Read()`): `header` leaves immediately, `body` is held by Nagle waiting for an ACK, and the server holds its ACK 40–200 ms waiting for the full request. Setting **`TCP_NODELAY`** disables Nagle; batching both writes into one `Write()` also avoids the stall.
+In a **write-write-read** pattern, the header leaves and Nagle holds the body. The server waits for the full request before replying, so it holds its ACK. Each waits for the other. Setting **`TCP_NODELAY`** turns Nagle off; one combined `Write()` also avoids the stall.
 
-**The trap:** Blaming the database for a mysterious 40–200 ms latency floor on small RPCs caused by two consecutive `Write()` calls without `TCP_NODELAY`.
+**The core idea:** Nagle waits for an ACK and delayed ACK waits for data, so two small writes stall 40–200 ms.
 
-> **Say it in an interview:** Nagle + Delayed ACK stalls small write-write-read patterns for 40–200 ms; fix it with `TCP_NODELAY` or batching writes.
+- **Wrong suspect.** A constant 40–200 ms on small RPCs is often two `Write()` calls without `TCP_NODELAY`, not the database.
+
+> **Say it in an interview:** Nagle + delayed ACK stalls write-write-read for 40–200 ms; fix with `TCP_NODELAY` or one `Write()`.
 
 ## Remember this
 
-1. `SEQ` counts bytes, not packets, so the receiver reassembles out-of-order segments before `Read()`.
-2. ACKs are cumulative and name the next expected byte; gaps emit duplicate ACKs.
-3. Lost segments recover via fast retransmit (3 dup ACKs) or RTO timeout (slow, resets `cwnd` to 1 MSS).
-4. Flow control (`rwnd`) protects receiver memory; congestion control (`cwnd`) protects network links (`min(cwnd, rwnd)`).
-5. RFC 5681 uses exponential slow start up to `ssthresh`, then linear AIMD (+1 MSS/RTT) and cuts `cwnd` on loss.
-6. Nagle (RFC 896) + Delayed ACK stalls write-write-read by 40–200 ms; fix with `TCP_NODELAY` or one `Write()`.
+1. `SEQ` counts bytes, so the receiver reorders segments before `Read()`.
+2. ACKs are cumulative; gaps make duplicate ACKs.
+3. Fast retransmit (3 duplicate ACKs) or the slower RTO resends lost data.
+4. `rwnd` protects the receiver, `cwnd` the network: `min(cwnd, rwnd)`.
+5. Nagle + delayed ACK stalls write-write-read; use `TCP_NODELAY` or one `Write()`.
 
 ## Asked in interviews
 
 <InterviewQ q="What is the difference between flow control (rwnd) and congestion control (cwnd)?">
-- `rwnd` is advertised by the receiver to protect its kernel buffer from a fast sender.
-- `cwnd` is computed by the sender (RFC 5681) to protect shared routers and links.
-- In-flight bytes are capped at `min(cwnd, rwnd)`.
+- `rwnd`: the receiver protects its buffer.
+- `cwnd`: the sender protects shared links.
+- In-flight bytes stay under `min(cwnd, rwnd)`.
 </InterviewQ>
 
 <InterviewQ q="How does TCP distinguish a single dropped packet from a quiet connection?">
-- Later arriving segments generate duplicate ACKs; 3 duplicate ACKs trigger fast retransmit immediately.
-- On tail loss or an idle link, no later segments arrive to emit duplicate ACKs.
-- The sender must wait for the conservative RTO timer to expire.
+- Later segments make duplicate ACKs; 3 trigger fast retransmit.
+- On tail loss, nothing arrives later to make them.
+- The sender waits for the RTO timer.
 </InterviewQ>
 
 <InterviewQ q="Why do TCP sequence numbers count bytes instead of packets?">
-- TCP exposes an unstructured byte stream, allowing re-segmentation on retransmission.
-- Byte offsets let the receiver place each slice accurately in its reassembly buffer.
-- Cumulative ACKs naturally report the next contiguous byte needed.
+- TCP is a byte stream, so a resend can use different segment sizes.
+- Byte offsets place each slice in the reassembly buffer.
+- Cumulative ACKs name the next byte needed.
 </InterviewQ>
 
 <InterviewQ q="Walk through what happens to cwnd during slow start, congestion avoidance, and packet loss.">
-- Slow start doubles `cwnd` every RTT until reaching `ssthresh` or loss.
-- Congestion avoidance (AIMD) grows `cwnd` linearly by ~1 MSS per RTT.
-- 3 duplicate ACKs halve `cwnd` (fast recovery); an RTO timeout resets `cwnd` to 1 MSS.
+- Slow start doubles `cwnd` per RTT until `ssthresh` or loss.
+- AIMD then adds ~1 MSS per RTT.
+- 3 duplicate ACKs halve `cwnd`; an RTO resets it to 1 MSS.
 </InterviewQ>
 
 <InterviewQ q="Why can two small Write() calls followed by Read() stall for 40–200 ms, and how do you fix it?">
-- Nagle (RFC 896) buffers the second small write while the first is unACKed.
-- Delayed ACK waits 40–200 ms for a reply to piggyback on, creating a mutual stall.
-- Enable `TCP_NODELAY` or combine both writes into a single `Write()`.
+- Nagle holds the second small write until the first is ACKed.
+- Delayed ACK waits 40–200 ms for a reply, so both wait.
+- Enable `TCP_NODELAY` or merge the writes.
 </InterviewQ>
 
 </En>
 
 <Vi>
 
-Bài 4 đã nói về bắt tay và đóng kết nối TCP. Ở tầng dưới, router IP vẫn có thể làm rớt, nhân bản hoặc đảo thứ tự gói tin. Bài này giải thích sáu cơ chế giúp TCP biến các gói tin dễ mất thành dòng byte có thứ tự.
+Sensor ở bài 4 gửi file log 10 MB qua TCP, nhưng IP bên dưới làm rớt và đảo thứ tự gói. Ta sửa từng chuyện hỏng, từng bước một.
+
+| Ý tưởng | Vấn đề nó giải quyết |
+|---|---|
+| **Sequence number** | Byte có tới đúng thứ tự không? |
+| **ACK tích lũy** | Cái gì đã tới? |
+| **Gửi lại (retransmission)** | Mảnh mất được gửi lại thế nào? |
+| **Điều khiển luồng** | Bên nhận có theo kịp không? |
+| **Kiểm soát tắc nghẽn** | Mạng có theo kịp không? |
+| **Thuật toán Nagle** | Vì sao ghi nhỏ bị treo? |
 
 ## 1. Số thứ tự theo byte (Sequence numbers)
 
-Mỗi segment TCP mang một **sequence number (`SEQ`)** 32-bit đếm **từng byte**, không đếm theo gói. Bắt đầu từ `SEQ=1` (thỏa thuận lúc `SYN`), 3.000 byte chia làm ba segment 1.000 byte sẽ mang `SEQ=1`, `SEQ=1001` và `SEQ=2001`.
+TCP cắt file log thành các **segment**, tức các mảnh được gửi đi, mà gói có thể tới theo thứ tự bất kỳ. Nên TCP đánh số từng byte. **Sequence number (`SEQ`)** của một segment là số của byte đầu tiên trong nó. Bắt đầu từ `SEQ=1` (thỏa thuận lúc bắt tay), ba segment 1.000 byte mang `SEQ=1`, `SEQ=1001` và `SEQ=2001`.
 
 <Net05SeqBytes />
 
-Nếu `SEQ=2001` tới trước `SEQ=1001`, nhân OS giữ `2001..3000` trong bộ đệm ghép nối và chưa giao cho `Read()` tới khi `1001..2000` lấp chỗ trống.
+Nếu `SEQ=2001` tới trước, nhân OS giữ `2001..3000` trong bộ đệm ghép nối. `Read()` chờ tới khi `1001..2000` lấp chỗ trống.
 
-**Cái bẫy:** Nghĩ gói lệch thứ tự làm `Read()` nhận dữ liệu lộn xộn. `Read()` luôn nhận đúng thứ tự ghi, chỉ là gói thiếu sẽ tạm giữ các byte đến sau trong bộ đệm.
+**Ý chính:** sequence number đếm byte, nên bên nhận dựng lại đúng dòng byte từ các segment tới thứ tự nào cũng được.
 
-> **Điểm cần nhớ khi phỏng vấn:** TCP sequence numbers count bytes, letting the receiver reorder out-of-order segments into the exact byte stream before `Read()`.
+
+> **Điểm cần nhớ khi phỏng vấn:** Sequence numbers count bytes, so the receiver can reorder segments into the exact stream.
 
 ## 2. ACK tích lũy (Cumulative ACKs)
 
-**ACK** của TCP mang tính **tích lũy**: số `ACK` báo **byte liền mạch tiếp theo đang chờ**.
+Giờ sensor cần biết cái gì đã tới. Collector đáp bằng **ACK (acknowledgment)**. ACK mang tính **tích lũy**: con số là **byte liền mạch tiếp theo đang chờ**.
 
 <Net05Ack />
 
-Giả sử `SEQ=1` (1.000 byte) tới, `SEQ=1001` rớt, và `SEQ=2001` tới. Bên nhận đáp `ACK=1001` sau gói đầu. Khi `SEQ=2001` tới lệch thứ tự, đoạn `1001–2000` vẫn thiếu nên bên nhận gửi lại `ACK=1001`—tạo thành **ACK trùng (duplicate ACK)**.
+`SEQ=1` tới: `ACK=1001`. `SEQ=1001` rớt, `SEQ=2001` tới. Đoạn `1001–2000` vẫn thiếu, nên collector lặp lại `ACK=1001`: một **ACK trùng (duplicate ACK)**.
 
-**Cái bẫy:** Hiểu `ACK=2001` là "gói 2001 đã tới". Đúng ra nó báo mọi byte tới hết `2000` đã đủ, và đang chờ `2001`.
+**Ý chính:** ACK nghĩa là "mọi thứ trước số này đã tới", nên khoảng trống sinh ra ACK trùng.
 
-> **Điểm cần nhớ khi phỏng vấn:** A TCP ACK is cumulative and names the next contiguous byte expected, so gaps produce duplicate ACKs.
+- `ACK=2001` nghĩa là byte tới `2000` đã đủ, không phải "gói 2001 đã tới".
+
+> **Điểm cần nhớ khi phỏng vấn:** An ACK is cumulative: it names the next byte expected, so gaps make duplicate ACKs.
 
 ## 3. Gửi lại gói mất (Retransmission)
 
-Khi mất segment, TCP kích hoạt **gửi lại (retransmission)** theo hai cách:
+Byte `1001` bị thiếu và phải gửi lại (**retransmission**). TCP có hai cách kích hoạt:
 
-1. **Hết giờ chờ (`RTO`):** Bộ đếm giờ tính theo RTT cho mỗi segment. Nếu quá hạn (thường ≥200 ms trên Linux) mà chưa có ACK vượt qua, bên gửi phát lại—gây khựng rõ rệt.
-2. **Fast Retransmit (RFC 5681):** Nếu các segment sau vẫn tới, mỗi gói sinh một ACK trùng. Gom đủ **3 ACK trùng** tại cùng vị trí, bên gửi phát lại ngay không cần chờ RTO.
+1. **Hết giờ chờ (`RTO`):** bộ đếm giờ tính theo thời gian khứ hồi (RTT) đo được. Hết hạn mà chưa có ACK vượt qua các byte đó thì bên gửi phát lại. Trên Linux tối thiểu ~200 ms.
+2. **Fast retransmit (RFC 5681):** mỗi segment tới sau lại sinh thêm một ACK trùng. Đủ **3 ACK trùng**, bên gửi phát lại ngay.
 
 <Net05Retransmit />
 
-**Cái bẫy:** Tưởng fast retransmit cứu được mất gói đuôi. Nếu không có gói sau để tạo 3 ACK trùng, bên gửi buộc phải chờ hết RTO.
+**Ý chính:** TCP gửi lại khi có 3 ACK trùng lúc dữ liệu còn chảy, và dùng bộ đếm giờ chậm khi không.
 
-> **Điểm cần nhớ khi phỏng vấn:** TCP resends via fast retransmit on 3 duplicate ACKs when traffic flows, or falls back to a slow RTO timeout on tail loss.
+- **Mất gói đuôi.** Nếu segment cuối bị mất, không có gì tới sau nó nên không có ACK trùng. Chỉ còn bộ đếm giờ.
+
+> **Điểm cần nhớ khi phỏng vấn:** Fast retransmit fires on 3 duplicate ACKs; tail loss waits for the slow RTO.
 
 ## 4. Điều khiển luồng (Flow control)
 
-Ngay cả khi không rớt gói, bên gửi nhanh vẫn có thể làm tràn bộ đệm bên nhận nếu app gọi `Read()` quá chậm. TCP dùng **điều khiển luồng (flow control)** với **cửa sổ trượt (sliding window)**.
+Sensor có thể gửi nhanh hơn tốc độ app của collector gọi `Read()`, và bộ đệm nhân đầy. TCP ngăn điều đó bằng **điều khiển luồng (flow control)**, một **cửa sổ trượt (sliding window)**.
 
 <Net05FlowWindow />
 
-Mỗi ACK báo **`rwnd` (receive window)**—số byte trống còn lại trong bộ đệm nhận. Đệm 4.000 byte đang chứa 3.000 byte chưa đọc thì `rwnd=1000`. Bên gửi không được giữ quá `rwnd` byte chưa ACK trên dây; nếu `rwnd=0`, nó tạm dừng tới khi `Read()` giải phóng chỗ trống.
+Mỗi ACK mang **`rwnd` (receive window)**: số byte trống trong bộ đệm bên nhận. Đệm 4.000 byte có 3.000 byte chưa đọc thì báo `rwnd=1000`. Bên gửi giữ tối đa `rwnd` byte chưa ACK trên dây, và dừng khi `rwnd=0`.
 
-**Cái bẫy:** Nhầm `rwnd` với tắc nghẽn mạng. `rwnd` bảo vệ **bộ nhớ bên nhận**; vòng lặp `Read()` kẹt vẫn kéo `rwnd` về 0 dù mạng chạy 100 Gbps.
+**Ý chính:** bên nhận báo còn bao nhiêu chỗ, nên bên gửi nhanh không làm tràn bên nhận chậm.
 
-> **Điểm cần nhớ khi phỏng vấn:** Flow control uses the receiver's `rwnd` sliding window so a fast sender never overflows a slow receiver's buffer.
+- **Không phải tắc nghẽn.** Vòng lặp `Read()` kẹt vẫn kìm bên gửi dù mạng chạy 100 Gbps.
+
+> **Điểm cần nhớ khi phỏng vấn:** Flow control: the receiver's `rwnd` stops a fast sender overflowing its buffer.
 
 ## 5. Kiểm soát tắc nghẽn (Congestion control)
 
-`rwnd` bảo vệ bên nhận, không bảo vệ router giữa đường. **Kiểm soát tắc nghẽn (congestion control)** (RFC 5681) thêm **`cwnd` (congestion window)** phía bên gửi, giới hạn dữ liệu trên dây ở mức `min(cwnd, rwnd)`.
+Collector còn chỗ, nhưng router giữa hai máy là của chung, và `rwnd` bỏ qua chúng. **Kiểm soát tắc nghẽn (congestion control)** (RFC 5681) thêm **`cwnd` (congestion window)** phía bên gửi, để dữ liệu trên dây luôn dưới `min(cwnd, rwnd)`. Nó đếm theo **MSS**, kích thước segment tối đa (khoảng 1.460 byte trên Ethernet).
 
-- **Slow start:** Tăng `cwnd` thêm 1 MSS mỗi ACK—nhân đôi `cwnd` mỗi RTT tới ngưỡng `ssthresh` hoặc khi mất gói.
-- **Tránh tắc nghẽn (AIMD):** Vượt `ssthresh`, `cwnd` tăng tuyến tính (+1 MSS/RTT). Khi mất gói, 3 ACK trùng giảm đôi `cwnd` (fast recovery), còn hết giờ RTO kéo `cwnd` về 1 MSS.
+- **Slow start:** `cwnd` tăng 1 MSS mỗi ACK, tức nhân đôi mỗi RTT, tới `ssthresh` (một ngưỡng) hoặc khi mất gói.
+- **Tránh tắc nghẽn (AIMD):** qua `ssthresh`, +1 MSS mỗi RTT. Có 3 ACK trùng thì `cwnd` giảm một nửa (fast recovery). Hết giờ RTO thì về 1 MSS.
 
 <Net05Cwnd />
 
-**Cái bẫy:** Nghe "slow start" tưởng chạy chậm mãi. Nó nhân đôi mỗi RTT nên tăng rất nhanh ở độ trễ thấp, nhưng tốn nhiều vòng khứ hồi khi đi xuyên đại dương.
+**Ý chính:** bên gửi dò sức chứa của mạng: nhanh lúc đầu, rồi cẩn thận, rồi lùi lại khi mất gói.
 
-> **Điểm cần nhớ khi phỏng vấn:** Congestion control caps in-flight bytes at `min(cwnd, rwnd)`: slow start doubles `cwnd` per RTT to `ssthresh`, then AIMD adds 1 MSS/RTT and cuts `cwnd` on loss.
+
+> **Điểm cần nhớ khi phỏng vấn:** In-flight bytes are capped at `min(cwnd, rwnd)`; `cwnd` doubles, then adds 1 MSS/RTT, and drops on loss.
 
 ## 6. Thuật toán Nagle và cái bẫy Delayed ACK
 
-RFC 896 đưa ra **thuật toán Nagle** để tránh gói 1 byte kèm 40 byte header làm ngập mạng: nếu đang có dữ liệu chưa ACK trên dây, hãy giữ các lần ghi nhỏ (< 1 MSS) tới khi nhận ACK hoặc gom đủ 1 MSS.
+Giờ sensor gửi số đo nhỏ: header 20 byte, rồi body 50 byte. Mỗi segment thêm ~40 byte header, phí đường truyền. **Thuật toán Nagle** (RFC 896) giữ lần ghi nhỏ hơn 1 MSS khi dữ liệu trước chưa được ACK, tới khi có ACK.
 
-Rắc rối xảy ra khi Nagle gặp **Delayed ACK**, nơi bên nhận chờ 40–200 ms để gửi ké ACK vào gói trả lời:
+Nó va với **delayed ACK**: bên nhận chờ 40–200 ms để gắn ACK vào gói trả lời.
 
 <Net05NagleTrap />
 
-Với mẫu **write-write-read** (gọi `Write(header)`, `Write(body)`, rồi `Read()`): `header` đi ngay, `body` bị Nagle giữ chờ ACK, còn server hoãn ACK 40–200 ms chờ đủ request. Bật **`TCP_NODELAY`** để tắt Nagle, hoặc gộp vào một lần `Write()` sẽ hết treo.
+Với mẫu **write-write-read**, header đi còn Nagle giữ body. Server chờ đủ request mới trả lời nên hoãn ACK. Hai bên chờ nhau. Bật **`TCP_NODELAY`** để tắt Nagle; gộp thành một `Write()` cũng hết treo.
 
-**Cái bẫy:** Đổ lỗi cho database khi thấy độ trễ nền 40–200 ms trên RPC nhỏ do hai lần `Write()` liên tiếp thiếu `TCP_NODELAY`.
+**Ý chính:** Nagle chờ ACK còn delayed ACK chờ dữ liệu, nên hai lần ghi nhỏ bị treo 40–200 ms.
 
-> **Điểm cần nhớ khi phỏng vấn:** Nagle + Delayed ACK stalls small write-write-read patterns for 40–200 ms; fix it with `TCP_NODELAY` or batching writes.
+- **Nghi nhầm thủ phạm.** Độ trễ nền 40–200 ms trên RPC nhỏ thường là hai lần `Write()` thiếu `TCP_NODELAY`, không phải database.
+
+> **Điểm cần nhớ khi phỏng vấn:** Nagle + delayed ACK stalls write-write-read for 40–200 ms; fix with `TCP_NODELAY` or one `Write()`.
 
 ## Cần nhớ
 
-1. `SEQ` đếm theo byte, không đếm theo gói, giúp bên nhận ghép lại đúng thứ tự trước khi gọi `Read()`.
-2. ACK mang tính tích lũy và báo byte tiếp theo đang chờ; khoảng trống sinh ra ACK trùng.
-3. Gói mất phục hồi qua fast retransmit (3 ACK trùng) hoặc hết giờ RTO (chậm, kéo `cwnd` về 1 MSS).
-4. Flow control (`rwnd`) bảo vệ bộ nhớ bên nhận; congestion control (`cwnd`) bảo vệ đường mạng (`min(cwnd, rwnd)`).
-5. RFC 5681 dùng slow start tăng mũ tới `ssthresh`, rồi AIMD tăng tuyến tính (+1 MSS/RTT) và giảm `cwnd` khi mất gói.
-6. Nagle (RFC 896) + Delayed ACK làm treo write-write-read 40–200 ms; sửa bằng `TCP_NODELAY` hoặc gộp một lần `Write()`.
+1. `SEQ` đếm theo byte, nên bên nhận sắp lại segment trước khi `Read()`.
+2. ACK tích lũy; khoảng trống sinh ra ACK trùng.
+3. Fast retransmit (3 ACK trùng) hoặc RTO chậm hơn sẽ gửi lại dữ liệu mất.
+4. `rwnd` bảo vệ bên nhận, `cwnd` bảo vệ mạng: `min(cwnd, rwnd)`.
+5. Nagle + delayed ACK làm treo write-write-read; dùng `TCP_NODELAY` hoặc một `Write()`.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="Điều khiển luồng (rwnd) và kiểm soát tắc nghẽn (cwnd) khác nhau thế nào?">
-- `rwnd` do bên nhận công bố để bảo vệ bộ đệm nhân của mình khỏi bên gửi quá nhanh.
-- `cwnd` do bên gửi tính (RFC 5681) để bảo vệ router và đường truyền chung.
-- Số byte chưa ACK trên dây bị chặn ở mức `min(cwnd, rwnd)`.
+- `rwnd`: bên nhận bảo vệ bộ đệm của mình.
+- `cwnd`: bên gửi bảo vệ đường truyền chung.
+- Byte trên dây không vượt `min(cwnd, rwnd)`.
 </InterviewQ>
 
 <InterviewQ q="TCP phân biệt một gói bị rớt đơn lẻ với một kết nối đang im ắng bằng cách nào?">
-- Các segment sau tới nơi tạo ra ACK trùng; đủ 3 ACK trùng kích hoạt fast retransmit ngay.
-- Khi mất gói đuôi hoặc đường truyền rảnh, không có segment sau để tạo ACK trùng.
-- Bên gửi buộc phải chờ bộ đếm giờ RTO hết hạn mới phát lại.
+- Segment tới sau tạo ACK trùng; đủ 3 thì fast retransmit.
+- Mất gói đuôi thì không có segment nào tới sau để tạo ra chúng.
+- Bên gửi phải chờ bộ đếm giờ RTO.
 </InterviewQ>
 
 <InterviewQ q="Vì sao sequence number của TCP đếm theo byte thay vì đếm theo gói tin?">
-- TCP cung cấp dòng byte phẳng, cho phép chia lại kích thước khi gửi lại.
-- Đánh số byte giúp bên nhận đặt từng mảnh vào đúng vị trí trong bộ đệm ghép nối.
-- ACK tích lũy tự nhiên báo được byte liền mạch tiếp theo cần nhận.
+- TCP là dòng byte, nên gửi lại có thể chia segment khác.
+- Số byte đặt từng mảnh đúng chỗ trong bộ đệm ghép nối.
+- ACK tích lũy báo byte tiếp theo cần nhận.
 </InterviewQ>
 
 <InterviewQ q="Mô tả diễn biến của cwnd qua các pha slow start, congestion avoidance và khi mất gói.">
-- Slow start nhân đôi `cwnd` mỗi RTT tới khi chạm `ssthresh` hoặc mất gói.
-- Congestion avoidance (AIMD) tăng `cwnd` tuyến tính khoảng 1 MSS mỗi RTT.
-- 3 ACK trùng giảm đôi `cwnd` (fast recovery); hết giờ RTO kéo `cwnd` về 1 MSS.
+- Slow start nhân đôi `cwnd` mỗi RTT tới `ssthresh` hoặc khi mất gói.
+- Sau đó AIMD tăng ~1 MSS mỗi RTT.
+- 3 ACK trùng giảm đôi `cwnd`; hết giờ RTO kéo về 1 MSS.
 </InterviewQ>
 
 <InterviewQ q="Vì sao hai lần Write() nhỏ rồi gọi Read() có thể bị treo 40–200 ms, và cách xử lý?">
-- Nagle (RFC 896) giữ lần ghi nhỏ thứ hai lại trong khi lần đầu chưa có ACK.
-- Delayed ACK chờ 40–200 ms để gửi ké vào gói trả lời, tạo thế đứng chờ nhau.
-- Bật `TCP_NODELAY` hoặc gộp cả hai lần ghi thành một lần `Write()`.
+- Nagle giữ lần ghi nhỏ thứ hai tới khi lần đầu được ACK.
+- Delayed ACK chờ 40–200 ms để có gói trả lời, nên cả hai cùng chờ.
+- Bật `TCP_NODELAY` hoặc gộp hai lần ghi.
 </InterviewQ>
 
 </Vi>
