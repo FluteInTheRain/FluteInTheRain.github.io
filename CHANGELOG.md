@@ -4,6 +4,20 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-16 — Series Mạng máy tính (`net`): bài 14 cuối series (chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave4`):**
+  - Bài 14 `net-debugging-and-mock-interview` (EN 1.209 + VI 1.367 từ): cây quyết định theo tầng, `dig`/`ping`/`traceroute`/`curl -w`/`netstat` (Linux: `ss`), hành trình "gõ một URL" với 8 bước, mỗi bước link về bài và mục dạy nó, cách một vòng senior diễn ra. Quiz 25 câu (kèm `NetQ14Set3`..`5`), đăng ký `domains.ts`.
+  - Case thật: sự cố DNS của AWS DynamoDB ở us-east-1 (19–20/10/2025), nguồn `aws.amazon.com/message/101925/`, ghi ở `docs/superpowers/notes/net-cases.md`.
+  - Số liệu `dig`, `ping`, `traceroute`, `curl -w`, `netstat` là chạy thật trên máy tác giả (macOS, 16/12/2026).
+  - Cổng: `ladder.ts --all --strict` 14/14 sạch, `check:quiz-mix` đúng mục tiêu, 761 test pass, build 223 trang; 8 link anchor trong hình hành trình đã đối chiếu với tiêu đề bài đích.
+- **Ai quyết:** Khang giao bài 14; AI chọn case AWS vì Facebook 10/2021 đã được bài 3 link tới.
+- **Chưa chốt:**
+  - Không bắt được gói tin sống: `tcpdump` cần root nên `Net14Capture` là hình bố cục dòng theo man page, dùng địa chỉ RFC 5737 và ghi rõ trên trang.
+  - Phần "vòng phỏng vấn senior" là phương pháp 5 bước của series, không phải khảo sát vòng thật của công ty nào.
+  - Số trong quiz set 3–5 là giả định nêu trong đề, không đo.
+  - Dark mode chưa xem bằng mắt; 14 bài vẫn `draft: true`; chưa mở PR đợt 4, chưa gỡ draft, chưa cập nhật `AGENTS.md`.
+
 ## 2026-12-16 — Series Mạng máy tính (`net`): đợt 4 (bài 11–13, chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave4`):**
