@@ -36,25 +36,38 @@ import heroSluice from '../../assets/blog/go-three-rs-optimization-patterns-stre
 
 <Figure src={heroSluice} alt="Historic timber sluice gate letting a controlled stream of river water onto an overshot watermill wheel" caption="A mill takes a whole river through one narrow channel at a steady rate. Streaming a big input through one small buffer works the same way." sourceTitle="Wikimedia Commons: Waterwheel and Sluice Gate at Odell Mill" sourceUrl="https://commons.wikimedia.org/wiki/File:Waterwheel_and_Sluice_Gate_at_Odell_Mill_-_geograph.org.uk_-_290595.jpg" />
 
-This chapter starts from one idea: **measure first, then change the biggest cost**. Everything else follows from it. Once you know where the cost is, you climb from the cheapest and biggest wins to the smallest: the way the work is done (the algorithm), then how much memory the code allocates, then reusing objects with `sync.Pool`, then streaming big inputs, then batching, and last, goroutines. Each section builds on the one before it and ends with the sentence you can say in an interview. Every program and every number here was run on Go 1.27.1, Apple M2 (8 cores). The machine was busy with other jobs, so `allocs/op` and `B/op` are exact while times are rough; read the ratios, not the digits. How to benchmark and profile properly is in [Benchmarking and profiling](/blog/go-benchmarking-and-profiling/), and what the GC and the scheduler do is in [Runtime: scheduler, memory, GC](/blog/go-runtime-scheduler-memory-gc/).
+One idea runs through this post: **measure first, then change the biggest cost**. The tools below go from the biggest, cheapest win to the smallest:
+
+| Tool | The problem it solves |
+|---|---|
+| **algorithm** | The work itself is too big. |
+| **fewer allocations, `sync.Pool`** | Memory handed out and cleaned up costs time. |
+| **streaming** | The input is bigger than memory. |
+| **batching** | Every item pays a fixed cost. |
+| **goroutines** | One core is not enough. |
+
+Numbers come from Go 1.27.1 on a busy Apple M2 (8 cores): `allocs/op` and `B/op` are exact, times are rough, so read the ratios. See [Benchmarking and profiling](/blog/go-benchmarking-and-profiling/) and [Runtime: scheduler, memory, GC](/blog/go-runtime-scheduler-memory-gc/).
 
 ## 1. Measure first
 
-A service feels slow, and the urge is to start changing code. Measure, do not guess. The last chapter showed the tools; this one is about the habit. Write down the goal ("`GET /todos` at 1,000 todos: p99 under 5 ms, under 200 KB per request"), measure the current numbers, find where the time or memory goes, change one thing, and measure again. Stop when the goal is met.
+A service feels slow, and the urge is to start changing code. Do not guess. Write down the goal ("`GET /todos` at 1,000 todos: p99 under 5 ms, under 200 KB per request"), measure, find where the time or memory goes, change one thing, and measure again. Stop when the goal is met.
 
 <GoP15TfboLoop />
 
-Donald Knuth's line is the usual opener: about 97% of small efficiencies are not worth chasing, and the critical 3% is. The skill is knowing which part is which, and people are bad at guessing it. A profile shows it.
+Knuth: about 97% of small efficiencies are not worth chasing, the critical 3% is. People guess which is which badly; a profile shows it.
 
-**The traps.** Optimizing without a goal never ends. Changing three things at once leaves you not knowing which one helped, or which one broke the behaviour. So run the tests before and after every change: it is much easier to make a correct program fast than a fast program correct.
+**The core idea:** a written goal, one change at a time, a measurement after each.
+
+- Optimizing without a goal never ends.
+- Three changes at once hide which one helped or broke something. Run the tests before and after each change: it is easier to make a correct program fast than a fast program correct.
 
 > **Say it in an interview:** I start with a written goal and a measurement, find the bottleneck with a profile, change one thing, run the tests, measure again, and stop when the goal is met.
 
 ## 2. Why more pods do not fix a slow p99
 
-Once you have a measurement, the first tempting fix is more machines, so check what that buys. More pods add capacity: each pod sees fewer requests, so queues shrink. They do not change how long one request takes on one pod, so a request that is slow because of its code is slow on every copy.
+The tempting fix is more machines. More pods add capacity: each pod sees fewer requests, so queues shrink. They do not make one request faster, so a request that is slow because of its code is slow on every copy.
 
-A page that waits for many servers makes this worse. If each server is slow on 1 request in 100, a page that needs all of them is slow whenever any one is.
+A page that waits for many servers is worse. If each server is slow on 1 request in 100, a page that needs all of them is slow whenever any one is.
 
 ```go
 slow := 0.01
@@ -74,17 +87,19 @@ for _, servers := range []int{1, 10, 100} {
 
 <GoP15TailFanout />
 
-**The trap.** "Just scale it" is not wrong, it is untested. The Thanos project, a long-term store for Prometheus metrics, found its compaction too slow and memory-hungry. Its authors weighed a scheduler that spreads jobs over many machines, which would have roughly doubled or tripled the system's complexity. A few days of work on the algorithm and the code made compaction twice as fast and let it stream data from disk instead. Measure which case you are in before adding machines.
+**The core idea:** more pods raise capacity, not the speed of one request, and fan-out makes the slow tail worse.
+
+- "Just scale it" is untested, not wrong. Thanos (a long-term store for Prometheus metrics) found its compaction too slow and memory-hungry. A scheduler spreading jobs over many machines would have doubled or tripled the system's complexity; a few days on the algorithm and code made compaction twice as fast and let it stream data from disk. Measure before adding machines.
 
 > **Say it in an interview:** More pods raise capacity, not the speed of one request, and a page that waits on many servers is slow whenever any one of them is, so I measure before I scale.
 
 ## 3. The algorithm comes before the code
 
-If adding machines does not shorten one request, the work inside the request has to change, and the biggest lever there is the algorithm. The order is the algorithm, then the data structure, then the code. Efficient Go lists five levels from the top: the system (do less work per request), the algorithm and data structure, the code, the operating system, the hardware. A change at a higher level can make a lower one worthless.
+The biggest lever inside one request is the algorithm. Efficient Go lists five levels from the top: the system (less work per request), algorithm and data structure, code, operating system, hardware. A higher level can make a lower one worthless.
 
 <GoP15Levels />
 
-Here is a duplicate check on 10,000 distinct numbers, the worst case, because nothing stops the loop early.
+A duplicate check on 10,000 distinct numbers (the worst case, nothing stops the loop early):
 
 ```go
 func hasDupNested(xs []int) bool {
@@ -115,13 +130,16 @@ func hasDupMap(xs []int) bool {
 | nested loops, O(n²) | about 108 ms | 0 B |
 | map, O(n) | about 1.9 ms | 295,552 B, 33 allocs |
 
-**The trap.** The fast version allocates and the slow one does not. Counting allocations alone would pick the wrong winner, and no amount of tuning the nested loop catches up with a different algorithm. For 20 items the nested loop would be fine; the data size is part of the answer.
+**The core idea:** a better algorithm beats any tuning of a worse one.
+
+- The fast version allocates and the slow one does not, so counting allocations alone picks the wrong winner.
+- For 20 items the nested loop is fine: data size is part of the answer.
 
 > **Say it in an interview:** I change the algorithm or the amount of data first, then the code, then the hardware, because a better algorithm makes tuning the code irrelevant.
 
 ## 4. Allocate less in a hot path
 
-When the algorithm is already right, the next cost is memory. The last chapter's `allocs/op` column is the number to watch. Every allocation costs twice: once to hand out the memory, once for the GC to trace and free it. So allocate less: give slices and maps a capacity when you know the size, build strings with `strings.Builder`, avoid converting values to `any` in tight loops, and reuse a buffer you own.
+Next cost: memory. Every allocation costs twice, once to hand out and once for the GC to free. Watch `allocs/op`. Give slices and maps a capacity when you know the size, build strings with `strings.Builder`, avoid converting values to `any` in tight loops, and reuse a buffer you own.
 
 ```go
 out := make([]int, 0, len(in)) // one allocation, not a series of regrowths
@@ -141,13 +159,18 @@ All of these ran on 1,000 elements (`go test -bench . -benchmem -cpu 1`):
 | `fmt.Sprintf("%d", i)`, then `strconv.Itoa(i)` | ~330 ns | ~100 ns |
 | `[]any` holding ints (each int above 255 is boxed), then `[]int` | 1,001 allocs, 24,384 B, ~88 µs | 0 allocs, ~9 µs |
 
-**The traps.** `append` grows the capacity in steps, each step a new allocation. `s += x` copies the whole string every turn, so it is quadratic in a loop. A `Builder` must not be copied after first use. A reused buffer must not be handed to callers that keep it: the next call overwrites their bytes. Copy it, or let the caller own the buffer. Preallocating a huge capacity "just in case" wastes memory, so use it when you know a good estimate. And do not trade clarity for this in code that runs twice a day; a [benchmark](/blog/go-benchmarking-and-profiling/) tells you where it counts.
+**The core idea:** fewer allocations means less work for you and for the GC.
+
+- `append` grows the capacity in steps, each step a new allocation. `s += x` copies the whole string every turn, so it is quadratic in a loop.
+- A `Builder` must not be copied after first use.
+- A reused buffer must not go to callers that keep it: the next call overwrites their bytes. Copy it, or let the caller own it.
+- A huge capacity "just in case" wastes memory. Do not trade clarity in code that runs twice a day.
 
 > **Say it in an interview:** I give slices and maps a capacity, build strings with `strings.Builder`, avoid boxing into `any`, and prove each change with `-benchmem` and `allocs/op`.
 
 ## 5. Reusing objects with `sync.Pool`
 
-Preallocating helps when you know the size; when a short-lived object is expensive to build, you can reuse it instead of allocating a new one. A `sync.Pool` is a shared cache of temporary objects that cost something to create, such as buffers, so that one request can reuse what a finished request left behind. You `Get` one, reset it, use it, and `Put` it back.
+A `sync.Pool` is a shared stock of temporary objects, such as buffers, so one request reuses what a finished one left behind: `Get`, reset, use, `Put`.
 
 ```go
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
@@ -161,7 +184,7 @@ func render(name string) int {
 }
 ```
 
-For this function the pool took 3 allocs and 128 B (~790 ns) down to 1 alloc and 16 B (~450 ns). It also has five ways to hurt you, and the program below shows two of them with `GOMAXPROCS(1)` so the results are repeatable.
+For this function the pool took 3 allocs and 128 B (~790 ns) down to 1 alloc and 16 B (~450 ns). The program below shows two of its dangers, with `GOMAXPROCS(1)` so the results are repeatable.
 
 ```go
 b := pool.Get().(*bytes.Buffer)
@@ -191,19 +214,19 @@ after 2 more GCs: ""
 ```
 </TerminalOutput>
 
-**The traps.**
+**The core idea:** a pool is a temporary stock the GC may empty, not a cache.
 
-1. **Not a cache.** `Get` may return a new object at any time, so never keep state you need in it.
-2. **Always `Reset`.** An object comes back as the last user left it.
-3. **Big objects stay big.** One huge request grows a buffer, the buffer goes back, and small requests keep it alive. This is [golang/go issue 23199](https://github.com/golang/go/issues/23199), and `fmt` handles it: in Go 1.27.1 `(*pp).free` (`src/fmt/print.go`, line 163) drops a buffer over 64 KiB instead of putting it back.
-4. **It may not pay off.** Put pointers in, not values (a slice stored in `any` is boxed, which allocates on every `Put`), and benchmark before merging. A pool that cuts bytes allocated by 98% but changes the time by 2% is not worth its risk.
-5. **Do not use it after `Put`.** Once returned, the object belongs to the pool, so another request can take and overwrite it while you still read it.
+- **Never keep state in it.** `Get` may return a new object at any time.
+- **Always `Reset`.** An object comes back as the last user left it.
+- **Big objects stay big.** One huge request grows a buffer, it goes back, and small requests keep it alive ([golang/go issue 23199](https://github.com/golang/go/issues/23199)). `fmt` handles it: in Go 1.27.1 `(*pp).free` (`src/fmt/print.go`, line 163) drops a buffer over 64 KiB instead of putting it back.
+- **It may not pay off.** Put pointers in, not values (a slice stored in `any` is boxed, allocating on every `Put`), and benchmark first. Cutting bytes by 98% but time by 2% is not worth the risk.
+- **Do not use it after `Put`.** Another request can take and overwrite it while you read.
 
 > **Say it in an interview:** `sync.Pool` is a temporary cache the GC may empty, so I always `Reset` what I take, keep no state in it, and benchmark before I merge it.
 
 ## 6. Streaming a big input
 
-Pooling reuses small objects, but some inputs are simply bigger than memory. Stream it. Read a piece, process it, drop it, so memory stays flat whatever the input size. `os.ReadFile` and `io.ReadAll` need the whole input plus working copies; `bufio.Scanner`, `bufio.Reader` and `json.Decoder` take a bounded piece at a time.
+Some inputs are bigger than memory. **Stream** them: read a piece, process it, drop it, so memory stays flat. `os.ReadFile` and `io.ReadAll` need the whole input plus copies; `bufio.Scanner`, `bufio.Reader` and `json.Decoder` take a bounded piece at a time.
 
 ```go
 f, err := os.Open(path)
@@ -223,7 +246,7 @@ for sc.Scan() {
 return total, sc.Err()
 ```
 
-I summed 2,000,000 lines (7.78 MB). Reading it all with `os.ReadFile`, then `bytes.Split`, allocated 55.8 MB and took about 390 ms; the `Scanner` allocated 4.3 KB and took about 170 ms. For a JSON array of 200,000 objects (10.2 MB), `io.ReadAll` plus `json.Unmarshal` allocated 91.4 MB and `json.NewDecoder(f)` with one `Decode` per element allocated 22.4 MB, but the time was no better (about 510 ms against 590 ms). Streaming buys memory, not always speed.
+Summing 2,000,000 lines (7.78 MB): `os.ReadFile` plus `bytes.Split` allocated 55.8 MB in about 390 ms; the `Scanner` allocated 4.3 KB in about 170 ms. For a JSON array of 200,000 objects (10.2 MB), `io.ReadAll` plus `json.Unmarshal` allocated 91.4 MB, and `json.NewDecoder(f)` with one `Decode` per element allocated 22.4 MB, but the time was no better (about 510 ms against 590 ms). Streaming buys memory, not always speed.
 
 ```go
 dec := json.NewDecoder(f)
@@ -239,13 +262,16 @@ for dec.More() {
 }
 ```
 
-**The traps.** Check `sc.Err()` after the loop. A `Scanner` rejects a line over 64 KiB (`bufio.Scanner: token too long`) and `Scan` then just returns false, so without the error check you lose data silently. `sc.Buffer(make([]byte, 0, 64*1024), 1<<20)` raises the limit. Also, streaming keeps the file open longer, so close it, and cancel with a `context` if the input is slow.
+**The core idea:** process one bounded piece at a time and memory stays flat.
+
+- Check `sc.Err()` after the loop. A `Scanner` rejects a line over 64 KiB (`bufio.Scanner: token too long`) and `Scan` just returns false, so without the check you lose data silently. `sc.Buffer(make([]byte, 0, 64*1024), 1<<20)` raises the limit.
+- Streaming keeps the file open longer: close it, and use a `context` to cancel a slow input.
 
 > **Say it in an interview:** I stream with `bufio.Scanner` or `json.Decoder` so memory stays flat, check `Err()` after the loop, and measure time too, because streaming saves memory more reliably than time.
 
 ## 7. Batching and avoiding copies
 
-Streaming handles one piece at a time, and each piece often pays a fixed cost, so the next saving is to pay it less often. Batching pays one fixed cost for many items. The usual fixed costs are a system call, a network round trip or a transaction. Avoiding copies means passing the data and not moving it again.
+Each item often pays a fixed cost: a system call, a network round trip or a transaction. **Batching** pays it once for many items. Avoiding copies means passing the data without moving it again.
 
 ```go
 w := bufio.NewWriter(f)
@@ -257,19 +283,23 @@ if err := w.Flush(); err != nil { // do not forget
 }
 ```
 
-Writing 1,000 short lines to a temp file one `WriteString` at a time took about 3.8 ms; through a `bufio.Writer` it took about 71 µs, because 1,000 system calls became a few. The same idea covers batching database inserts and sending messages in groups.
+1,000 short lines written one `WriteString` at a time took about 3.8 ms; through a `bufio.Writer`, about 71 µs, because 1,000 system calls became a few. Database inserts and message sends batch the same way.
 
-For copies, passing a 4 KiB struct by value took about 510 ns per call and passing a pointer about 12 ns (both with `//go:noinline`). That does not mean "pointers everywhere": small structs are cheap to copy, pointers can make values escape to the heap, and shared pointers bring aliasing bugs.
+Passing a 4 KiB struct by value took about 510 ns per call, a pointer about 12 ns (both `//go:noinline`). Not "pointers everywhere": small structs are cheap to copy, pointers can make values escape to the heap, and shared pointers bring aliasing bugs.
 
-**The traps.** Forgetting `Flush` loses the last buffered data. A sub-slice `big[:8]` still keeps the whole array alive: in the test, `cap(head)` was 1,048,576 while `slices.Clone(head)` had capacity 8. And struct field order matters only when you hold millions of them: `bool, int64, bool, int32` is 24 bytes and `int64, int32, bool, bool` is 16, so 1,000,000 of them are 24 MB against 16 MB. Do not reorder fields in a type you hold a few of.
+**The core idea:** pay a fixed cost once for many items, and do not move big data twice.
+
+- Forgetting `Flush` loses the last buffered data.
+- A sub-slice `big[:8]` still keeps the whole array alive: in the test, `cap(head)` was 1,048,576 while `slices.Clone(head)` had capacity 8.
+- Struct field order matters only with millions of values: `bool, int64, bool, int32` is 24 bytes and `int64, int32, bool, bool` is 16, so 1,000,000 of them are 24 MB against 16 MB. Do not reorder a type you hold a few of.
 
 > **Say it in an interview:** Batching pays one fixed cost, like a system call or a round trip, for many items, and I remember to `Flush` the buffer at the end.
 
 ## 8. Speeding it up with goroutines
 
-After the single-goroutine costs are cut, the last lever is to use more cores. That works only when the work is large enough and can be split. CPU-bound work gains up to the number of cores, and always less, because of coordination and the part that stays serial. Work that waits (network, disk) gains more, because the goroutines wait together.
+The last lever is more cores, when the work is big and splittable. CPU-bound work gains up to the core count, always less (coordination, serial parts). Work that waits (network, disk) gains more, because goroutines wait together.
 
-I ran a small CPU-bound job over 1,000,000 numbers on 8 cores:
+A CPU-bound job over 1,000,000 numbers on 8 cores:
 
 | Version | Time | Allocated |
 |---|---|---|
@@ -277,59 +307,66 @@ I ran a small CPU-bound job over 1,000,000 numbers on 8 cores:
 | one goroutine per number, results added under a mutex | about 1,110 ms | 48 MB, 1,000,000 allocs |
 | one goroutine per core, each with its own range | about 205 ms | 592 B |
 
-**The trap.** If the goroutines all add into one shared variable, updates are lost (a data race); give each goroutine its own partial sum, or use a mutex or an atomic, and let `-race` confirm. The goroutine per item was slower than the plain loop: each task was too small to pay for starting a goroutine and taking a lock. Even the good version gave about 3.8 times on 8 cores, not 8. Split the work into a few big pieces, one per core, with no shared state, and worker pools and pipelines build on that ([Concurrency patterns](/blog/go-concurrency-patterns-worker-pools-pipelines/)). Run the race detector, and note that `GOMAXPROCS` in a container is its own topic in [Runtime: scheduler, memory, GC](/blog/go-runtime-scheduler-memory-gc/).
+**The core idea:** a few big pieces, one per core, with no shared state.
+
+- Goroutines adding into one shared variable lose updates (a data race). Give each its own partial sum, or use a mutex or an atomic, and let `-race` confirm.
+- One goroutine per item was slower than the plain loop: each task was too small to pay for starting a goroutine and taking a lock.
+- Even the good version gave about 3.8 times on 8 cores, not 8. Worker pools build on this ([Concurrency patterns](/blog/go-concurrency-patterns-worker-pools-pipelines/)).
 
 > **Say it in an interview:** I ask whether the work is CPU-bound or waits on I/O and whether it splits with no shared state, then I use a few big pieces, one per core, and expect less than a linear gain.
 
 ## 9. When a faster version is not worth it
 
-Every step above has a price, so the last question is when to stop. A faster version is not worth it when it already meets the goal, when the code runs rarely, or when it costs more to read and maintain than it saves. A 10% gain on a function that is 1% of the total is a 0.1% gain, and a clever version you must explain to every new teammate has a running cost.
+When do you stop? When the goal is met, the code runs rarely, or it costs more to read than it saves. A 10% gain on a function that is 1% of the total is 0.1%, and a clever version has a running cost in explanations.
 
-**The traps.** `unsafe` tricks, hand-rolled parsers and pooled everything are easy to write and hard to review. Each one needs a benchmark that proves a gain in the system you run, not just in a microbenchmark, and a test that proves the result is unchanged. If a change breaks the tests, revert it and try again at a higher level: the algorithm, or sending less data.
+**The core idea:** a fast version must prove its gain in the real system.
+
+- `unsafe` tricks, hand-rolled parsers and pooled everything are easy to write and hard to review. Each needs a benchmark that proves a gain beyond a microbenchmark, and a test that proves the result is unchanged.
+- If a change breaks the tests, revert it and try a higher level: the algorithm, or sending less data.
 
 > **Say it in an interview:** I stop when the goal is met, because a small gain on a cold path costs readability and review time for almost nothing.
 
 ## Remember this
 
-1. Measure first: set a goal, measure, change one thing, measure again, and stop when the goal is met.
-2. More pods raise capacity, not the speed of one request, and fan-out makes the slow tail worse.
-3. Change the algorithm and the data before the code, and the code before the hardware.
-4. Cut allocations with `make(..., n)`, `strings.Builder` and no `any` in hot loops, and read the time too; `sync.Pool` is a temporary cache the GC may empty, so `Reset` every object and do not keep huge buffers.
-5. Stream big inputs so memory stays flat, and check `Scanner.Err()` and the 64 KiB line limit.
-6. Batch many items into one fixed cost and remember `Flush`; pass big structs by pointer only when it measures.
-7. Use goroutines on a few big pieces, one per core; the gain is always below the core count.
-8. A faster version that already meets the goal, or runs rarely, is not worth its cost to read.
+1. Measure first: set a goal, change one thing, measure again, stop when it is met.
+2. More pods raise capacity, not one request's speed, and fan-out worsens the slow tail.
+3. Algorithm and data first, then code, then hardware.
+4. Cut allocations with `make(..., n)`, `strings.Builder`, no `any` in hot loops; `sync.Pool` is a temporary cache, so `Reset` every object and drop huge buffers.
+5. Stream big inputs, and check `Scanner.Err()` and the 64 KiB line limit.
+6. Batch many items into one fixed cost and `Flush`; use pointers for big structs only when it measures.
+7. Goroutines on a few big pieces, one per core; the gain stays below the core count.
+8. A faster version that meets the goal, or runs rarely, is not worth its cost to read.
 
 ## Asked in interviews
 
 <InterviewQ q="A Go endpoint is too slow. How do you approach it?">
-- Start with a written goal and a measurement, not a guess: p99 latency and memory per request at a stated data size.
-- Find the bottleneck with a profile, change one thing, run the tests, and measure again; stop when you meet the goal.
-- Say which level you change first: the algorithm or the amount of data, before the code, before the hardware.
+- Start with a written goal and a measurement: p99 and memory per request at a stated data size.
+- Profile, change one thing, run the tests, measure again; stop at the goal.
+- Change the algorithm or data size first, then the code, then the hardware.
 </InterviewQ>
 
 <InterviewQ q="What is sync.Pool and what are its pitfalls?">
-- A shared pool of temporary objects (usually buffers) that one request can reuse; `Get`, `Reset`, use, `Put`.
-- It is not a cache: the GC may empty it, so keep no state in it, and always `Reset` what you take.
-- Huge pooled buffers stay in memory, and the gain may be small, so benchmark before and after.
+- A shared pool of temporary objects (usually buffers); `Get`, `Reset`, use, `Put`.
+- Not a cache: the GC may empty it, so keep no state in it and always `Reset`.
+- Huge pooled buffers stay in memory and the gain may be small, so benchmark.
 </InterviewQ>
 
 <InterviewQ q="How do you reduce allocations in a hot path?">
-- Give slices and maps a capacity when you know the size, and use `strings.Builder` for building strings.
-- Avoid boxing values into `any` and needless `string` and `[]byte` conversions in loops; reuse a buffer you own.
-- Prove it with `-benchmem` and `allocs/op`, and say the cost: a pool or a buffer you reuse makes the code harder to follow.
+- Give slices and maps a capacity; use `strings.Builder`.
+- Avoid boxing into `any` and needless `string` and `[]byte` conversions; reuse a buffer you own.
+- Prove it with `-benchmem`, and name the cost: reuse makes code harder to follow.
 </InterviewQ>
 
 <InterviewQ q="How would you process a 5 GB file or a huge JSON array without running out of memory?">
-- Stream it: `bufio.Scanner` or `bufio.Reader` for lines, `json.Decoder` with `More` and `Decode` for an array.
-- Say the limits: the 64 KiB token limit of `Scanner` (use `Buffer`) and checking `Err()` after the loop.
-- Add that streaming saves memory, but not always time, so measure both.
+- Stream: `bufio.Scanner` or `bufio.Reader` for lines, `json.Decoder` with `More` and `Decode` for an array.
+- Limits: the 64 KiB token limit of `Scanner` (use `Buffer`), and check `Err()` after the loop.
+- Streaming saves memory, not always time: measure both.
 </InterviewQ>
 
 <InterviewQ q="Would you add goroutines to speed this up?">
-- First ask whether the work is CPU-bound or waits on I/O, and whether it can be split with no shared state.
-- A goroutine per tiny item is often slower than the plain loop; split into a few big pieces, one per core.
-- Expect less than a linear gain, and check with the race detector and a benchmark.
+- Ask whether the work is CPU-bound or waits on I/O, and whether it splits with no shared state.
+- A goroutine per tiny item is often slower than a plain loop; use a few big pieces, one per core.
+- Expect less than a linear gain; check with `-race` and a benchmark.
 </InterviewQ>
 
 </En>
@@ -338,25 +375,38 @@ Every step above has a price, so the last question is when to stop. A faster ver
 
 <Figure src={heroSluice} alt="Cửa cống gỗ cổ điều tiết dòng nước sông chảy đều lên bánh xe nước của một cối xay" caption="Cối xay đưa cả một dòng sông qua một lòng hẹp với nhịp đều. Streaming một đầu vào lớn qua một buffer nhỏ cũng chạy theo cách đó." sourceTitle="Wikimedia Commons: Waterwheel and Sluice Gate at Odell Mill" sourceUrl="https://commons.wikimedia.org/wiki/File:Waterwheel_and_Sluice_Gate_at_Odell_Mill_-_geograph.org.uk_-_290595.jpg" />
 
-Chương này bắt đầu từ một ý: **đo trước, rồi mới đổi cái tốn nhất**. Mọi thứ còn lại suy ra từ đó. Khi đã biết chi phí nằm ở đâu, bạn leo từ những cái lợi lớn và rẻ nhất xuống cái nhỏ nhất: cách làm việc (thuật toán), rồi lượng bộ nhớ code cấp phát, rồi tái dùng đối tượng bằng `sync.Pool`, rồi streaming dữ liệu lớn, rồi batching, và cuối cùng là goroutine. Mỗi mục dựa trên mục trước và kết thúc bằng câu bạn có thể nói khi phỏng vấn. Mọi chương trình và con số ở đây đều đã chạy trên Go 1.27.1, Apple M2 (8 nhân). Máy lúc đó đang bận việc khác, nên `allocs/op` và `B/op` là chính xác còn thời gian chỉ là ước chừng; hãy đọc tỉ lệ, đừng đọc từng chữ số. Cách benchmark và profile cho đúng nằm ở [Benchmark và profiling](/blog/go-benchmarking-and-profiling/), còn GC và scheduler làm gì nằm ở [Runtime: scheduler, bộ nhớ, GC](/blog/go-runtime-scheduler-memory-gc/).
+Một ý xuyên suốt bài này: **đo trước, rồi mới đổi cái tốn nhất**. Các công cụ dưới đây đi từ cái lợi lớn, rẻ nhất xuống cái nhỏ nhất:
+
+| Công cụ | Vấn đề nó giải |
+|---|---|
+| **thuật toán** | Bản thân việc cần làm quá lớn. |
+| **cấp phát ít hơn, `sync.Pool`** | Bộ nhớ cấp ra rồi dọn đi tốn thời gian. |
+| **streaming** | Đầu vào lớn hơn bộ nhớ. |
+| **batching** | Mỗi phần tử đều trả một chi phí cố định. |
+| **goroutine** | Một nhân là chưa đủ. |
+
+Số liệu chạy trên Go 1.27.1, Apple M2 (8 nhân) đang bận: `allocs/op` và `B/op` chính xác, thời gian ước chừng, nên hãy đọc tỉ lệ. Xem [Benchmark và profiling](/blog/go-benchmarking-and-profiling/) và [Runtime: scheduler, bộ nhớ, GC](/blog/go-runtime-scheduler-memory-gc/).
 
 ## 1. Đo trước
 
-Một service thấy chậm, và cơn thôi thúc là sửa code ngay. Hãy đo, đừng đoán. Chương trước đã giới thiệu công cụ; chương này nói về thói quen. Viết mục tiêu ra ("`GET /todos` với 1.000 todo: p99 dưới 5 ms, dưới 200 KB mỗi request"), đo số hiện tại, tìm xem thời gian hoặc bộ nhớ đi đâu, đổi một thứ, rồi đo lại. Đạt mục tiêu thì dừng.
+Một service thấy chậm, và cơn thôi thúc là sửa code ngay. Đừng đoán. Viết mục tiêu ra ("`GET /todos` với 1.000 todo: p99 dưới 5 ms, dưới 200 KB mỗi request"), đo, tìm xem thời gian hoặc bộ nhớ đi đâu, đổi một thứ, rồi đo lại. Đạt mục tiêu thì dừng.
 
 <GoP15TfboLoop />
 
-Câu của Donald Knuth thường được dùng để mở đầu: khoảng 97% những tối ưu nhỏ không đáng theo đuổi, còn 3% quan trọng thì đáng. Kỹ năng là biết phần nào là phần nào, mà con người đoán rất tệ. Profile chỉ ra điều đó.
+Knuth: khoảng 97% tối ưu nhỏ không đáng theo đuổi, 3% quan trọng thì đáng. Con người đoán phần nào là phần nào rất tệ; profile chỉ ra điều đó.
 
-**Cái bẫy.** Tối ưu không có mục tiêu thì không bao giờ kết thúc. Đổi ba thứ cùng lúc thì bạn không biết thứ nào có ích, hoặc thứ nào làm hỏng hành vi. Vì vậy hãy chạy test trước và sau mỗi thay đổi: làm một chương trình đúng chạy nhanh dễ hơn nhiều so với làm một chương trình nhanh chạy đúng.
+**Bản chất:** có mục tiêu viết ra, mỗi lần đổi một thứ, đo sau mỗi thay đổi.
+
+- Tối ưu không có mục tiêu thì không bao giờ kết thúc.
+- Đổi ba thứ cùng lúc thì không biết thứ nào có ích hay làm hỏng. Chạy test trước và sau mỗi thay đổi: làm chương trình đúng chạy nhanh dễ hơn làm chương trình nhanh chạy đúng.
 
 > **Điểm cần nhớ khi phỏng vấn:** I start with a written goal and a measurement, find the bottleneck with a profile, change one thing, run the tests, measure again, and stop when the goal is met.
 
 ## 2. Vì sao thêm pod không chữa được p99 chậm
 
-Có số đo rồi, cách chữa dễ nghĩ tới đầu tiên là thêm máy, nên hãy xem nó mua được gì. Thêm pod tăng capacity: mỗi pod nhận ít request hơn nên hàng đợi ngắn lại. Nó không đổi thời gian của một request trên một pod, nên request chậm vì chính code thì chậm trên mọi bản sao.
+Cách chữa dễ nghĩ tới là thêm máy. Thêm pod tăng capacity: mỗi pod nhận ít request hơn nên hàng đợi ngắn lại. Nó không làm một request nhanh hơn, nên request chậm vì chính code thì chậm trên mọi bản sao.
 
-Một trang chờ nhiều server làm chuyện này tệ hơn. Nếu mỗi server chậm 1 request trên 100, một trang cần tất cả chúng sẽ chậm mỗi khi có một server chậm.
+Một trang chờ nhiều server còn tệ hơn. Nếu mỗi server chậm 1 request trên 100, một trang cần tất cả chúng sẽ chậm mỗi khi có một server chậm.
 
 ```go
 slow := 0.01
@@ -376,17 +426,19 @@ for _, servers := range []int{1, 10, 100} {
 
 <GoP15TailFanout />
 
-**Cái bẫy.** "Cứ scale lên" không sai, chỉ là chưa được kiểm chứng. Dự án Thanos, nơi lưu metric Prometheus dài hạn, thấy compaction của mình quá chậm và ngốn bộ nhớ. Các tác giả cân nhắc một scheduler chia việc cho nhiều máy, thứ sẽ làm hệ thống phức tạp gấp đôi hoặc gấp ba. Vài ngày sửa thuật toán và code đã làm compaction nhanh gấp đôi và cho nó đọc dữ liệu từ đĩa theo dòng. Hãy đo để biết mình đang ở trường hợp nào trước khi thêm máy.
+**Bản chất:** thêm pod tăng capacity chứ không tăng tốc một request, và fan-out làm cái đuôi chậm tệ hơn.
+
+- "Cứ scale lên" chưa được kiểm chứng, chứ không sai. Thanos (nơi lưu metric Prometheus dài hạn) thấy compaction quá chậm và ngốn bộ nhớ. Một scheduler chia việc cho nhiều máy sẽ làm hệ thống phức tạp gấp đôi hoặc gấp ba; vài ngày sửa thuật toán và code đã làm compaction nhanh gấp đôi và cho nó đọc dữ liệu từ đĩa theo dòng. Hãy đo trước khi thêm máy.
 
 > **Điểm cần nhớ khi phỏng vấn:** More pods raise capacity, not the speed of one request, and a page that waits on many servers is slow whenever any one of them is, so I measure before I scale.
 
 ## 3. Thuật toán đi trước code
 
-Nếu thêm máy không rút ngắn một request thì việc bên trong request phải đổi, và đòn bẩy lớn nhất ở đó là thuật toán. Thứ tự là thuật toán, rồi cấu trúc dữ liệu, rồi mới tới code. Efficient Go liệt kê năm tầng từ trên xuống: hệ thống (mỗi request làm ít việc hơn), thuật toán và cấu trúc dữ liệu, code, hệ điều hành, phần cứng. Một thay đổi ở tầng cao có thể làm tầng thấp hơn mất giá trị.
+Đòn bẩy lớn nhất bên trong một request là thuật toán. Efficient Go liệt kê năm tầng từ trên xuống: hệ thống (mỗi request làm ít việc hơn), thuật toán và cấu trúc dữ liệu, code, hệ điều hành, phần cứng. Tầng cao có thể làm tầng thấp mất giá trị.
 
 <GoP15Levels />
 
-Đây là phép kiểm tra trùng trên 10.000 số khác nhau, trường hợp xấu nhất vì không có gì làm vòng lặp dừng sớm.
+Kiểm tra trùng trên 10.000 số khác nhau (trường hợp xấu nhất, không gì làm vòng lặp dừng sớm):
 
 ```go
 func hasDupNested(xs []int) bool {
@@ -417,13 +469,16 @@ func hasDupMap(xs []int) bool {
 | hai vòng lồng, O(n²) | khoảng 108 ms | 0 B |
 | dùng map, O(n) | khoảng 1,9 ms | 295.552 B, 33 allocs |
 
-**Cái bẫy.** Bản nhanh lại cấp phát còn bản chậm thì không. Chỉ đếm cấp phát sẽ chọn nhầm người thắng, và không có chuyện tinh chỉnh vòng lồng cho đuổi kịp một thuật toán khác. Với 20 phần tử thì vòng lồng vẫn ổn; cỡ dữ liệu là một phần của câu trả lời.
+**Bản chất:** thuật toán tốt hơn thắng mọi cách tinh chỉnh một thuật toán tệ hơn.
+
+- Bản nhanh lại cấp phát còn bản chậm thì không, nên chỉ đếm cấp phát sẽ chọn nhầm người thắng.
+- Với 20 phần tử thì vòng lồng vẫn ổn; cỡ dữ liệu là một phần của câu trả lời.
 
 > **Điểm cần nhớ khi phỏng vấn:** I change the algorithm or the amount of data first, then the code, then the hardware, because a better algorithm makes tuning the code irrelevant.
 
 ## 4. Cấp phát ít hơn ở đoạn code chạy nhiều
 
-Khi thuật toán đã đúng, chi phí tiếp theo là bộ nhớ. Cột `allocs/op` ở chương trước là con số cần nhìn. Mỗi lần cấp phát tốn hai lần: một lần để cấp bộ nhớ, một lần để GC quét và giải phóng. Vì vậy hãy cấp phát ít đi: cho slice và map một capacity khi biết kích thước, dựng chuỗi bằng `strings.Builder`, tránh ép giá trị sang `any` trong vòng lặp nóng, và tái dùng buffer mình sở hữu.
+Chi phí tiếp theo: bộ nhớ. Mỗi lần cấp phát tốn hai lần, một lần cấp ra, một lần để GC giải phóng. Hãy nhìn `allocs/op`. Cho slice và map một capacity khi biết kích thước, dựng chuỗi bằng `strings.Builder`, tránh ép giá trị sang `any` trong vòng lặp nóng, và tái dùng buffer mình sở hữu.
 
 ```go
 out := make([]int, 0, len(in)) // one allocation, not a series of regrowths
@@ -443,13 +498,18 @@ Tất cả chạy trên 1.000 phần tử (`go test -bench . -benchmem -cpu 1`):
 | `fmt.Sprintf("%d", i)`, rồi `strconv.Itoa(i)` | ~330 ns | ~100 ns |
 | `[]any` chứa số int (mỗi số trên 255 bị boxing), rồi `[]int` | 1.001 allocs, 24.384 B, ~88 µs | 0 allocs, ~9 µs |
 
-**Những cái bẫy.** `append` tăng capacity theo từng bước, mỗi bước là một lần cấp phát mới. `s += x` sao chép cả chuỗi mỗi vòng, nên trong vòng lặp nó là bậc hai. Không được sao chép `Builder` sau lần dùng đầu. Buffer tái dùng không được đưa cho nơi gọi giữ lại: lần gọi sau sẽ ghi đè byte của họ. Hãy sao chép nó, hoặc để nơi gọi sở hữu buffer. Cấp sẵn một capacity khổng lồ "cho chắc" thì phí bộ nhớ, nên chỉ dùng khi bạn ước lượng được. Và đừng đánh đổi độ dễ đọc ở đoạn code mỗi ngày chạy hai lần; [benchmark](/blog/go-benchmarking-and-profiling/) cho biết chỗ nào đáng.
+**Bản chất:** cấp phát ít hơn nghĩa là bạn và GC đều làm ít việc hơn.
+
+- `append` tăng capacity theo từng bước, mỗi bước là một lần cấp phát mới. `s += x` sao chép cả chuỗi mỗi vòng, nên trong vòng lặp nó là bậc hai.
+- Không được sao chép `Builder` sau lần dùng đầu.
+- Buffer tái dùng không được đưa cho nơi gọi giữ lại: lần gọi sau ghi đè byte của họ. Hãy sao chép, hoặc để nơi gọi sở hữu.
+- Capacity khổng lồ "cho chắc" thì phí bộ nhớ. Đừng đánh đổi độ dễ đọc ở code mỗi ngày chạy hai lần.
 
 > **Điểm cần nhớ khi phỏng vấn:** I give slices and maps a capacity, build strings with `strings.Builder`, avoid boxing into `any`, and prove each change with `-benchmem` and `allocs/op`.
 
 ## 5. Tái dùng đối tượng bằng `sync.Pool`
 
-Cấp sẵn capacity giúp khi bạn biết cỡ; còn khi một đối tượng tạm tốn công dựng, bạn có thể dùng lại thay vì cấp mới. `sync.Pool` là một kho chung các đối tượng tạm tốn công tạo, như buffer, để một request dùng lại thứ mà request đã xong để lại. Bạn `Get` một cái, reset nó, dùng, rồi `Put` trả về.
+`sync.Pool` là kho chung các đối tượng tạm, như buffer, để một request dùng lại thứ request đã xong để lại: `Get`, reset, dùng, `Put`.
 
 ```go
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
@@ -463,7 +523,7 @@ func render(name string) int {
 }
 ```
 
-Với hàm này, pool đưa 3 allocs và 128 B (~790 ns) xuống 1 alloc và 16 B (~450 ns). Nó cũng có năm cách làm bạn đau, và chương trình dưới đây cho thấy hai cách, dùng `GOMAXPROCS(1)` để kết quả lặp lại được.
+Với hàm này, pool đưa 3 allocs và 128 B (~790 ns) xuống 1 alloc và 16 B (~450 ns). Chương trình dưới đây cho thấy hai mối nguy của nó, dùng `GOMAXPROCS(1)` để kết quả lặp lại được.
 
 ```go
 b := pool.Get().(*bytes.Buffer)
@@ -493,19 +553,19 @@ after 2 more GCs: ""
 ```
 </TerminalOutput>
 
-**Những cái bẫy.**
+**Bản chất:** pool là kho tạm mà GC có thể làm rỗng, không phải cache.
 
-1. **Không phải cache.** `Get` có thể trả về đối tượng mới bất cứ lúc nào, nên đừng giữ trong đó trạng thái bạn cần.
-2. **Luôn `Reset`.** Đối tượng quay về đúng như người dùng trước để lại.
-3. **Đối tượng to cứ to mãi.** Một request khổng lồ làm buffer phình ra, buffer được trả về, rồi các request nhỏ giữ nó sống. Đó là [golang/go issue 23199](https://github.com/golang/go/issues/23199), và `fmt` đã xử lý: trong Go 1.27.1 `(*pp).free` (`src/fmt/print.go`, dòng 163) bỏ buffer trên 64 KiB thay vì trả về pool.
-4. **Có thể không đáng.** Bỏ con trỏ vào pool, đừng bỏ giá trị (một slice bỏ vào `any` bị boxing, nên mỗi lần `Put` lại cấp phát), và benchmark trước khi merge. Pool giảm 98% byte cấp phát nhưng đổi thời gian 2% thì không đáng rủi ro của nó.
-5. **Đừng dùng sau `Put`.** Trả về rồi thì đối tượng thuộc về pool, nên request khác có thể lấy và ghi đè trong khi bạn vẫn đang đọc.
+- **Đừng giữ trạng thái trong đó.** `Get` có thể trả về đối tượng mới bất cứ lúc nào.
+- **Luôn `Reset`.** Đối tượng quay về đúng như người dùng trước để lại.
+- **Đối tượng to cứ to mãi.** Một request khổng lồ làm buffer phình ra, nó được trả về, rồi các request nhỏ giữ nó sống ([golang/go issue 23199](https://github.com/golang/go/issues/23199)). `fmt` đã xử lý: trong Go 1.27.1 `(*pp).free` (`src/fmt/print.go`, dòng 163) bỏ buffer trên 64 KiB thay vì trả về pool.
+- **Có thể không đáng.** Bỏ con trỏ vào pool, đừng bỏ giá trị (slice bỏ vào `any` bị boxing, mỗi lần `Put` lại cấp phát), và benchmark trước. Giảm 98% byte nhưng 2% thời gian thì không đáng rủi ro.
+- **Đừng dùng sau `Put`.** Request khác có thể lấy và ghi đè trong khi bạn đang đọc.
 
 > **Điểm cần nhớ khi phỏng vấn:** `sync.Pool` is a temporary cache the GC may empty, so I always `Reset` what I take, keep no state in it, and benchmark before I merge it.
 
 ## 6. Streaming một đầu vào lớn
 
-Pool tái dùng đối tượng nhỏ, nhưng có những đầu vào đơn giản là lớn hơn bộ nhớ. Hãy streaming. Đọc một đoạn, xử lý, bỏ đi, nên bộ nhớ phẳng bất kể cỡ đầu vào. `os.ReadFile` và `io.ReadAll` cần cả đầu vào cộng các bản sao khi xử lý; `bufio.Scanner`, `bufio.Reader` và `json.Decoder` mỗi lần chỉ lấy một đoạn có giới hạn.
+Có đầu vào lớn hơn bộ nhớ. Hãy **streaming**: đọc một đoạn, xử lý, bỏ đi, nên bộ nhớ phẳng. `os.ReadFile` và `io.ReadAll` cần cả đầu vào cộng các bản sao; `bufio.Scanner`, `bufio.Reader` và `json.Decoder` mỗi lần chỉ lấy một đoạn có giới hạn.
 
 ```go
 f, err := os.Open(path)
@@ -525,7 +585,7 @@ for sc.Scan() {
 return total, sc.Err()
 ```
 
-Tôi cộng 2.000.000 dòng (7,78 MB). Đọc hết bằng `os.ReadFile` rồi `bytes.Split` cấp phát 55,8 MB và mất khoảng 390 ms; `Scanner` cấp phát 4,3 KB và mất khoảng 170 ms. Với một mảng JSON 200.000 object (10,2 MB), `io.ReadAll` cộng `json.Unmarshal` cấp phát 91,4 MB còn `json.NewDecoder(f)` với một lần `Decode` mỗi phần tử cấp phát 22,4 MB, nhưng thời gian không tốt hơn (khoảng 510 ms so với 590 ms). Streaming mua bộ nhớ, không phải lúc nào cũng mua tốc độ.
+Cộng 2.000.000 dòng (7,78 MB): `os.ReadFile` rồi `bytes.Split` cấp phát 55,8 MB trong khoảng 390 ms; `Scanner` cấp phát 4,3 KB trong khoảng 170 ms. Với mảng JSON 200.000 object (10,2 MB), `io.ReadAll` cộng `json.Unmarshal` cấp phát 91,4 MB, còn `json.NewDecoder(f)` với một lần `Decode` mỗi phần tử cấp phát 22,4 MB, nhưng thời gian không tốt hơn (khoảng 510 ms so với 590 ms). Streaming mua bộ nhớ, không phải lúc nào cũng mua tốc độ.
 
 ```go
 dec := json.NewDecoder(f)
@@ -541,13 +601,16 @@ for dec.More() {
 }
 ```
 
-**Những cái bẫy.** Kiểm tra `sc.Err()` sau vòng lặp. `Scanner` từ chối dòng trên 64 KiB (`bufio.Scanner: token too long`) và `Scan` chỉ trả false, nên không kiểm tra lỗi thì bạn mất dữ liệu trong im lặng. `sc.Buffer(make([]byte, 0, 64*1024), 1<<20)` nâng giới hạn. Ngoài ra, streaming giữ file mở lâu hơn, nên hãy đóng nó, và hủy bằng `context` nếu đầu vào chậm.
+**Bản chất:** mỗi lần xử lý một đoạn có giới hạn thì bộ nhớ phẳng.
+
+- Kiểm tra `sc.Err()` sau vòng lặp. `Scanner` từ chối dòng trên 64 KiB (`bufio.Scanner: token too long`) và `Scan` chỉ trả false, nên không kiểm tra thì bạn mất dữ liệu trong im lặng. `sc.Buffer(make([]byte, 0, 64*1024), 1<<20)` nâng giới hạn.
+- Streaming giữ file mở lâu hơn: hãy đóng nó, và dùng `context` để hủy đầu vào chậm.
 
 > **Điểm cần nhớ khi phỏng vấn:** I stream with `bufio.Scanner` or `json.Decoder` so memory stays flat, check `Err()` after the loop, and measure time too, because streaming saves memory more reliably than time.
 
 ## 7. Batching và tránh sao chép
 
-Streaming xử lý từng đoạn một, và mỗi đoạn thường phải trả một chi phí cố định, nên khoản tiết kiệm tiếp theo là trả nó ít lần hơn. Batching trả một chi phí cố định cho nhiều phần tử. Chi phí cố định thường là một system call, một vòng đi về qua mạng hoặc một transaction. Tránh sao chép nghĩa là đưa dữ liệu đi mà không chuyển nó thêm lần nào.
+Mỗi phần tử thường phải trả một chi phí cố định: một system call, một vòng đi về qua mạng hoặc một transaction. **Batching** trả nó một lần cho nhiều phần tử. Tránh sao chép nghĩa là đưa dữ liệu đi mà không chuyển nó thêm lần nào.
 
 ```go
 w := bufio.NewWriter(f)
@@ -559,19 +622,23 @@ if err := w.Flush(); err != nil { // do not forget
 }
 ```
 
-Ghi 1.000 dòng ngắn vào file tạm, mỗi lần một `WriteString`, mất khoảng 3,8 ms; qua `bufio.Writer` mất khoảng 71 µs, vì 1.000 system call thành vài cái. Cùng ý tưởng đó dùng cho việc gom insert vào database và gửi tin nhắn theo nhóm.
+Ghi 1.000 dòng ngắn, mỗi lần một `WriteString`, mất khoảng 3,8 ms; qua `bufio.Writer` khoảng 71 µs, vì 1.000 system call thành vài cái. Insert database và gửi tin nhắn cũng gom như vậy.
 
-Về sao chép, truyền một struct 4 KiB theo giá trị mất khoảng 510 ns mỗi lần gọi và truyền con trỏ khoảng 12 ns (cả hai với `//go:noinline`). Điều đó không có nghĩa "đâu đâu cũng con trỏ": struct nhỏ sao chép rẻ, con trỏ có thể làm giá trị thoát lên heap, và con trỏ dùng chung kéo theo lỗi aliasing.
+Truyền struct 4 KiB theo giá trị mất khoảng 510 ns mỗi lần gọi, con trỏ khoảng 12 ns (cả hai `//go:noinline`). Không phải "đâu đâu cũng con trỏ": struct nhỏ sao chép rẻ, con trỏ có thể làm giá trị thoát lên heap, và con trỏ dùng chung kéo theo lỗi aliasing.
 
-**Những cái bẫy.** Quên `Flush` thì mất phần dữ liệu cuối còn nằm trong buffer. Một sub-slice `big[:8]` vẫn giữ sống cả mảng: trong thử nghiệm, `cap(head)` là 1.048.576 còn `slices.Clone(head)` có capacity 8. Và thứ tự trường struct chỉ quan trọng khi bạn giữ hàng triệu cái: `bool, int64, bool, int32` là 24 byte còn `int64, int32, bool, bool` là 16, nên 1.000.000 cái là 24 MB so với 16 MB. Đừng đổi thứ tự trường ở kiểu mà bạn chỉ giữ vài cái.
+**Bản chất:** trả chi phí cố định một lần cho nhiều phần tử, và đừng chuyển dữ liệu lớn hai lần.
+
+- Quên `Flush` thì mất phần dữ liệu cuối còn nằm trong buffer.
+- Sub-slice `big[:8]` vẫn giữ sống cả mảng: trong thử nghiệm, `cap(head)` là 1.048.576 còn `slices.Clone(head)` có capacity 8.
+- Thứ tự trường struct chỉ quan trọng với hàng triệu giá trị: `bool, int64, bool, int32` là 24 byte còn `int64, int32, bool, bool` là 16, nên 1.000.000 cái là 24 MB so với 16 MB. Đừng đổi thứ tự ở kiểu bạn chỉ giữ vài cái.
 
 > **Điểm cần nhớ khi phỏng vấn:** Batching pays one fixed cost, like a system call or a round trip, for many items, and I remember to `Flush` the buffer at the end.
 
 ## 8. Tăng tốc bằng goroutine
 
-Sau khi cắt chi phí của một goroutine, đòn bẩy cuối là dùng nhiều nhân hơn. Cách đó chỉ hiệu quả khi việc đủ lớn và chia được. Việc nặng CPU được lợi tối đa bằng số nhân, và luôn ít hơn vì chi phí phối hợp và phần vẫn phải chạy tuần tự. Việc phải chờ (mạng, đĩa) được lợi nhiều hơn, vì các goroutine chờ cùng lúc.
+Đòn bẩy cuối là dùng nhiều nhân, khi việc lớn và chia được. Việc nặng CPU được lợi tối đa bằng số nhân, luôn ít hơn (phối hợp, phần tuần tự). Việc phải chờ (mạng, đĩa) được lợi nhiều hơn, vì các goroutine chờ cùng lúc.
 
-Tôi chạy một việc nhẹ CPU nhỏ trên 1.000.000 số, 8 nhân:
+Một việc nặng CPU trên 1.000.000 số, 8 nhân:
 
 | Phiên bản | Thời gian | Cấp phát |
 |---|---|---|
@@ -579,59 +646,66 @@ Tôi chạy một việc nhẹ CPU nhỏ trên 1.000.000 số, 8 nhân:
 | một goroutine mỗi số, cộng kết quả dưới mutex | khoảng 1.110 ms | 48 MB, 1.000.000 allocs |
 | một goroutine mỗi nhân, mỗi cái một khoảng riêng | khoảng 205 ms | 592 B |
 
-**Cái bẫy.** Nếu các goroutine cùng cộng vào một biến dùng chung thì cập nhật bị mất (data race); hãy cho mỗi goroutine một tổng riêng, hoặc dùng mutex hay atomic, và để `-race` xác nhận. Một goroutine mỗi phần tử chậm hơn vòng lặp thường: mỗi việc quá nhỏ để bù cho chi phí tạo goroutine và lấy lock. Ngay bản tốt cũng chỉ được khoảng 3,8 lần trên 8 nhân, không phải 8. Hãy chia việc thành vài mảnh lớn, mỗi nhân một mảnh, không dùng chung trạng thái; worker pool và pipeline xây trên nền đó ([Mẫu concurrency](/blog/go-concurrency-patterns-worker-pools-pipelines/)). Chạy race detector, và `GOMAXPROCS` trong container là chuyện riêng ở [Runtime: scheduler, bộ nhớ, GC](/blog/go-runtime-scheduler-memory-gc/).
+**Bản chất:** vài mảnh lớn, mỗi nhân một mảnh, không dùng chung trạng thái.
+
+- Các goroutine cùng cộng vào một biến dùng chung thì mất cập nhật (data race). Cho mỗi cái một tổng riêng, hoặc dùng mutex hay atomic, và để `-race` xác nhận.
+- Một goroutine mỗi phần tử chậm hơn vòng lặp thường: mỗi việc quá nhỏ để bù cho chi phí tạo goroutine và lấy lock.
+- Ngay bản tốt cũng chỉ được khoảng 3,8 lần trên 8 nhân, không phải 8. Worker pool xây trên nền đó ([Mẫu concurrency](/blog/go-concurrency-patterns-worker-pools-pipelines/)).
 
 > **Điểm cần nhớ khi phỏng vấn:** I ask whether the work is CPU-bound or waits on I/O and whether it splits with no shared state, then I use a few big pieces, one per core, and expect less than a linear gain.
 
 ## 9. Khi bản nhanh hơn không đáng
 
-Mỗi bước ở trên đều có giá, nên câu hỏi cuối là khi nào dừng. Bản nhanh hơn không đáng khi nó đã đạt mục tiêu, khi code ít chạy, hoặc khi nó tốn công đọc và bảo trì hơn số nó tiết kiệm. Tăng 10% cho một hàm chiếm 1% tổng thể là tăng 0,1%, và một phiên bản khôn lỏi mà bạn phải giải thích cho mọi đồng đội mới có chi phí vận hành thường xuyên.
+Khi nào dừng? Khi đã đạt mục tiêu, code ít chạy, hoặc tốn công đọc hơn số nó tiết kiệm. Tăng 10% cho hàm chiếm 1% tổng thể là 0,1%, và bản khôn lỏi có chi phí giải thích thường xuyên.
 
-**Những cái bẫy.** Mẹo `unsafe`, parser tự viết và pool khắp nơi thì dễ viết, khó review. Mỗi cái cần một benchmark chứng minh có lợi trong hệ thống bạn chạy, không chỉ trong microbenchmark, và một test chứng minh kết quả không đổi. Nếu một thay đổi làm test hỏng, hãy hoàn tác và thử lại ở tầng cao hơn: thuật toán, hoặc gửi ít dữ liệu hơn.
+**Bản chất:** bản nhanh phải chứng minh lợi ích trong hệ thống thật.
+
+- Mẹo `unsafe`, parser tự viết và pool khắp nơi thì dễ viết, khó review. Mỗi cái cần benchmark chứng minh lợi ích ngoài microbenchmark, và test chứng minh kết quả không đổi.
+- Nếu thay đổi làm test hỏng, hoàn tác và thử tầng cao hơn: thuật toán, hoặc gửi ít dữ liệu hơn.
 
 > **Điểm cần nhớ khi phỏng vấn:** I stop when the goal is met, because a small gain on a cold path costs readability and review time for almost nothing.
 
 ## Cần nhớ
 
-1. Đo trước: đặt mục tiêu, đo, đổi một thứ, đo lại, và đạt mục tiêu thì dừng.
+1. Đo trước: đặt mục tiêu, đổi một thứ, đo lại, đạt thì dừng.
 2. Thêm pod tăng capacity chứ không tăng tốc một request, và fan-out làm cái đuôi chậm tệ hơn.
-3. Đổi thuật toán và dữ liệu trước code, đổi code trước phần cứng.
-4. Giảm cấp phát bằng `make(..., n)`, `strings.Builder` và không dùng `any` trong vòng lặp nóng, và đọc cả thời gian; `sync.Pool` là cache tạm mà GC có thể làm rỗng, nên `Reset` mọi đối tượng và đừng giữ buffer khổng lồ.
-5. Streaming đầu vào lớn để bộ nhớ phẳng, và kiểm tra `Scanner.Err()` cùng giới hạn dòng 64 KiB.
-6. Gom nhiều phần tử vào một chi phí cố định và nhớ `Flush`; chỉ truyền struct lớn bằng con trỏ khi đo thấy có lợi.
-7. Dùng goroutine cho vài mảnh lớn, mỗi nhân một mảnh; mức lợi luôn thấp hơn số nhân.
+3. Thuật toán và dữ liệu trước, rồi code, rồi phần cứng.
+4. Giảm cấp phát bằng `make(..., n)`, `strings.Builder`, không `any` trong vòng lặp nóng; `sync.Pool` là cache tạm, nên `Reset` mọi đối tượng và bỏ buffer khổng lồ.
+5. Streaming đầu vào lớn, và kiểm tra `Scanner.Err()` cùng giới hạn dòng 64 KiB.
+6. Gom nhiều phần tử vào một chi phí cố định và `Flush`; chỉ dùng con trỏ cho struct lớn khi đo thấy có lợi.
+7. Goroutine cho vài mảnh lớn, mỗi nhân một mảnh; mức lợi luôn dưới số nhân.
 8. Bản nhanh hơn đã đạt mục tiêu, hoặc ít chạy, thì không đáng với công đọc nó.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="Một endpoint Go quá chậm. Bạn tiếp cận thế nào?">
-- Bắt đầu bằng mục tiêu viết ra và một phép đo, không phải phỏng đoán: độ trễ p99 và bộ nhớ mỗi request ở một cỡ dữ liệu đã nêu.
-- Tìm nút thắt bằng profile, đổi một thứ, chạy test, đo lại; đạt mục tiêu thì dừng.
-- Nói tầng nào bạn đổi trước: thuật toán hoặc lượng dữ liệu, trước code, trước phần cứng.
+- Bắt đầu bằng mục tiêu viết ra và phép đo: p99 và bộ nhớ mỗi request ở một cỡ dữ liệu đã nêu.
+- Profile, đổi một thứ, chạy test, đo lại; đạt mục tiêu thì dừng.
+- Đổi thuật toán hoặc cỡ dữ liệu trước, rồi code, rồi phần cứng.
 </InterviewQ>
 
 <InterviewQ q="sync.Pool là gì và có những cạm bẫy nào?">
-- Một kho chung các đối tượng tạm (thường là buffer) mà một request có thể dùng lại; `Get`, `Reset`, dùng, `Put`.
-- Nó không phải cache: GC có thể làm rỗng, nên đừng giữ trạng thái trong đó, và luôn `Reset` thứ bạn lấy ra.
-- Buffer khổng lồ trong pool vẫn nằm trong bộ nhớ, và mức lợi có thể nhỏ, nên benchmark trước và sau.
+- Kho chung các đối tượng tạm (thường là buffer); `Get`, `Reset`, dùng, `Put`.
+- Không phải cache: GC có thể làm rỗng, nên đừng giữ trạng thái và luôn `Reset`.
+- Buffer khổng lồ trong pool vẫn nằm trong bộ nhớ và mức lợi có thể nhỏ, nên benchmark.
 </InterviewQ>
 
 <InterviewQ q="Làm sao giảm cấp phát ở một đoạn code chạy nhiều?">
-- Cho slice và map một capacity khi biết kích thước, và dùng `strings.Builder` để dựng chuỗi.
-- Tránh boxing giá trị sang `any` và các phép đổi `string` và `[]byte` không cần trong vòng lặp; tái dùng buffer mình sở hữu.
-- Chứng minh bằng `-benchmem` và `allocs/op`, và nói cái giá: pool hay buffer tái dùng làm code khó theo dõi hơn.
+- Cho slice và map một capacity; dùng `strings.Builder`.
+- Tránh boxing sang `any` và các phép đổi `string`, `[]byte` không cần; tái dùng buffer mình sở hữu.
+- Chứng minh bằng `-benchmem`, và nêu cái giá: tái dùng làm code khó theo dõi hơn.
 </InterviewQ>
 
 <InterviewQ q="Bạn xử lý file 5 GB hoặc một mảng JSON khổng lồ thế nào để không hết bộ nhớ?">
-- Streaming: `bufio.Scanner` hoặc `bufio.Reader` cho từng dòng, `json.Decoder` với `More` và `Decode` cho một mảng.
-- Nói các giới hạn: giới hạn token 64 KiB của `Scanner` (dùng `Buffer`) và việc kiểm tra `Err()` sau vòng lặp.
-- Thêm rằng streaming tiết kiệm bộ nhớ nhưng không phải lúc nào cũng tiết kiệm thời gian, nên đo cả hai.
+- Streaming: `bufio.Scanner` hoặc `bufio.Reader` cho dòng, `json.Decoder` với `More` và `Decode` cho mảng.
+- Giới hạn: token 64 KiB của `Scanner` (dùng `Buffer`), và kiểm tra `Err()` sau vòng lặp.
+- Streaming tiết kiệm bộ nhớ, không phải lúc nào cũng thời gian: đo cả hai.
 </InterviewQ>
 
 <InterviewQ q="Bạn có thêm goroutine để làm cái này nhanh hơn không?">
-- Trước hết hỏi việc nặng CPU hay chờ I/O, và có chia được mà không dùng chung trạng thái không.
-- Một goroutine mỗi phần tử nhỏ thường chậm hơn vòng lặp thường; chia thành vài mảnh lớn, mỗi nhân một mảnh.
-- Mong đợi mức lợi dưới tuyến tính, và kiểm tra bằng race detector và benchmark.
+- Hỏi việc nặng CPU hay chờ I/O, và có chia được mà không dùng chung trạng thái không.
+- Một goroutine mỗi phần tử nhỏ thường chậm hơn vòng lặp thường; dùng vài mảnh lớn, mỗi nhân một mảnh.
+- Mức lợi dưới tuyến tính; kiểm tra bằng `-race` và benchmark.
 </InterviewQ>
 
 </Vi>

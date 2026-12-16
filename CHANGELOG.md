@@ -8,7 +8,8 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 - **Đã làm (nhánh `feat/go-post3-simplify`):** viết lại bài `go-structs-methods-interfaces` theo flow Khang đưa: mỗi khái niệm trả lời một câu hỏi (struct gom dữ liệu → method gắn hành vi → interface dùng chung nhiều kiểu → composition → polymorphism → dependency injection → typed nil → `any`/type switch → generics). Từ 10 mục còn 9 mục, EN+VI 5.728 từ (trước ~8.500). Giữ mọi bẫy, ca thực tế (issue #79392), 9 hình, Cần nhớ, 5 `InterviewQ`; ví dụ mới (`User`, `Dog`/`Cat`, `Car`, thanh toán, `UserService`) đã chạy trên Go 1.27.1. Quiz không đổi câu, chỉ cập nhật neo "đọc lại" sang mục mới. `npm run build`, `node --test` (753), `ladder.ts` sạch.
 - **Ai quyết:** Khang chọn hướng và flow; AI viết.
-- **Chưa chốt:** Khang đọc bài 3 rồi mới quyết áp dụng cho 12 bài còn lại.
+- **Mở rộng (cùng ngày, Khang bảo "áp dụng cho tất cả"):** 12 bài còn lại viết lại theo cùng khuôn, mỗi bài một agent Sonnet theo brief chung (bỏ đoạn mở chương, mỗi mục một câu hỏi + "Bản chất" + bẫy dạng bullet + câu phỏng vấn, giữ mọi bẫy/ca thật/hình/số đo). Prose EN+VI còn 71–89% bản cũ (bài 13 chỉ giảm 11% vì là tập câu hỏi phỏng vấn). Bài đổi số mục: 1 (13→11), 2 (17→13), 4 (còn 13), 5 (10), 6 (14→12), 8 (11→9), 10 (11→9), 11 (11→10); quiz đã đổi neo "đọc lại". Bài 7, 9, 12, 13 giữ nguyên số mục. `npm run build`, `node --test` (753) và `ladder.ts` cả 13 bài sạch.
+- **Chưa chốt:** Khang đọc rồi quyết có cần cắt thêm (hầu hết bài chưa xuống tới mức 60–70% đặt ra, vì phần còn lại là bẫy/ca thật/câu phỏng vấn).
 
 ## 2026-12-15 — Series Mạng máy tính (`net`): đợt 3 (bài 8–10, chưa lên site)
 
