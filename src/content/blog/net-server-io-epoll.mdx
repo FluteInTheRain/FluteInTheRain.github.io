@@ -29,25 +29,36 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-A notification or chat server (post 11) ends the day holding thousands of long-lived, mostly silent connections. This post covers how one process holds and serves that many at once.
+A **chat server** (post 11) must hold more and more long-lived, mostly silent connections. We grow it from 2 clients to 2 million and fix what breaks at each step.
+
+| Idea | The problem it solves |
+|---|---|
+| **Blocking read** | Why does client 2 wait? |
+| **Thread per connection** | How to serve both, and at what cost? |
+| **Non-blocking socket** | Can one thread serve many? |
+| **`epoll`** | How to find ready sockets without asking all? |
+| **Event loop** | How do the pieces fit into a server? |
+| **File descriptor cap** | What stops it at the end? |
 
 ## 1. Blocking I/O: one thread stuck per connection
 
-Sockets are blocking by default: `read()` returns only when bytes arrive or the peer closes, and until then the calling thread is parked — it runs no other code.
+The server has one thread and two clients. Sockets are blocking by default: `read()` returns only when bytes arrive or the peer closes, so the thread is **parked** (asleep, running no other code) until then.
 
 <Net12Blocking />
 
-The failure is quiet: the kernel finishes client 2's handshake and parks it in the accept queue (post 6), but the only thread is asleep in client 1's `read()` — client 2 waits unserved.
+The kernel finishes client 2's handshake and queues it (post 6), but the only thread sleeps in client 1's `read()`, so client 2 waits.
 
-**The trap:** Reading this as "the network is slow". Client 2's packets arrive in moments; no thread is free to call `accept()`.
+**The core idea:** a blocking read parks its whole thread, so the server holds only as many connections as it has threads.
+
+- **"The network is slow."** Client 2's packets arrive fast; no thread is free to `accept()`.
 
 > **Say it in an interview:** A blocking read parks its whole thread until bytes arrive, so a blocking server can hold only as many connections as it has threads.
 
 ## 2. A thread per connection and its price
 
-The oldest fix gives every connection its own thread, so every blocking read has somewhere to park. It works at hundreds; the bill arrives at thousands.
+Give every connection its own thread. It works at hundreds; the bill comes at thousands.
 
-Each OS thread reserves its own stack — `ulimit -s` reports 8176 KB here, so 10,000 idle connections reserve roughly 80 GB of stack address space. The run below uses the cheap variant: one handler per connection on a few OS threads, with KB-scale stacks.
+Each OS thread reserves its own stack: `ulimit -s` says 8176 KB here, so 10,000 idle connections reserve about 80 GB of stack address space. The run below uses the cheap variant: KB-scale stacks on a few OS threads.
 
 ```go
 ln, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -69,100 +80,108 @@ goroutines: 10001   process RSS: 55 MB
 
 <Net12ThreadPrice />
 
-Even the KB-scale version costs real memory — about 5.5 KB per connection here; an OS thread multiplies that by the stack reservation.
+Even this costs about 5.5 KB per connection; an OS thread adds its stack reservation on top.
 
-**The trap:** Sizing this design by CPU. Memory and the scheduler give out at thousands of idle connections, long before any request is slow.
+**The core idea:** thread-per-connection pays a stack and kernel state for every idle connection, so memory gives out first.
+
+- **Sizing by CPU.** Memory fails first, long before any request is slow.
 
 > **Say it in an interview:** Thread-per-connection pays a megabyte-scale stack reservation plus kernel scheduling state for every idle connection, so it breaks at thousands of connections — memory first, not CPU.
 
 ## 3. Non-blocking sockets: ask, don't wait
 
-A socket can be marked non-blocking. Then `read()` never parks the thread: it returns at once with bytes or `EWOULDBLOCK` — "nothing yet". One thread can now serve many sockets by asking each in turn.
+One thread for all connections must never park. A socket can be marked **non-blocking**: `read()` returns at once with bytes or `EWOULDBLOCK` ("nothing yet"). One thread can now ask each socket in turn.
 
 <Net12NonBlocking />
 
-The trade is brutal: asking is a syscall, and almost every connection has nothing to say — a loop asking 10,000 sockets burns a whole core to find the two ready ones.
+Asking is a syscall and almost every connection is silent, so a loop over 10,000 sockets burns a core to find two ready ones.
 
-**The trap:** Replacing parked threads with a busy loop. The CPU is now 100% "working", almost all of it checking sockets that have nothing.
+**The core idea:** a non-blocking read never parks the thread, but asking every socket pins the CPU.
 
-> **Say it in an interview:** A non-blocking read returns at once — bytes, or EWOULDBLOCK — so one thread can serve many sockets, but polling every fd trades parked threads for a pinned CPU.
+- **A busy loop.** The CPU shows 100% "working", almost all on silent sockets.
+
+> **Say it in an interview:** A non-blocking read returns at once — bytes, or EWOULDBLOCK — so one thread can serve many sockets, but polling every fd in a loop trades parked threads for a pinned CPU.
 
 ## 4. From select/poll to epoll: stop scanning every fd
 
-The missing piece is knowing whom to ask. `select` and `poll` answer expensively: every wait hands the kernel the whole fd list, the kernel tests every fd, and you rescan the result — O(n) per wait.
+The loop must know whom to ask. `select` and `poll` answer expensively: each wait hands the kernel the whole fd list, the kernel tests every fd, and you rescan the result. That is O(n) per wait.
 
-`epoll` (Linux, per the epoll(7) man page) inverts it: register each fd once with `epoll_ctl`, and each `epoll_wait` returns only the ready list, so a wait grows with active fds, not the total. Level-triggered keeps reporting an fd until its data is read; edge-triggered reports each arrival once, so the reader drains to `EWOULDBLOCK` or waits. (The Mac run above measured socket cost only.)
+`epoll` (Linux, per the epoll(7) man page) flips it: register each fd once with `epoll_ctl`, and each `epoll_wait` returns only the **ready list**, so a wait grows with active fds, not total fds. Level-triggered repeats an fd until read; edge-triggered reports each arrival once, so drain to `EWOULDBLOCK`.
 
 <Net12SelectEpoll />
 
-**The trap:** Counting held connections as free. With select, doubling connections doubles every wait even when nothing is active — the scan itself becomes the load.
+**The core idea:** epoll keeps the watched set in the kernel and returns only the ready fds.
+
+- **Held connections look free.** With select, doubling them doubles every wait, even idle.
 
 > **Say it in an interview:** select and poll test every watched fd on every wait; epoll keeps the registered set in the kernel and returns only the ready list — level- or edge-triggered per epoll(7).
 
 ## 5. The event loop shape real servers use
 
-Non-blocking reads plus a ready list assemble into the loop most high-connection servers run: accept, register, wait on the ready list, read, handle, write, back to waiting.
+Non-blocking reads plus a ready list make the **event loop** most high-connection servers run: accept, register, wait on the ready list, read, handle, write, back to waiting.
 
 <Net12EventLoop />
 
-nginx documents this exact shape: one worker process per core, each a single-threaded event loop — no thread per connection. The rule: nothing inside the loop may block; one synchronous disk read stalls every connection on that worker, so slow work goes elsewhere.
+nginx documents this shape: one single-threaded worker per core. One rule: nothing inside the loop may block. A synchronous disk read stalls every connection on that worker.
 
-**The trap:** The "one little blocking call" inside the loop froze one connection in thread-per-connection; here it freezes every connection on that worker.
+**The core idea:** one thread per core runs accept, wait, read, handle, write over the ready list, and never blocks.
+
+- **One little blocking call.** In thread-per-connection it froze one connection; here it freezes all of them on that worker.
 
 > **Say it in an interview:** The event loop is accept, register, wait on the ready list, read, handle, write — one worker per core, nginx's shape — and the one rule is nothing inside it blocks.
 
 ## 6. The limits that bite first: file descriptors
 
-A perfect loop still holds one file descriptor per connection (post 6), and every OS caps those: at the cap, `accept()` fails with `EMFILE` ("too many open files") while held connections keep working.
+Each connection still holds one file descriptor (post 6) and every OS caps them. At the cap `accept()` fails with `EMFILE` ("too many open files"); held connections keep working.
 
-Where the cap sits is configuration: this machine reports `ulimit -n` = 1048576 and an unlimited hard cap; a classic tight default (1024, post 6) dies at the 1,024th connection. The verified extreme is WhatsApp's 2012 box: one FreeBSD machine, 2,277,845 open sockets (`sysctl kern.ipc.numopensockets`), CPU 37.9% user / 41.9% idle on a 24-core Xeon, Erlang R14B03 — a lightweight process per connection, not an OS thread — after kernel limits were raised by hand.
+The cap is configuration: this machine reports `ulimit -n` = 1048576; a classic default (1024) dies at the 1,024th connection. The verified extreme is WhatsApp's 2012 box: one FreeBSD machine, 2,277,845 open sockets (`sysctl kern.ipc.numopensockets`), CPU 37.9% user / 41.9% idle on a 24-core Xeon, Erlang R14B03 (a lightweight process per connection), after kernel limits were raised by hand.
 
 <Net12Limits />
 
-Dan Kegel's C10K page asked this — 10,000 clients on one box — when thread-per-connection was the default answer; the response became sections 3–5.
+Dan Kegel's C10K page asked for 10,000 clients on one box; sections 3-5 are the answer.
 
-**The trap:** Reading "too many open files" as an architecture failure. The cap is a config number; raising it to hide a leak only delays the crash (post 6).
+**The core idea:** every connection holds a file descriptor, so the cap is the first ceiling.
+
+- **Raising the cap to hide a leak.** It only delays the crash (post 6).
 
 > **Say it in an interview:** Every connection holds a file descriptor, so the first ceiling is the fd cap — EMFILE at accept — and WhatsApp's 2012 box held 2,277,845 sockets only after kernel limits were raised by hand.
 
 ## Remember this
 
-1. A blocking read parks its whole thread — a blocking server holds only as many connections as threads.
-2. Thread-per-connection pays a megabyte stack reservation plus kernel state per idle connection, and breaks at thousands.
-3. A non-blocking read returns bytes or EWOULDBLOCK at once; polling every fd pins a CPU for almost nothing.
-4. select and poll scan every fd every wait — O(n) in total; epoll returns only the ready list, level-triggered (repeat unread) or edge-triggered (notify once).
-5. The event loop is accept → register → wait → read → handle → write, one worker per core (nginx's shape); nothing inside blocks.
-6. The first ceiling is the fd cap — EMFILE at accept; WhatsApp's 2,277,845 sockets needed kernel limits raised by hand.
+1. A blocking read parks its thread; connections held = threads.
+2. Thread-per-connection pays a stack plus kernel state per idle connection; it breaks at thousands.
+3. A non-blocking read returns at once; polling every fd pins a CPU.
+4. select and poll scan every fd per wait; epoll returns only the ready list, level-triggered (repeat unread) or edge-triggered (notify once).
+5. The event loop is accept, register, wait, read, handle, write, one worker per core (nginx); nothing inside blocks.
+6. The first ceiling is the fd cap, EMFILE at accept; WhatsApp's 2,277,845 sockets needed kernel limits raised by hand.
 
 ## Asked in interviews
 
 <InterviewQ q="Why does thread-per-connection fall over, and at roughly what scale?">
-- Each idle connection holds a thread — megabyte stack (8176 KB here) plus kernel state: 10,000 ≈ 80 GB reserved.
-- The scheduler still walks every thread, even the idle ones.
-- Memory and the scheduler give out at thousands, well before CPU.
+- Each idle connection holds a thread: 8176 KB stack here, so 10,000 is about 80 GB reserved.
+- Memory and the scheduler give out at thousands, before CPU.
 </InterviewQ>
 
 <InterviewQ q="What does epoll change compared to select and poll?">
-- select and poll hand the whole fd list to the kernel every wait — O(n) in total fds.
-- epoll registers each fd once; epoll_wait returns only the ready list, so cost grows with active fds.
+- select and poll hand the whole fd list to the kernel every wait: O(n) in total fds.
+- epoll registers each fd once; epoll_wait returns only the ready list.
 - epoll(7) splits level-triggered (repeat while unread) from edge-triggered (one notice per arrival).
 </InterviewQ>
 
 <InterviewQ q="Walk me through the event loop of a production web server.">
-- Accept, register the fd, wait on the ready list, read, handle, write back, return to waiting.
-- nginx runs one such single-threaded worker per CPU core, with no thread per connection.
-- Nothing inside the loop blocks — slow work is pushed off to another thread or process.
+- Accept, register the fd, wait on the ready list, read, handle, write, wait again.
+- nginx runs one single-threaded worker per CPU core.
+- Nothing inside the loop blocks; slow work goes to another thread or process.
 </InterviewQ>
 
 <InterviewQ q="Your load test logs 'too many open files' and stops accepting. What do you check?">
-- Each connection holds an fd; the process fd cap (ulimit -n) bites first — accept fails with EMFILE.
-- Rule out a socket leak (post 6): raising the cap to hide one only delays the crash.
-- Raise caps deliberately, kernel-wide too — WhatsApp raised kern.ipc.maxsockets by hand for 2,277,845 sockets.
+- Each connection holds an fd; the process cap (ulimit -n) bites first, so accept fails with EMFILE.
+- Rule out a socket leak (post 6) first, then raise caps deliberately, kernel-wide too.
 </InterviewQ>
 
 <InterviewQ q="How did one box hold over two million connections in 2012?">
 - WhatsApp's FreeBSD box held 2,277,845 open sockets, CPU 37.9% user / 41.9% idle on a 24-core Xeon.
-- Handlers were lightweight Erlang VM processes, not OS threads — no megabyte stack each.
+- Handlers were lightweight Erlang processes, not OS threads.
 - Kernel limits were raised by hand first: maxsockets=2400000, maxfiles=3000000, maxfilesperproc=2700000.
 </InterviewQ>
 
@@ -170,25 +189,36 @@ Dan Kegel's C10K page asked this — 10,000 clients on one box — when thread-p
 
 <Vi>
 
-Một server notification hay chat (bài 11) cuối ngày vẫn giữ hàng nghìn kết nối dài hạn, phần lớn im lặng. Bài này nói cách một tiến trình giữ và phục vụ được chừng đó kết nối cùng lúc.
+Một **chat server** (bài 11) phải giữ ngày càng nhiều kết nối dài hạn, phần lớn im lặng. Ta cho nó lớn từ 2 client lên 2 triệu và sửa chỗ vỡ ở mỗi bước.
+
+| Ý tưởng | Vấn đề nó giải quyết |
+|---|---|
+| **Read chặn** | Vì sao client 2 phải chờ? |
+| **Thread mỗi kết nối** | Phục vụ cả hai thế nào, giá bao nhiêu? |
+| **Socket non-blocking** | Một thread phục vụ nhiều kết nối được không? |
+| **`epoll`** | Tìm socket sẵn sàng mà không hỏi hết thế nào? |
+| **Event loop** | Các mảnh ghép thành server thế nào? |
+| **Trần file descriptor** | Cái gì chặn ở cuối? |
 
 ## 1. I/O chặn: một thread kẹt trên một kết nối
 
-Socket mặc định là blocking: `read()` chỉ trả về khi có byte tới hoặc đầu kia đóng, và trước đó thread gọi nó bị đỗ lại — không chạy code nào khác.
+Server có một thread và hai client. Socket mặc định là blocking: `read()` chỉ trả về khi có byte tới hoặc đầu kia đóng, nên thread bị **đỗ** (ngủ, không chạy code nào khác) cho tới lúc đó.
 
 <Net12Blocking />
 
-Cú sụp đổ rất êm: nhân hoàn tất bắt tay client 2 và đặt nó vào accept queue (bài 6), nhưng thread duy nhất đang ngủ trong `read()` của client 1 — client 2 chờ không được phục vụ.
+Nhân hoàn tất bắt tay client 2 và xếp nó vào hàng đợi (bài 6), nhưng thread duy nhất đang ngủ trong `read()` của client 1, nên client 2 phải chờ.
 
-**Cái bẫy:** Đọc hiện tượng này thành "mạng chậm". Gói của client 2 tới trong tích tắc; chẳng còn thread rảnh để gọi `accept()`.
+**Ý chính:** read chặn đỗ hẳn thread gọi nó, nên server chỉ giữ được bằng đúng số thread nó có.
+
+- **"Mạng chậm."** Gói của client 2 tới rất nhanh; không còn thread rảnh để `accept()`.
 
 > **Điểm cần nhớ khi phỏng vấn:** A blocking read parks its whole thread until bytes arrive, so a blocking server can hold only as many connections as it has threads.
 
 ## 2. Một thread cho mỗi kết nối và cái giá của nó
 
-Cách sửa cổ xưa nhất cấp mỗi kết nối một thread riêng, để read chặn có chỗ đỗ — ổn ở mức hàng trăm, hoá đơn tới ở mức hàng nghìn.
+Cấp mỗi kết nối một thread riêng. Ổn ở hàng trăm; hoá đơn tới ở hàng nghìn.
 
-Mỗi OS thread đặt trước một stack riêng — `ulimit -s` trên máy này báo 8176 KB, nên 10.000 kết nối nhàn rỗi đặt trước khoảng 80 GB không gian địa chỉ stack. Bản chạy dưới đây dùng biến thể rẻ: một handler mỗi kết nối trên vài OS thread, stack cỡ KB.
+Mỗi OS thread đặt trước một stack riêng: `ulimit -s` trên máy này báo 8176 KB, nên 10.000 kết nối nhàn rỗi đặt trước khoảng 80 GB không gian địa chỉ stack. Bản chạy dưới đây dùng biến thể rẻ: stack cỡ KB trên vài OS thread.
 
 ```go
 ln, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -210,100 +240,108 @@ goroutines: 10001   process RSS: 55 MB
 
 <Net12ThreadPrice />
 
-Ngay cả bản stack-cỡ-KB vẫn tốn bộ nhớ thật — khoảng 5,5 KB mỗi kết nối ở đây; một OS thread nhân con số đó lên theo mức đặt trước stack.
+Ngay bản này vẫn tốn khoảng 5,5 KB mỗi kết nối; OS thread còn cộng thêm stack đặt trước.
 
-**Cái bẫy:** Đo thiết kế này bằng CPU. Bộ nhớ và scheduler kiệt sức ở hàng nghìn kết nối nhàn rỗi, lâu trước khi có request nào chậm.
+**Ý chính:** thread-per-connection trả trước stack và trạng thái nhân cho mỗi kết nối nhàn rỗi, nên bộ nhớ cạn trước.
+
+- **Đo bằng CPU.** Bộ nhớ cạn trước, lâu trước khi có request nào chậm.
 
 > **Điểm cần nhớ khi phỏng vấn:** Thread-per-connection pays a megabyte-scale stack reservation plus kernel scheduling state for every idle connection, so it breaks at thousands of connections — memory first, not CPU.
 
 ## 3. Socket non-blocking: hỏi thay vì chờ
 
-Một socket có thể được đặt thành non-blocking. Khi đó `read()` không đỗ thread lại: nó trả về ngay, hoặc kèm byte, hoặc kèm `EWOULDBLOCK` — "chưa có gì". Một thread giờ phục vụ được nhiều socket bằng cách hỏi lần lượt.
+Một thread cho mọi kết nối thì không được đỗ. Socket có thể đặt thành **non-blocking**: `read()` trả về ngay, hoặc kèm byte, hoặc kèm `EWOULDBLOCK` ("chưa có gì"). Một thread giờ hỏi lần lượt từng socket.
 
 <Net12NonBlocking />
 
-Cái giá rất gắt: hỏi là một syscall, mà gần như mọi kết nối chẳng có gì để nói — vòng lặp hỏi 10.000 socket đốt trọn một core chỉ để tìm hai cái sẵn sàng.
+Hỏi là một syscall mà gần như mọi kết nối đều im, nên vòng lặp qua 10.000 socket đốt một core để tìm hai cái sẵn sàng.
 
-**Cái bẫy:** Thay thread đỗ bằng vòng lặp bận rộn. CPU giờ "làm việc" 100%, mà gần như toàn bộ là hỏi socket chẳng có gì.
+**Ý chính:** read non-blocking không đỗ thread, nhưng hỏi mọi socket thì chiếm hết CPU.
+
+- **Vòng lặp bận.** CPU "làm việc" 100%, gần như toàn bộ cho socket im lặng.
 
 > **Điểm cần nhớ khi phỏng vấn:** A non-blocking read returns at once — bytes, or EWOULDBLOCK — so one thread can serve many sockets, but polling every fd in a loop trades parked threads for a pinned CPU.
 
 ## 4. Từ select/poll tới epoll: hết quét mọi fd
 
-Mảnh còn thiếu là biết phải hỏi ai. `select` và `poll` trả lời theo cách đắt: mỗi lần chờ đưa nguyên danh sách fd cho nhân, nhân thử từng fd, rồi bạn quét lại kết quả — O(n) theo tổng fd mỗi lần chờ.
+Vòng lặp phải biết hỏi ai. `select` và `poll` trả lời theo cách đắt: mỗi lần chờ đưa nguyên danh sách fd cho nhân, nhân thử từng fd, rồi bạn quét lại kết quả. Đó là O(n) mỗi lần chờ.
 
-`epoll` (Linux, theo man epoll(7)) đảo ngược: đăng ký mỗi fd một lần bằng `epoll_ctl`, và mỗi `epoll_wait` chỉ trả về danh sách sẵn sàng, nên lần chờ lớn theo số fd hoạt động, không theo tổng. Level-triggered cứ báo lại fd tới khi đọc xong dữ liệu; edge-triggered báo một lần mỗi gói tới, nên phải rút cạn tới `EWOULDBLOCK` hoặc chờ. (Bản chạy trên Mac phía trên chỉ đo chi phí socket.)
+`epoll` (Linux, theo man epoll(7)) đảo ngược: đăng ký mỗi fd một lần bằng `epoll_ctl`, và mỗi `epoll_wait` chỉ trả về **danh sách sẵn sàng**, nên lần chờ lớn theo số fd hoạt động, không theo tổng fd. Level-triggered báo lại fd tới khi đọc xong; edge-triggered báo một lần mỗi gói tới, nên phải rút cạn tới `EWOULDBLOCK`.
 
 <Net12SelectEpoll />
 
-**Cái bẫy:** Đếm số kết nối đang giữ như thể miễn phí. Với select, gấp đôi kết nối là gấp đôi mỗi lần chờ kể cả khi không gì hoạt động — chính vòng quét thành tải.
+**Ý chính:** epoll giữ tập fd cần theo dõi trong nhân và chỉ trả về fd sẵn sàng.
+
+- **Kết nối đang giữ trông như miễn phí.** Với select, gấp đôi chúng là gấp đôi mỗi lần chờ, kể cả khi nhàn rỗi.
 
 > **Điểm cần nhớ khi phỏng vấn:** select and poll test every watched fd on every wait; epoll keeps the registered set in the kernel and returns only the ready list — level- or edge-triggered per epoll(7).
 
 ## 5. Hình dạng event loop mà server thật dùng
 
-Read non-blocking cộng với danh sách sẵn sàng lắp thành vòng lặp mà phần lớn server nhiều kết nối đều chạy: accept, đăng ký fd, chờ danh sách sẵn sàng, đọc và xử lý, ghi, quay lại chờ.
+Read non-blocking cộng danh sách sẵn sàng thành **event loop** mà phần lớn server nhiều kết nối đều chạy: accept, đăng ký fd, chờ danh sách sẵn sàng, đọc, xử lý, ghi, quay lại chờ.
 
 <Net12EventLoop />
 
-nginx mô tả đúng hình này: một worker mỗi core, mỗi worker là vòng lặp đơn luồng — không thread mỗi kết nối. Quy tắc: không gì trong vòng lặp được chặn; một lần đọc đĩa đồng bộ đã treo cả worker, nên việc chậm bị đẩy ra ngoài.
+nginx mô tả đúng hình này: một worker đơn luồng mỗi core. Một quy tắc: không gì trong vòng lặp được chặn. Một lần đọc đĩa đồng bộ treo mọi kết nối trên worker.
 
-**Cái bẫy:** Cái "gọi chặn nho nhỏ" trong vòng lặp: ở thread-per-connection nó đông một kết nối; ở đây nó đông mọi kết nối trên worker đó.
+**Ý chính:** mỗi core một thread chạy accept, chờ, đọc, xử lý, ghi trên danh sách sẵn sàng, và không bao giờ chặn.
+
+- **Một lệnh gọi chặn nho nhỏ.** Ở thread-per-connection nó đông một kết nối; ở đây nó đông mọi kết nối trên worker đó.
 
 > **Điểm cần nhớ khi phỏng vấn:** The event loop is accept, register, wait on the ready list, read, handle, write — one worker per core, nginx's shape — and the one rule is nothing inside it blocks.
 
 ## 6. Giới hạn cắn trước tiên: file descriptor
 
-Một vòng lặp hoàn hảo vẫn giữ một file descriptor mỗi kết nối (bài 6), và mọi OS đều trần chúng lại: chạm trần, `accept()` lỗi với `EMFILE` ("too many open files"), trong khi các kết nối đang giữ vẫn chạy.
+Mỗi kết nối vẫn giữ một file descriptor (bài 6) và mọi OS đều trần chúng lại. Chạm trần, `accept()` lỗi với `EMFILE` ("too many open files"); kết nối đang giữ vẫn chạy.
 
-Trần nằm đâu là cấu hình: máy này báo `ulimit -n` = 1048576 và trần cứng không giới hạn; mặc định khít kinh điển (1024, bài 6) chết ở kết nối thứ 1.024. Cực hạn đã kiểm chứng: máy WhatsApp 2012 — một máy FreeBSD, 2.277.845 socket đang mở (`sysctl kern.ipc.numopensockets`), CPU 37.9% user / 41.9% idle trên Xeon 24 core, Erlang R14B03, tiến trình nhẹ mỗi kết nối thay vì OS thread — sau khi giới hạn nhân được nâng tay.
+Trần là cấu hình: máy này báo `ulimit -n` = 1048576; mặc định kinh điển (1024) chết ở kết nối thứ 1.024. Cực hạn đã kiểm chứng: máy WhatsApp 2012, một máy FreeBSD, 2.277.845 socket đang mở (`sysctl kern.ipc.numopensockets`), CPU 37.9% user / 41.9% idle trên Xeon 24 core, Erlang R14B03 (tiến trình nhẹ mỗi kết nối), sau khi giới hạn nhân được nâng tay.
 
 <Net12Limits />
 
-Trang C10K của Dan Kegel nêu câu hỏi này — 10.000 client trên một máy — thời thread-per-connection còn là câu trả lời mặc định; lời đáp đã trở thành mục 3–5.
+Trang C10K của Dan Kegel hỏi 10.000 client trên một máy; mục 3-5 là lời đáp.
 
-**Cái bẫy:** Đọc "too many open files" thành lỗi kiến trúc. Trần là một con số cấu hình; nâng trần để che lỗi rò rỉ chỉ hoãn vụ sập (bài 6).
+**Ý chính:** mỗi kết nối giữ một file descriptor, nên trần fd là trần đầu tiên.
+
+- **Nâng trần để che rò rỉ.** Chỉ hoãn vụ sập (bài 6).
 
 > **Điểm cần nhớ khi phỏng vấn:** Every connection holds a file descriptor, so the first ceiling is the fd cap — EMFILE at accept — and WhatsApp's 2012 box held 2,277,845 sockets only after kernel limits were raised by hand.
 
 ## Cần nhớ
 
-1. Read chặn đỗ hẳn thread gọi nó — server blocking chỉ giữ được bằng đúng số thread nó có.
-2. Thread-per-connection trả trước stack cỡ MB cộng trạng thái nhân cho mỗi kết nối nhàn rỗi, và sụp ở hàng nghìn.
-3. Read non-blocking trả ngay byte hoặc EWOULDBLOCK; hỏi vòng qua mọi fd sẽ chiếm hết CPU mà tìm được gần như không gì.
-4. select và poll quét mọi fd mỗi lần chờ — O(n) theo tổng; epoll chỉ trả danh sách sẵn sàng, level-triggered (lặp lại chưa đọc) hoặc edge-triggered (báo một lần).
-5. Event loop là accept → đăng ký → chờ → đọc → xử lý → ghi, một worker mỗi core (hình nginx); không gì trong vòng được chặn.
-6. Trần đầu tiên là trần fd — EMFILE tại accept; 2.277.845 socket của WhatsApp cần giới hạn nhân được nâng tay.
+1. Read chặn đỗ thread gọi nó; số kết nối giữ được = số thread.
+2. Thread-per-connection trả trước stack cộng trạng thái nhân cho mỗi kết nối nhàn rỗi; sụp ở hàng nghìn.
+3. Read non-blocking trả ngay; hỏi vòng qua mọi fd chiếm hết CPU.
+4. select và poll quét mọi fd mỗi lần chờ; epoll chỉ trả danh sách sẵn sàng, level-triggered (lặp lại chưa đọc) hoặc edge-triggered (báo một lần).
+5. Event loop là accept, đăng ký, chờ, đọc, xử lý, ghi, một worker mỗi core (nginx); không gì trong vòng được chặn.
+6. Trần đầu tiên là trần fd, EMFILE tại accept; 2.277.845 socket của WhatsApp cần giới hạn nhân được nâng tay.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="Vì sao thread-per-connection sụp, và sụp ở mức nào?">
-- Mỗi kết nối nhàn rỗi giữ một thread — stack cỡ MB (8176 KB trên máy này) cộng trạng thái nhân: 10.000 cái ≈ 80 GB đặt trước.
-- Nhân vẫn xếp lịch qua từng thread, kể cả nhàn rỗi.
-- Bộ nhớ và scheduler kiệt sức ở hàng nghìn, lâu trước khi CPU thành vấn đề.
+- Mỗi kết nối nhàn rỗi giữ một thread: stack 8176 KB ở đây, nên 10.000 cái đặt trước khoảng 80 GB.
+- Bộ nhớ và scheduler kiệt sức ở hàng nghìn, trước CPU.
 </InterviewQ>
 
 <InterviewQ q="epoll đổi gì so với select và poll?">
-- select và poll đưa nguyên danh sách fd cho nhân mỗi lần chờ — O(n) theo tổng số fd.
-- epoll đăng ký mỗi fd một lần; epoll_wait chỉ trả về danh sách sẵn sàng, nên chi phí theo số fd hoạt động.
+- select và poll đưa nguyên danh sách fd cho nhân mỗi lần chờ: O(n) theo tổng số fd.
+- epoll đăng ký mỗi fd một lần; epoll_wait chỉ trả về danh sách sẵn sàng.
 - epoll(7) tách level-triggered (lặp lại tới khi đọc xong) khỏi edge-triggered (báo một lần mỗi gói tới).
 </InterviewQ>
 
 <InterviewQ q="Dẫn tôi đi qua event loop của một web server production.">
-- Accept, đăng ký fd, chờ danh sách sẵn sàng, đọc, xử lý, ghi, quay lại chờ.
-- nginx chạy một worker đơn luồng như vậy cho mỗi core CPU, không thread mỗi kết nối.
-- Không gì trong vòng được chặn — việc chậm đẩy sang thread hay tiến trình khác.
+- Accept, đăng ký fd, chờ danh sách sẵn sàng, đọc, xử lý, ghi, chờ tiếp.
+- nginx chạy một worker đơn luồng cho mỗi core CPU.
+- Không gì trong vòng được chặn; việc chậm đẩy sang thread hay tiến trình khác.
 </InterviewQ>
 
 <InterviewQ q="Kiểm thử tải của bạn ghi log 'too many open files' và ngừng accept. Bạn kiểm tra gì?">
-- Mỗi kết nối giữ một fd; trần fd của tiến trình (ulimit -n) chặn trước tiên — accept lỗi EMFILE.
-- Loại trừ khả năng rò rỉ socket (bài 6): nâng trần để che lỗi rò rỉ chỉ hoãn vụ sập.
-- Nâng trần chủ động, tính cả toàn máy — WhatsApp đã nâng tay kern.ipc.maxsockets cho 2.277.845 socket.
+- Mỗi kết nối giữ một fd; trần của tiến trình (ulimit -n) chặn trước, nên accept lỗi EMFILE.
+- Loại trừ rò rỉ socket (bài 6) trước, rồi nâng trần chủ động, cả toàn máy.
 </InterviewQ>
 
 <InterviewQ q="Năm 2012 một máy làm sao giữ được hơn hai triệu kết nối?">
 - Máy FreeBSD của WhatsApp giữ 2.277.845 socket đang mở, CPU 37.9% user / 41.9% idle trên Xeon 24 core.
-- Handler là tiến trình nhẹ trên VM Erlang, không phải OS thread — không stack cỡ MB.
+- Handler là tiến trình Erlang nhẹ, không phải OS thread.
 - Giới hạn nhân được nâng tay trước: maxsockets=2400000, maxfiles=3000000, maxfilesperproc=2700000.
 </InterviewQ>
 

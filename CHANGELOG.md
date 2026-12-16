@@ -11,6 +11,15 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Mở rộng (cùng ngày, Khang bảo "áp dụng cho tất cả"):** 12 bài còn lại viết lại theo cùng khuôn, mỗi bài một agent Sonnet theo brief chung (bỏ đoạn mở chương, mỗi mục một câu hỏi + "Bản chất" + bẫy dạng bullet + câu phỏng vấn, giữ mọi bẫy/ca thật/hình/số đo). Prose EN+VI còn 71–89% bản cũ (bài 13 chỉ giảm 11% vì là tập câu hỏi phỏng vấn). Bài đổi số mục: 1 (13→11), 2 (17→13), 4 (còn 13), 5 (10), 6 (14→12), 8 (11→9), 10 (11→9), 11 (11→10); quiz đã đổi neo "đọc lại". Bài 7, 9, 12, 13 giữ nguyên số mục. `npm run build`, `node --test` (753) và `ladder.ts` cả 13 bài sạch.
 - **Chưa chốt:** Khang đọc rồi quyết có cần cắt thêm (hầu hết bài chưa xuống tới mức 60–70% đặt ra, vì phần còn lại là bẫy/ca thật/câu phỏng vấn).
 
+## 2026-12-16 — Series Mạng máy tính (`net`): viết lại 14 bài theo kiểu "bài toán lớn dần" (nhánh `feat/net-simplify`)
+
+- **Đã làm:** viết lại nội dung cả 14 bài `net-*` theo khuôn bài 3 của Go (spec `docs/superpowers/specs/2026-12-16-net-series-simplify-design.md`): mở bằng bảng "ý | vấn đề nó giải", một tình huống chạy xuyên bài và lớn dần, mỗi mục một câu hỏi + một khái niệm, dòng `The core idea`, bẫy dạng gạch đầu dòng, câu phỏng vấn. Giữ case thật, số đo thật và hình. Bài 4 là bài mẫu (thêm hình `Net04Sockets`, đổi thứ tự mục "Đóng" trước "Trạng thái"); bài 6 đổi chỗ mục pooling và keep-alive; 12 bài còn lại giữ nguyên tiêu đề mục.
+- **Độ dài (EN+VI):** bài 4 tăng 6% (2.621 → 2.785), 13 bài còn lại giảm 3–7% (ví dụ bài 14: 2.576 → 2.454).
+- **Quiz:** giữ nguyên 25 câu mỗi bài; chỉ đổi anchor ở bài 4 và bài 6. Phần lớn agent chỉ grep tìm chữ lỗi thời, chưa đọc từng lời giải thích quiz so với chữ mới.
+- **Cổng:** `ladder.ts --all --strict` 14/14, `check:quiz-mix` đúng mục tiêu, 761 test pass, build 251 trang; script kiểm mọi link `net-*#anchor` trong `src` đều trỏ tới tiêu đề còn tồn tại.
+- **Ai quyết:** Khang chọn hướng "viết lại nội dung bài", duyệt bài mẫu 4; AI viết, mỗi bài một agent Sonnet.
+- **Chưa chốt:** Khang chưa đọc 13 bài còn lại trên dev server; chưa mở PR; dark mode chỉ đo bằng script.
+
 ## 2026-12-16 — Series Mạng máy tính (`net`): public cả 14 bài
 
 - **Đã làm:** gỡ `draft: true` khỏi 14 bài `net-*`, thêm series vào `AGENTS.md` (khuôn cuối bài), mở PR gộp đợt 4 + bài 14 vào `main`.

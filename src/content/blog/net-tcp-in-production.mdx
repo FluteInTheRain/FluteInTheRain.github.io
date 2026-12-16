@@ -27,83 +27,102 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-A TCP handshake that works on localhost can collapse under production load. At high concurrency, kernel limits on file descriptors, handshake queues, ephemeral ports, and idle timeouts decide whether requests succeed or stall silently.
+The **collector** from post 4 now gets 5,000 sensors and calls a database for every reading. We follow it into production and fix what breaks.
+
+| Idea | The problem it solves |
+|---|---|
+| **File descriptor** | Why does it stop at 1,024 sensors? |
+| **Accept queue** | Why do sensors stall? |
+| **`TIME_WAIT`** | Why no new database connections? |
+| **Connection pool** | How to stop one connection per request? |
+| **Keep-alive, `RST`** | Why does a reused connection hang? |
+| **`ss`** | How to see this live? |
 
 ## 1. Every connection costs a file descriptor
 
-On Unix-like systems, each open TCP socket consumes a **file descriptor (FD)** in the process FD table plus kernel send (`wmem`) and receive (`rmem`) buffers until `Close()` runs.
+At 1,024 sensors the collector refuses new ones. Each open TCP socket holds a **file descriptor (FD)** in the process table, plus kernel send (`wmem`) and receive (`rmem`) buffers, until `Close()` runs.
 
 <Net06FdCost />
 
-Processes share one FD limit (`ulimit -n`), often defaulting to `1024`. Exceeding `ulimit -n` makes `Accept()` and `Dial()` fail with `EMFILE` (`too many open files`), while tens of thousands of idle sockets consume gigabytes of kernel RAM.
+The limit (`ulimit -n`) is often `1024`. Past it, `Accept()` and `Dial()` fail with `EMFILE`.
 
-**The trap:** Raising `ulimit -n` to mask a socket leak. Missing `Close()` on error or timeout paths means a higher limit only delays the `EMFILE` crash.
+**The core idea:** every open socket costs an FD and kernel buffers until you close it.
 
-> **Say it in an interview:** Every open TCP socket consumes a file descriptor and kernel buffers; leaking sockets or setting `ulimit -n` too low triggers `EMFILE` (`too many open files`).
+- **Raising `ulimit -n` to hide a leak.** A higher limit only delays `EMFILE`.
+
+> **Say it in an interview:** Every open socket costs a file descriptor and kernel buffers; leaks or a low `ulimit -n` end in `EMFILE`.
 
 ## 2. SYN queue and accept backlog
 
-Before `Accept()` returns a socket, Linux routes each handshake through two kernel queues, as Marek Majkowski detailed in Cloudflare's 2018 post *SYN packet handling in the wild*.
+After a deploy all 5,000 sensors reconnect at once. Where do they wait? Linux queues each handshake twice before `Accept()` returns a socket (Cloudflare's 2018 post *SYN packet handling in the wild*).
 
 <Net06Backlog />
 
-1. **The SYN queue** holds half-open `SYN-RECEIVED` connections up to `net.ipv4.tcp_max_syn_backlog` (falling back to SYN cookies when full).
-2. **The accept queue** holds completed `ESTABLISHED` connections waiting for `Accept()`, capped at `min(listen_backlog, net.core.somaxconn)`.
+1. The **SYN queue** holds half-open `SYN-RECEIVED` connections, up to `net.ipv4.tcp_max_syn_backlog`.
+2. The **accept queue**, or **backlog**, holds finished `ESTABLISHED` connections waiting for `Accept()`, capped at `min(listen_backlog, net.core.somaxconn)`.
 
-If workers stall and stop calling `Accept()`, the accept queue fills. With Linux's default `tcp_abort_on_overflow = 0`, the kernel **silently drops** the client's final `ACK`, leaving the connection in `SYN-RECEIVED` so the client retransmits and stalls; setting `tcp_abort_on_overflow = 1` sends an immediate `RST` instead.
+If workers stop calling `Accept()`, the accept queue fills. By default (`tcp_abort_on_overflow = 0`) the kernel **silently drops** the final `ACK`; the sensor retransmits and stalls. With `tcp_abort_on_overflow = 1` it sends an immediate `RST` (an abrupt close, section 5).
 
-**The trap:** Passing `listen(..., 4096)` while `net.core.somaxconn` is left at `128`. The kernel silently clamps the accept queue to `min(backlog, somaxconn)`.
+**The core idea:** a full accept queue drops the final `ACK`, so sensors stall without an error.
 
-> **Say it in an interview:** Linux uses a SYN queue for half-open handshakes and an accept queue capped by `min(listen_backlog, somaxconn)` for `Accept()`; by default, a full accept queue silently drops the final `ACK`.
+- **A big `listen()` backlog.** `listen(..., 4096)` with `somaxconn` at `128` is clamped to `128`.
+
+> **Say it in an interview:** Linux has a SYN queue and an accept queue capped by `min(listen_backlog, somaxconn)`; by default a full accept queue silently drops the final `ACK`.
 
 ## 3. TIME_WAIT piling up and port exhaustion
 
-Per RFC 9293, the side that sends the first `FIN` and final `ACK`—the **active closer**—holds `TIME_WAIT` for **2×MSL** (`60s`–`120s`).
+Now the collector opens a **new** database connection per reading and closes it. At about 470 readings a second, dials fail with `Cannot assign requested address`.
+
+Per RFC 9293, the side that sends the first `FIN` (the **active closer**) holds the connection in `TIME_WAIT` for **2×MSL** (`60s`-`120s`; MSL is the longest a packet may live in the network). It stops late packets of an old connection reaching a new one on the same 4-tuple.
 
 <Net06TimeWait />
 
-`TIME_WAIT` prevents two bugs: delayed packets from an old connection colliding with a new connection on the same 4-tuple, and a lost final `ACK` leaving the passive closer stuck retransmitting `FIN`.
+Each outbound connection needs an **ephemeral port**, a source port the kernel picks. To one `IP:port` that port is the only free part of the 4-tuple. Cloudflare's 2022 ephemeral-port post showed this breaking proxies: `ip_local_port_range` (`32768-60999`) has `28,232` ports, each stuck 60s: the ceiling is `28,232 / 60s ≈ 470` new connections a second.
 
-In Cloudflare's 2022 ephemeral-port post, Majkowski showed how short-lived outbound connections break proxies. Opening a new connection per request to one `IP:port` locks `net.ipv4.ip_local_port_range` (`32768–60999`, `28,232` ports) in `TIME_WAIT`. At `28,232 ÷ 60s ≈ 470` new connections/sec, dials fail with `Cannot assign requested address`.
+**The core idea:** the active closer keeps `TIME_WAIT` for 2×MSL, so short-lived connections to one `IP:port` run out of ports.
 
-**The trap:** Enabling `net.ipv4.tcp_tw_recycle` (removed in Linux 4.12). It broke users behind shared NAT gateways by rejecting out-of-order timestamps from different clients sharing one public IP.
+- **`tcp_tw_recycle` as a quick fix.** Removed in Linux 4.12; it broke clients behind one NAT address.
 
-> **Say it in an interview:** The active closer holds `TIME_WAIT` for 2×MSL (~60s–120s) to absorb delayed packets and resend a lost `ACK`; rapid short-lived dials to one `IP:port` exhaust `ip_local_port_range` with `Cannot assign requested address`.
+> **Say it in an interview:** The active closer holds `TIME_WAIT` for 2×MSL to absorb late packets; short-lived dials to one `IP:port` exhaust `ip_local_port_range`.
 
-## 4. Keep-alive, RST, and timeouts
+## 4. Connection pooling
 
-An idle TCP connection sends zero packets, so stateful firewalls or NAT gateways often drop idle state silently after a few minutes.
-
-<Net06KeepAliveRst />
-
-Writing to a silently dropped socket stalls until TCP retransmission times out. **TCP keep-alive** sends empty `ACK` probes (`tcp_keepalive_time`, `tcp_keepalive_intvl`, `tcp_keepalive_probes`) to keep NAT mappings alive and detect dead peers—though Linux's default `7200s` (2-hour) idle timer is too slow without shorter intervals.
-
-Closing has two distinct signals:
-- **`FIN` (graceful close):** 4-way close, flushes queued send bytes, delivers clean `EOF` on `Read()`, and enters `TIME_WAIT`.
-- **`RST` (abrupt reset):** Tears down immediately, discards unread buffers, skips `TIME_WAIT`, and raises `ECONNRESET` (`connection reset by peer`).
-
-**The trap:** Relying on TCP keep-alive without app read/write timeouts. A peer process deadlocked in user space still replies to kernel `ACK` probes while your request hangs.
-
-> **Say it in an interview:** TCP keep-alive probes detect dead peers and refresh NAT timers, while `FIN` closes gracefully (`EOF` + `TIME_WAIT`) and `RST` aborts immediately (`ECONNRESET`), dropping buffered data.
-
-## 5. Connection pooling
-
-Opening a fresh TCP connection per request pays a handshake RTT and burns an ephemeral port into `TIME_WAIT`. A **connection pool** reuses a bounded set of `ESTABLISHED` sockets across requests.
+So stop opening a connection per reading. A **connection pool** keeps a bounded set of `ESTABLISHED` database connections and lends one to each request: no handshake RTT on warm calls, no `TIME_WAIT` churn.
 
 <Net06Pool />
 
-Pooling cuts handshake RTT to zero on warm calls and eliminates `TIME_WAIT` churn, provided you configure three limits:
-- **Max open connections:** Protects downstream servers and `ulimit -n`.
-- **Max idle connections:** Avoids pinning unused sockets off-peak.
-- **Max lifetime / idle timeout:** Retires sockets before firewalls drop them silently.
+Three limits:
+- **Max open:** protects the database and `ulimit -n`.
+- **Max idle:** avoids holding unused sockets off-peak.
+- **Max lifetime / idle timeout:** retires old sockets (section 5 shows why).
 
-**The trap:** Returning a timed-out or half-closed socket to the pool, or omitting max lifetime so pooled sockets rot behind a NAT gateway.
+**The core idea:** reuse a bounded set of live connections instead of paying a handshake and a port each time.
 
-> **Say it in an interview:** Connection pooling eliminates per-request handshake RTT and `TIME_WAIT` port exhaustion by reusing `ESTABLISHED` sockets, bounded by max open/idle caps and max lifetime.
+- **Returning a bad socket.** A timed-out socket must not go back to the pool.
+
+> **Say it in an interview:** A pool reuses `ESTABLISHED` sockets, skipping the handshake RTT and `TIME_WAIT` churn, bounded by max open, idle and lifetime.
+
+## 5. Keep-alive, RST, and timeouts
+
+Pooled connections sit idle between bursts. An idle connection sends nothing, so a firewall or NAT gateway on the path often forgets it after a few minutes, telling nobody.
+
+<Net06KeepAliveRst />
+
+The next write stalls until the retransmission timeout. **TCP keep-alive** sends empty `ACK` probes (`tcp_keepalive_time`) to keep the NAT mapping fresh and detect a dead peer. Linux waits `7200s` (2 hours) before the first one, so shorten it.
+
+A connection ends two ways:
+- **`FIN` (graceful):** queued bytes are flushed, `Read()` gets a clean `EOF`, and the closer enters `TIME_WAIT`.
+- **`RST` (abrupt):** unread buffers are discarded, there is no `TIME_WAIT`, and the peer sees `ECONNRESET` (`connection reset by peer`).
+
+**The core idea:** keep-alive finds dead or forgotten connections; `FIN` ends one cleanly, `RST` abruptly.
+
+- **Keep-alive alone.** A deadlocked peer still answers kernel probes while your request hangs. Add app timeouts.
+
+> **Say it in an interview:** Keep-alive detects dead peers and refreshes NAT; `FIN` closes gracefully, `RST` aborts and drops buffered data (`ECONNRESET`).
 
 ## 6. Inspecting live sockets with `ss`
 
-`ss` reads kernel socket tables directly: `ss -lnt` lists listening numeric TCP sockets, while `ss -tan` lists all TCP sockets across every state (`ESTABLISHED`, `SYN-RECV`, `TIME-WAIT`, `CLOSE-WAIT`).
+When it breaks again, which problem is it? `ss` reads the kernel socket tables: `ss -lnt` lists listening sockets, `ss -tan` all TCP sockets.
 
 <Net06SsStates />
 
@@ -118,53 +137,53 @@ TIME-WAIT 0     0       10.0.4.12:48210      10.0.8.20:5432
 ```
 </TerminalOutput>
 
-- On **`LISTEN`** (`ss -lnt`), `Recv-Q` is the current **accept queue** depth waiting for `Accept()`, and `Send-Q` is the effective cap (`min(listen_backlog, somaxconn)`). `Recv-Q == Send-Q` means the queue is full.
-- On **`ESTABLISHED`** (`ss -tan`), `Recv-Q` is unread bytes waiting for `Read()`, and `Send-Q` is sent bytes queued or unacknowledged.
+- On **`LISTEN`**, `Recv-Q` is the accept queue depth and `Send-Q` its cap. `Recv-Q == Send-Q` means full.
+- On **`ESTABLISHED`**, `Recv-Q` is unread bytes and `Send-Q` is sent bytes not yet acknowledged.
+- Many `CLOSE-WAIT` sockets: the peer sent `FIN`, your process never called `Close()` (an FD leak, section 1).
 
-Many sockets stuck in `CLOSE-WAIT` means the remote peer sent `FIN`, but your local process never called `Close()`—a classic FD leak.
+**The core idea:** the same two columns mean different things on `LISTEN` and `ESTABLISHED`, so read the state first.
 
-**The trap:** Seeing a full `Recv-Q` on `LISTEN` and blaming the network. The handshake already finished; your app is calling `Accept()` too slowly.
+- **Blaming the network for a full `LISTEN` queue.** The handshake is done; your app is slow to `Accept()`.
 
-> **Say it in an interview:** In `ss`, `Recv-Q`/`Send-Q` show accept-queue depth and max backlog on `LISTEN` sockets, but unread and unACKed bytes on `ESTABLISHED` sockets; piling `CLOSE-WAIT` sockets signals a `Close()` leak.
+> **Say it in an interview:** In `ss`, `Recv-Q`/`Send-Q` are accept-queue depth and cap on `LISTEN`, unread and unACKed bytes on `ESTABLISHED`; piling `CLOSE-WAIT` means a `Close()` leak.
 
 ## Remember this
 
-1. Every open socket holds a process FD (`ulimit -n` → `EMFILE`) and kernel `rmem`/`wmem` buffers until `Close()` runs.
-2. Linux splits incoming handshakes into a SYN queue (`SYN-RECEIVED`) and an accept queue capped by `min(listen_backlog, somaxconn)`.
-3. The active closer holds `TIME_WAIT` for 2×MSL (~60s–120s); short-lived outbound dials to one `IP:port` exhaust `ip_local_port_range`.
-4. TCP keep-alive probes refresh NAT timers and detect dead peers; `FIN` closes gracefully (`EOF` + `TIME_WAIT`), while `RST` aborts immediately (`ECONNRESET`).
-5. Connection pools reuse `ESTABLISHED` sockets to remove per-request handshake RTT and `TIME_WAIT` port churn.
-6. In `ss`, `Recv-Q`/`Send-Q` mean accept-queue depth/cap on `LISTEN` sockets, and unread/unACKed bytes on `ESTABLISHED` sockets.
+1. Every open socket holds an FD (`EMFILE` past `ulimit -n`) until `Close()`.
+2. A full accept queue (`min(listen_backlog, somaxconn)`) silently drops the final `ACK`.
+3. The active closer holds `TIME_WAIT` for 2×MSL; short-lived dials to one `IP:port` exhaust `ip_local_port_range`.
+4. A connection pool reuses `ESTABLISHED` sockets; cap open, idle and lifetime.
+5. Keep-alive refreshes NAT and detects dead peers; `FIN` closes gracefully, `RST` aborts.
+6. In `ss`, `Recv-Q`/`Send-Q` mean different things on `LISTEN` and `ESTABLISHED`.
 
 ## Asked in interviews
 
 <InterviewQ q="What happens on Linux when a server's accept queue is full?">
-- Linux uses a SYN queue (`SYN-RECEIVED`) and an accept queue (`ESTABLISHED`, capped at `min(listen_backlog, somaxconn)`).
-- With default `tcp_abort_on_overflow = 0`, the kernel silently drops the client's final `ACK` and keeps the socket in `SYN-RECEIVED`.
-- Clients stall and retransmit until timeout; setting `tcp_abort_on_overflow = 1` sends `RST` to fail fast.
+- The accept queue is capped at `min(listen_backlog, somaxconn)`.
+- By default the kernel silently drops the final `ACK`.
+- Clients stall; `tcp_abort_on_overflow = 1` sends `RST` instead.
 </InterviewQ>
 
 <InterviewQ q="Why does TIME_WAIT exist, and when does it break production services?">
-- The active closer holds the 4-tuple for 2×MSL (~60s–120s) to absorb delayed packets and resend a lost final `ACK`.
-- Short-lived outbound connections to one `IP:port` lock `ip_local_port_range` (~28k ports).
-- Above ~470 dials/sec, new connections fail with `Cannot assign requested address`; pooling fixes it.
-</InterviewQ>
-
-<InterviewQ q="What is the difference between FIN and RST, and why isn't TCP keep-alive enough on its own?">
-- `FIN` closes gracefully (`EOF` + `TIME_WAIT`); `RST` aborts immediately, drops unread buffers, and triggers `ECONNRESET`.
-- Keep-alive sends idle `ACK` probes to catch dead peers and keep NAT warm, but defaults to 2 hours on Linux.
-- A peer deadlocked in user space still answers kernel `ACK` probes, so app read/write timeouts remain essential.
+- The active closer holds the 4-tuple for 2×MSL to absorb delayed packets and resend a lost final `ACK`.
+- Short-lived dials to one `IP:port` lock `ip_local_port_range` (~28k ports) and fail above ~470/sec.
 </InterviewQ>
 
 <InterviewQ q="How does a connection pool fix both latency and port exhaustion, and what limits must you tune?">
-- Reusing `ESTABLISHED` sockets skips per-request handshake RTT and stops `TIME_WAIT` port churn.
-- Tune max open connections, max idle connections, and max lifetime / idle timeout.
-- Rotating sockets before middlebox timeouts avoids picking up silently dropped connections.
+- Reused `ESTABLISHED` sockets skip the handshake RTT and `TIME_WAIT` churn.
+- Tune max open, max idle, and max lifetime.
+- Rotating sockets early avoids picking up connections a firewall dropped.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between FIN and RST, and why isn't TCP keep-alive enough on its own?">
+- `FIN` closes gracefully (`EOF` + `TIME_WAIT`); `RST` aborts and raises `ECONNRESET`.
+- Keep-alive catches dead peers and keeps NAT warm, but defaults to 2 hours.
+- A deadlocked peer still answers probes, so app timeouts are essential.
 </InterviewQ>
 
 <InterviewQ q="How do you read Recv-Q and Send-Q in ss -lnt versus ss -tan?">
-- On `LISTEN` (`ss -lnt`), `Recv-Q` is current accept queue depth and `Send-Q` is max backlog (`min(backlog, somaxconn)`).
-- On `ESTABLISHED` (`ss -tan`), `Recv-Q` is unread bytes waiting for `Read()`, and `Send-Q` is unacknowledged sent bytes.
+- On `LISTEN`: queue depth and max backlog.
+- On `ESTABLISHED`: unread bytes and unacknowledged sent bytes.
 - `Recv-Q == Send-Q` on `LISTEN` means slow `Accept()`; piling `CLOSE-WAIT` means a missing `Close()`.
 </InterviewQ>
 
@@ -172,83 +191,102 @@ Many sockets stuck in `CLOSE-WAIT` means the remote peer sent `FIN`, but your lo
 
 <Vi>
 
-Một lần bắt tay TCP chạy mượt trên localhost vẫn có thể sập dưới tải production. Ở mức đồng thời cao, giới hạn trong nhân về file descriptor, hàng đợi bắt tay, cổng tạm và timeout nhàn rỗi quyết định request thành công hay treo lặng.
+**Collector** ở bài 4 giờ nhận 5.000 sensor và gọi database cho mỗi số đo. Ta theo nó ra production và sửa từng thứ hỏng.
+
+| Ý tưởng | Vấn đề nó giải quyết |
+|---|---|
+| **File descriptor** | Vì sao nó dừng ở 1.024 sensor? |
+| **Accept queue** | Vì sao sensor treo? |
+| **`TIME_WAIT`** | Vì sao hết kết nối database mới? |
+| **Connection pool** | Làm sao thôi mở kết nối mỗi request? |
+| **Keep-alive, `RST`** | Vì sao kết nối dùng lại bị treo? |
+| **`ss`** | Làm sao xem trực tiếp? |
 
 ## 1. Mỗi kết nối tốn một file descriptor
 
-Trên hệ điều hành họ Unix, mỗi socket TCP đang mở giữ một **file descriptor (FD)** trong bảng FD của tiến trình cùng bộ đệm gửi (`wmem`) và nhận (`rmem`) trong nhân cho tới khi `Close()` chạy.
+Tới 1.024 sensor, collector từ chối sensor mới. Mỗi socket TCP đang mở giữ một **file descriptor (FD)** trong bảng của tiến trình, cùng bộ đệm gửi (`wmem`) và nhận (`rmem`) trong nhân, cho tới khi `Close()` chạy.
 
 <Net06FdCost />
 
-Tiến trình bị chặn bởi một trần FD (`ulimit -n`), thường mặc định `1024`. Vượt `ulimit -n` khiến `Accept()` và `Dial()` lỗi ngay với `EMFILE` (`too many open files`), còn hàng chục nghìn socket nhàn rỗi ngốn hàng gigabyte RAM của nhân.
+Trần FD (`ulimit -n`) thường là `1024`. Vượt trần, `Accept()` và `Dial()` lỗi `EMFILE`.
 
-**Cái bẫy:** Tăng `ulimit -n` để che lỗi rò rỉ socket. Quên `Close()` ở nhánh lỗi hay timeout thì nâng trần chỉ trì hoãn vụ sập `EMFILE`.
+**Ý chính:** mỗi socket mở tốn một FD và bộ đệm trong nhân cho tới khi bạn đóng nó.
 
-> **Điểm cần nhớ khi phỏng vấn:** Every open TCP socket consumes a file descriptor and kernel buffers; leaking sockets or setting `ulimit -n` too low triggers `EMFILE` (`too many open files`).
+- **Nâng `ulimit -n` để che rò rỉ.** Nâng trần chỉ trì hoãn `EMFILE`.
+
+> **Điểm cần nhớ khi phỏng vấn:** Every open socket costs a file descriptor and kernel buffers; leaks or a low `ulimit -n` end in `EMFILE`.
 
 ## 2. Hàng đợi SYN và accept backlog
 
-Trước khi `Accept()` trả về socket, Linux đưa mỗi lượt bắt tay qua hai hàng đợi trong nhân, như Marek Majkowski phân tích trong bài viết năm 2018 *SYN packet handling in the wild* của Cloudflare.
+Sau một lần deploy, cả 5.000 sensor kết nối lại cùng lúc. Chúng chờ ở đâu? Linux cho mỗi lượt bắt tay xếp hai hàng đợi trước khi `Accept()` trả về socket (bài năm 2018 *SYN packet handling in the wild* của Cloudflare).
 
 <Net06Backlog />
 
-1. **SYN queue (hàng đợi SYN)** giữ kết nối đang bắt tay dở (`SYN-RECEIVED`) tối đa `net.ipv4.tcp_max_syn_backlog` (chuyển sang SYN cookies khi đầy).
-2. **Accept queue (hàng đợi accept)** giữ kết nối đã `ESTABLISHED` chờ `Accept()`, chặn ở `min(listen_backlog, net.core.somaxconn)`.
+1. **SYN queue (hàng đợi SYN)** giữ kết nối bắt tay dở (`SYN-RECEIVED`), tối đa `net.ipv4.tcp_max_syn_backlog`.
+2. **Accept queue**, hay **backlog**, giữ kết nối đã `ESTABLISHED` chờ `Accept()`, chặn ở `min(listen_backlog, net.core.somaxconn)`.
 
-Nếu worker bị nghẽn và ngừng gọi `Accept()`, accept queue sẽ đầy. Với mặc định `tcp_abort_on_overflow = 0`, nhân Linux **âm thầm bỏ qua** gói `ACK` cuối, giữ kết nối ở `SYN-RECEIVED` làm client gửi lại và treo; đặt `tcp_abort_on_overflow = 1` sẽ gửi `RST` ngay.
+Nếu worker ngừng gọi `Accept()`, accept queue đầy. Mặc định (`tcp_abort_on_overflow = 0`) nhân **âm thầm bỏ** gói `ACK` cuối; sensor gửi lại rồi treo. Với `tcp_abort_on_overflow = 1`, nhân gửi `RST` ngay (cắt tức thì, xem mục 5).
 
-**Cái bẫy:** Truyền `listen(..., 4096)` khi `net.core.somaxconn` vẫn là `128`. Nhân sẽ âm thầm cắt accept queue xuống `min(backlog, somaxconn)`.
+**Ý chính:** accept queue đầy thì `ACK` cuối bị bỏ, sensor treo mà không có lỗi nào.
 
-> **Điểm cần nhớ khi phỏng vấn:** Linux uses a SYN queue for half-open handshakes and an accept queue capped by `min(listen_backlog, somaxconn)` for `Accept()`; by default, a full accept queue silently drops the final `ACK`.
+- **Backlog `listen()` to.** `listen(..., 4096)` khi `somaxconn` là `128` bị cắt xuống `128`.
+
+> **Điểm cần nhớ khi phỏng vấn:** Linux has a SYN queue and an accept queue capped by `min(listen_backlog, somaxconn)`; by default a full accept queue silently drops the final `ACK`.
 
 ## 3. TIME_WAIT chất đống và cạn cổng tạm
 
-Theo RFC 9293, bên gửi `FIN` trước và `ACK` cuối—tức **bên chủ động đóng (active closer)**—giữ `TIME_WAIT` suốt **2×MSL** (`60s`–`120s`).
+Giờ collector mở kết nối database **mới** cho mỗi số đo rồi đóng. Ở khoảng 470 số đo mỗi giây, nó lỗi `Cannot assign requested address`.
+
+Theo RFC 9293, bên gửi `FIN` trước (**bên chủ động đóng**, active closer) giữ kết nối ở `TIME_WAIT` suốt **2×MSL** (`60s`-`120s`; MSL là thời gian tối đa một gói tin được sống trong mạng). Nhờ đó gói trễ của kết nối cũ không lọt vào kết nối mới cùng bộ 4.
 
 <Net06TimeWait />
 
-`TIME_WAIT` tránh hai lỗi: gói tin đi trễ của kết nối cũ lọt vào kết nối mới cùng bộ 4, và gói `ACK` cuối bị rớt khiến bên kia gửi lại `FIN` mãi.
+Mỗi kết nối đi ra cần một **cổng tạm (ephemeral port)**, cổng nguồn do nhân chọn. Tới một `IP:port`, đó là phần duy nhất của bộ 4 còn đổi được. Bài năm 2022 của Cloudflare về cổng tạm cho thấy điều này làm sập proxy: `ip_local_port_range` (`32768-60999`) có `28.232` cổng, mỗi cổng kẹt 60s, nên trần là `28.232 / 60s ≈ 470` kết nối mới mỗi giây.
 
-Trong bài viết năm 2022 về cổng tạm của Cloudflare, Majkowski chỉ ra kết nối ngắn hạn đánh sập proxy thế nào. Mở kết nối mới mỗi request tới một `IP:port` sẽ khóa `net.ipv4.ip_local_port_range` (`32768–60999`, `28.232` cổng) trong `TIME_WAIT`. Ở mức `28.232 ÷ 60s ≈ 470` kết nối/giây, lượt gọi mới lỗi `Cannot assign requested address`.
+**Ý chính:** bên chủ động đóng giữ `TIME_WAIT` 2×MSL, nên kết nối ngắn hạn tới một `IP:port` sẽ cạn cổng.
 
-**Cái bẫy:** Bật `net.ipv4.tcp_tw_recycle` (đã xóa từ Linux 4.12). Nó làm rớt client sau cổng NAT dùng chung vì từ chối gói tin có timestamp lệch thứ tự từ nhiều người cùng IP công cộng.
+- **`tcp_tw_recycle` làm cách chữa nhanh.** Bị xóa từ Linux 4.12; nó làm rớt client sau cùng một địa chỉ NAT.
 
-> **Điểm cần nhớ khi phỏng vấn:** The active closer holds `TIME_WAIT` for 2×MSL (~60s–120s) to absorb delayed packets and resend a lost `ACK`; rapid short-lived dials to one `IP:port` exhaust `ip_local_port_range` with `Cannot assign requested address`.
+> **Điểm cần nhớ khi phỏng vấn:** The active closer holds `TIME_WAIT` for 2×MSL to absorb late packets; short-lived dials to one `IP:port` exhaust `ip_local_port_range`.
 
-## 4. Keep-alive, RST và timeout
+## 4. Connection pooling
 
-Kết nối TCP nhàn rỗi không gửi gói nào, nên stateful firewall hay NAT gateway thường xóa ngầm trạng thái sau vài phút im lặng.
-
-<Net06KeepAliveRst />
-
-Ghi vào socket bị cắt ngầm sẽ treo tới khi hết timeout gửi lại. **TCP keep-alive** gửi gói `ACK` rỗng (`tcp_keepalive_time`, `tcp_keepalive_intvl`, `tcp_keepalive_probes`) để giữ bảng NAT và phát hiện đầu kia chết—dù mặc định `7200s` (2 tiếng) trên Linux quá chậm nếu không chỉnh ngắn lại.
-
-Đóng kết nối có hai tín hiệu:
-- **`FIN` (đóng êm):** Đóng 4 bước, đẩy hết byte đệm, trả `EOF` cho `Read()` và vào `TIME_WAIT`.
-- **`RST` (cắt tức thì):** Hủy ngay, bỏ bộ đệm chưa đọc, bỏ qua `TIME_WAIT` và báo `ECONNRESET` (`connection reset by peer`).
-
-**Cái bẫy:** Chỉ dựa vào TCP keep-alive mà thiếu timeout đọc/ghi ở app. Tiến trình đầu kia bị deadlock ở user space vẫn trả lời `ACK` từ nhân trong khi request treo cứng.
-
-> **Điểm cần nhớ khi phỏng vấn:** TCP keep-alive probes detect dead peers and refresh NAT timers, while `FIN` closes gracefully (`EOF` + `TIME_WAIT`) and `RST` aborts immediately (`ECONNRESET`), dropping buffered data.
-
-## 5. Connection pooling
-
-Mở kết nối mới mỗi request tốn một vòng RTT bắt tay và đốt một cổng tạm vào `TIME_WAIT`. **Connection pool** dùng lại một tập giới hạn socket `ESTABLISHED` qua nhiều request.
+Vậy thôi mở một kết nối mỗi số đo. **Connection pool** giữ một tập giới hạn kết nối database `ESTABLISHED` và cho mỗi request mượn một cái: lần gọi sau không tốn RTT bắt tay, không có `TIME_WAIT` chất đống.
 
 <Net06Pool />
 
-Pool đưa RTT bắt tay về 0 ở request sau và xóa sổ `TIME_WAIT`, miễn bạn chỉnh đủ ba giới hạn:
-- **Kết nối mở tối đa:** Bảo vệ backend và `ulimit -n`.
-- **Kết nối nhàn rỗi tối đa:** Tránh giữ socket thừa lúc thấp điểm.
-- **Thời gian sống tối đa / idle timeout:** Đổi socket trước khi firewall cắt ngầm.
+Ba giới hạn:
+- **Số mở tối đa:** bảo vệ database và `ulimit -n`.
+- **Số nhàn rỗi tối đa:** tránh giữ socket thừa lúc thấp điểm.
+- **Thời gian sống tối đa / idle timeout:** thay socket cũ (mục 5 giải thích vì sao).
 
-**Cái bẫy:** Trả socket vừa bị timeout hoặc đóng nửa chừng về lại pool, hoặc không đặt thời gian sống tối đa khiến socket hỏng âm thầm sau NAT.
+**Ý chính:** dùng lại một tập kết nối sống có giới hạn, thay vì trả một lần bắt tay và một cổng cho mỗi request.
 
-> **Điểm cần nhớ khi phỏng vấn:** Connection pooling eliminates per-request handshake RTT and `TIME_WAIT` port exhaustion by reusing `ESTABLISHED` sockets, bounded by max open/idle caps and max lifetime.
+- **Trả socket hỏng về pool.** Socket đã timeout không được quay lại pool.
+
+> **Điểm cần nhớ khi phỏng vấn:** A pool reuses `ESTABLISHED` sockets, skipping the handshake RTT and `TIME_WAIT` churn, bounded by max open, idle and lifetime.
+
+## 5. Keep-alive, RST và timeout
+
+Kết nối trong pool nằm nhàn rỗi giữa các đợt tải. Kết nối nhàn rỗi không gửi gì, nên firewall hay NAT gateway trên đường đi thường quên nó sau vài phút, mà không báo ai.
+
+<Net06KeepAliveRst />
+
+Lần ghi kế tiếp treo tới khi hết timeout gửi lại. **TCP keep-alive** gửi `ACK` rỗng (`tcp_keepalive_time`) để giữ bảng NAT còn hạn và phát hiện đầu kia chết. Linux chờ `7200s` (2 tiếng) mới gửi lần đầu, nên hãy chỉnh ngắn lại.
+
+Một kết nối kết thúc theo hai cách:
+- **`FIN` (đóng êm):** byte đang xếp hàng được đẩy hết, `Read()` nhận `EOF` gọn, bên đóng vào `TIME_WAIT`.
+- **`RST` (cắt tức thì):** bộ đệm chưa đọc bị bỏ, không có `TIME_WAIT`, bên kia thấy `ECONNRESET` (`connection reset by peer`).
+
+**Ý chính:** keep-alive tìm ra kết nối đã chết hay bị quên; `FIN` kết thúc êm, `RST` kết thúc đột ngột.
+
+- **Chỉ dựa vào keep-alive.** Đầu kia deadlock vẫn trả lời thăm dò của nhân trong khi request treo. Thêm timeout ở app.
+
+> **Điểm cần nhớ khi phỏng vấn:** Keep-alive detects dead peers and refreshes NAT; `FIN` closes gracefully, `RST` aborts and drops buffered data (`ECONNRESET`).
 
 ## 6. Soi socket sống bằng `ss`
 
-Lệnh `ss` đọc trực tiếp bảng socket nhân: `ss -lnt` liệt kê socket TCP đang lắng nghe dạng số, còn `ss -tan` liệt kê mọi socket TCP ở mọi trạng thái (`ESTABLISHED`, `SYN-RECV`, `TIME-WAIT`, `CLOSE-WAIT`).
+Khi nó hỏng lần nữa, đó là vấn đề nào? `ss` đọc bảng socket của nhân: `ss -lnt` liệt kê socket đang lắng nghe, `ss -tan` mọi socket TCP.
 
 <Net06SsStates />
 
@@ -263,53 +301,53 @@ TIME-WAIT 0     0       10.0.4.12:48210      10.0.8.20:5432
 ```
 </TerminalOutput>
 
-- Trên **`LISTEN`** (`ss -lnt`), `Recv-Q` là độ dài **accept queue** chờ `Accept()`, còn `Send-Q` là trần (`min(listen_backlog, somaxconn)`). `Recv-Q == Send-Q` nghĩa là hàng đợi đầy.
-- Trên **`ESTABLISHED`** (`ss -tan`), `Recv-Q` là byte chưa được `Read()`, còn `Send-Q` là byte đã gửi đang chờ hoặc chưa `ACK`.
+- Trên **`LISTEN`**, `Recv-Q` là độ dài accept queue, `Send-Q` là trần. `Recv-Q == Send-Q` nghĩa là đầy.
+- Trên **`ESTABLISHED`**, `Recv-Q` là byte chưa đọc, `Send-Q` là byte đã gửi chưa được `ACK`.
+- Nhiều socket `CLOSE-WAIT`: đầu kia đã gửi `FIN`, tiến trình bạn chưa gọi `Close()` (rò rỉ FD, mục 1).
 
-Nhiều socket kẹt ở `CLOSE-WAIT` nghĩa là đầu kia đã gửi `FIN`, nhưng app bạn chưa gọi `Close()`—dấu hiệu rò rỉ FD.
+**Ý chính:** hai cột này mang nghĩa khác nhau trên `LISTEN` và `ESTABLISHED`, nên hãy đọc trạng thái trước.
 
-**Cái bẫy:** Thấy `Recv-Q` đầy trên `LISTEN` rồi đổ lỗi mạng chậm. Nhân đã bắt tay xong rồi; chính app bạn gọi `Accept()` quá chậm.
+- **Đổ lỗi mạng khi hàng đợi `LISTEN` đầy.** Bắt tay đã xong; app bạn `Accept()` quá chậm.
 
-> **Điểm cần nhớ khi phỏng vấn:** In `ss`, `Recv-Q`/`Send-Q` show accept-queue depth and max backlog on `LISTEN` sockets, but unread and unACKed bytes on `ESTABLISHED` sockets; piling `CLOSE-WAIT` sockets signals a `Close()` leak.
+> **Điểm cần nhớ khi phỏng vấn:** In `ss`, `Recv-Q`/`Send-Q` are accept-queue depth and cap on `LISTEN`, unread and unACKed bytes on `ESTABLISHED`; piling `CLOSE-WAIT` means a `Close()` leak.
 
 ## Cần nhớ
 
-1. Mỗi socket mở giữ một FD (`ulimit -n` → `EMFILE`) và bộ đệm `rmem`/`wmem` trong nhân tới khi gọi `Close()`.
-2. Linux tách bắt tay thành SYN queue (`SYN-RECEIVED`) và accept queue chặn bởi `min(listen_backlog, somaxconn)`.
-3. Bên chủ động đóng giữ `TIME_WAIT` trong 2×MSL (~60s–120s); kết nối ngắn hạn tới một `IP:port` làm cạn `ip_local_port_range`.
-4. TCP keep-alive giữ bảng NAT và phát hiện đầu kia chết; `FIN` đóng êm (`EOF` + `TIME_WAIT`), `RST` hủy ngay (`ECONNRESET`).
-5. Connection pool dùng lại socket `ESTABLISHED` để bỏ RTT bắt tay và tránh đốt cổng tạm vào `TIME_WAIT`.
-6. Trong `ss`, `Recv-Q`/`Send-Q` là độ sâu/trần accept queue trên `LISTEN`, và byte chưa đọc/chưa ACK trên `ESTABLISHED`.
+1. Mỗi socket mở giữ một FD (`EMFILE` khi vượt `ulimit -n`) tới khi `Close()`.
+2. Accept queue đầy (`min(listen_backlog, somaxconn)`) âm thầm bỏ `ACK` cuối.
+3. Bên chủ động đóng giữ `TIME_WAIT` 2×MSL; kết nối ngắn hạn tới một `IP:port` làm cạn `ip_local_port_range`.
+4. Connection pool dùng lại socket `ESTABLISHED`; giới hạn số mở, số nhàn rỗi và thời gian sống.
+5. Keep-alive giữ NAT và phát hiện đầu kia chết; `FIN` đóng êm, `RST` hủy ngay.
+6. Trong `ss`, `Recv-Q`/`Send-Q` mang nghĩa khác nhau trên `LISTEN` và `ESTABLISHED`.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="Điều gì xảy ra trên Linux khi accept queue của server bị đầy?">
-- Linux dùng SYN queue (`SYN-RECEIVED`) và accept queue (`ESTABLISHED`, trần `min(listen_backlog, somaxconn)`).
-- Với mặc định `tcp_abort_on_overflow = 0`, nhân âm thầm bỏ `ACK` cuối và giữ socket ở `SYN-RECEIVED`.
-- Client treo và gửi lại tới timeout; đặt `tcp_abort_on_overflow = 1` sẽ gửi `RST` để báo lỗi nhanh.
+- Accept queue có trần `min(listen_backlog, somaxconn)`.
+- Mặc định nhân âm thầm bỏ `ACK` cuối.
+- Client treo; `tcp_abort_on_overflow = 1` gửi `RST` thay thế.
 </InterviewQ>
 
 <InterviewQ q="Vì sao TIME_WAIT tồn tại và khi nào nó làm sập dịch vụ production?">
-- Bên chủ động đóng giữ bộ 4 suốt 2×MSL (~60s–120s) để chặn gói tin trễ và gửi lại `ACK` cuối nếu rớt.
-- Kết nối ngắn hạn tới một `IP:port` khóa dần `ip_local_port_range` (~28k cổng).
-- Vượt ~470 lượt/giây tới một đích sẽ lỗi `Cannot assign requested address`; connection pool giải quyết triệt để.
-</InterviewQ>
-
-<InterviewQ q="FIN khác RST thế nào, và vì sao chỉ bật TCP keep-alive là chưa đủ?">
-- `FIN` đóng êm (`EOF` + `TIME_WAIT`); `RST` hủy ngay, bỏ byte chưa đọc và báo `ECONNRESET`.
-- Keep-alive gửi `ACK` thăm dò để giữ NAT và phát hiện máy chết, nhưng mặc định Linux chờ tới 2 tiếng.
-- App bị deadlock ở user space vẫn trả lời `ACK` từ nhân, nên vẫn cần timeout đọc/ghi ở app.
+- Bên chủ động đóng giữ bộ 4 suốt 2×MSL để chặn gói trễ và gửi lại `ACK` cuối nếu mất.
+- Kết nối ngắn hạn tới một `IP:port` khóa `ip_local_port_range` (~28k cổng), lỗi khi vượt ~470 lượt/giây.
 </InterviewQ>
 
 <InterviewQ q="Connection pool giải quyết cả độ trễ lẫn cạn cổng ra sao, và cần chỉnh những giới hạn nào?">
-- Dùng lại socket `ESTABLISHED` bỏ qua RTT bắt tay mỗi request và không sinh `TIME_WAIT`.
-- Cần chỉnh số kết nối mở tối đa, số kết nối nhàn rỗi tối đa và thời gian sống tối đa.
-- Thay mới socket trước khi firewall cắt ngầm giúp tránh lấy nhầm kết nối chết.
+- Dùng lại socket `ESTABLISHED` bỏ RTT bắt tay và `TIME_WAIT`.
+- Chỉnh số mở tối đa, số nhàn rỗi tối đa, thời gian sống tối đa.
+- Thay socket sớm để không lấy nhầm kết nối firewall đã cắt.
+</InterviewQ>
+
+<InterviewQ q="FIN khác RST thế nào, và vì sao chỉ bật TCP keep-alive là chưa đủ?">
+- `FIN` đóng êm (`EOF` + `TIME_WAIT`); `RST` hủy ngay và báo `ECONNRESET`.
+- Keep-alive bắt máy chết, giữ NAT, nhưng mặc định chờ 2 tiếng.
+- App deadlock vẫn trả lời thăm dò, nên cần timeout ở app.
 </InterviewQ>
 
 <InterviewQ q="Đọc Recv-Q và Send-Q khác nhau thế nào giữa ss -lnt và ss -tan?">
-- Trên `LISTEN` (`ss -lnt`), `Recv-Q` là độ dài accept queue và `Send-Q` là trần backlog (`min(backlog, somaxconn)`).
-- Trên `ESTABLISHED` (`ss -tan`), `Recv-Q` là byte chưa `Read()`, còn `Send-Q` là byte đã gửi chưa `ACK`.
+- Trên `LISTEN`: độ dài hàng đợi và trần backlog.
+- Trên `ESTABLISHED`: byte chưa đọc và byte đã gửi chưa `ACK`.
 - `Recv-Q == Send-Q` trên `LISTEN` báo `Accept()` chậm; nhiều `CLOSE-WAIT` báo thiếu `Close()`.
 </InterviewQ>
 
