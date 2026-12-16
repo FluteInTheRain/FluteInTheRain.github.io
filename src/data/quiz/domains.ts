@@ -128,6 +128,10 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'net-tls-and-https': 'interview',
   'net-http-2-http-3-quic': 'interview',
   'net-proxies-and-load-balancers': 'interview',
+  'net-websocket-sse-grpc': 'interview',
+  'net-server-io-epoll': 'interview',
+  'net-reliable-systems-on-unreliable-networks': 'interview',
+  'net-debugging-and-mock-interview': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -228,6 +232,10 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'net-tls-and-https': 'v2', // 25 questions
   'net-http-2-http-3-quic': 'v2', // 25 questions
   'net-proxies-and-load-balancers': 'v2', // 25 questions
+  'net-websocket-sse-grpc': 'v2', // 25 questions
+  'net-server-io-epoll': 'v2', // 25 questions
+  'net-reliable-systems-on-unreliable-networks': 'v2', // 25 questions
+  'net-debugging-and-mock-interview': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
@@ -314,6 +322,10 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'net-tls-and-https': 2,
   'net-http-2-http-3-quic': 2,
   'net-proxies-and-load-balancers': 2,
+  'net-websocket-sse-grpc': 2,
+  'net-server-io-epoll': 2,
+  'net-reliable-systems-on-unreliable-networks': 2,
+  'net-debugging-and-mock-interview': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).

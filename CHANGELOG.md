@@ -11,6 +11,36 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Mở rộng (cùng ngày, Khang bảo "áp dụng cho tất cả"):** 12 bài còn lại viết lại theo cùng khuôn, mỗi bài một agent Sonnet theo brief chung (bỏ đoạn mở chương, mỗi mục một câu hỏi + "Bản chất" + bẫy dạng bullet + câu phỏng vấn, giữ mọi bẫy/ca thật/hình/số đo). Prose EN+VI còn 71–89% bản cũ (bài 13 chỉ giảm 11% vì là tập câu hỏi phỏng vấn). Bài đổi số mục: 1 (13→11), 2 (17→13), 4 (còn 13), 5 (10), 6 (14→12), 8 (11→9), 10 (11→9), 11 (11→10); quiz đã đổi neo "đọc lại". Bài 7, 9, 12, 13 giữ nguyên số mục. `npm run build`, `node --test` (753) và `ladder.ts` cả 13 bài sạch.
 - **Chưa chốt:** Khang đọc rồi quyết có cần cắt thêm (hầu hết bài chưa xuống tới mức 60–70% đặt ra, vì phần còn lại là bẫy/ca thật/câu phỏng vấn).
 
+## 2026-12-16 — Series Mạng máy tính (`net`): public cả 14 bài
+
+- **Đã làm:** gỡ `draft: true` khỏi 14 bài `net-*`, thêm series vào `AGENTS.md` (khuôn cuối bài), mở PR gộp đợt 4 + bài 14 vào `main`.
+- **Ai quyết:** Khang bảo merge và public ngay sau khi bài 14 xong (chưa review dark mode bằng mắt).
+- **Chưa chốt:** dark mode của hình bài 11–14 chỉ đo overflow bằng script, chưa ai xem; `Net14Capture` là hình bố cục, không phải capture sống.
+
+## 2026-12-16 — Series Mạng máy tính (`net`): bài 14 cuối series (chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave4`):**
+  - Bài 14 `net-debugging-and-mock-interview` (EN 1.209 + VI 1.367 từ): cây quyết định theo tầng, `dig`/`ping`/`traceroute`/`curl -w`/`netstat` (Linux: `ss`), hành trình "gõ một URL" với 8 bước, mỗi bước link về bài và mục dạy nó, cách một vòng senior diễn ra. Quiz 25 câu (kèm `NetQ14Set3`..`5`), đăng ký `domains.ts`.
+  - Case thật: sự cố DNS của AWS DynamoDB ở us-east-1 (19–20/10/2025), nguồn `aws.amazon.com/message/101925/`, ghi ở `docs/superpowers/notes/net-cases.md`.
+  - Số liệu `dig`, `ping`, `traceroute`, `curl -w`, `netstat` là chạy thật trên máy tác giả (macOS, 16/12/2026).
+  - Cổng: `ladder.ts --all --strict` 14/14 sạch, `check:quiz-mix` đúng mục tiêu, 761 test pass, build 223 trang; 8 link anchor trong hình hành trình đã đối chiếu với tiêu đề bài đích.
+- **Ai quyết:** Khang giao bài 14; AI chọn case AWS vì Facebook 10/2021 đã được bài 3 link tới.
+- **Chưa chốt:**
+  - Không bắt được gói tin sống: `tcpdump` cần root nên `Net14Capture` là hình bố cục dòng theo man page, dùng địa chỉ RFC 5737 và ghi rõ trên trang.
+  - Phần "vòng phỏng vấn senior" là phương pháp 5 bước của series, không phải khảo sát vòng thật của công ty nào.
+  - Số trong quiz set 3–5 là giả định nêu trong đề, không đo.
+  - Dark mode chưa xem bằng mắt; 14 bài vẫn `draft: true`; chưa mở PR đợt 4, chưa gỡ draft, chưa cập nhật `AGENTS.md`.
+
+## 2026-12-16 — Series Mạng máy tính (`net`): đợt 4 (bài 11–13, chưa lên site)
+
+- **Đã làm (nhánh `feat/net-wave4`):**
+  - Nguồn thực tế đã kiểm chứng ở `docs/superpowers/notes/net-cases.md` (commit `45929369`), gồm lần chạy SSE thật.
+  - Bài 11 `net-websocket-sse-grpc`, bài 12 `net-server-io-epoll`, bài 13 `net-reliable-systems-on-unreliable-networks`, mỗi bài kèm quiz 25 câu (`set-01`..`02` hỏi thẳng, `set-03`..`05` tình huống kèm hình `NetQ11..13Set3`..`5`) và hình trong bài (`Net12*`, `Net13*`).
+  - Đăng ký bài 12–13 vào `domains.ts` (`interview`, `v2`, content version 2).
+  - Cổng: `ladder.ts --all --strict` 13/13 sạch (0 early, 0 parity), `check:quiz-mix` đúng mục tiêu, 759 test pass, build 223 trang.
+- **Ai quyết:** Khang giao đợt 4; AI giữ khuôn bài 1–10.
+- **Chưa chốt:** Khang chưa review bài 12–13 trên dev server; 13 bài vẫn `draft: true`; còn bài 14 (debug + mock interview, link về mọi câu trả lời).
+
 ## 2026-12-15 — Series Mạng máy tính (`net`): đợt 3 (bài 8–10, chưa lên site)
 
 - **Đã làm (nhánh `feat/net-wave3`):**
