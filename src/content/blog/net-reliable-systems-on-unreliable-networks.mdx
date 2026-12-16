@@ -1,0 +1,316 @@
+---
+title: "Reliable systems on unreliable networks"
+title_vi: "Hệ thống tin cậy trên mạng không tin cậy"
+description: "Timeouts, retries with backoff and jitter, idempotency keys, circuit breakers and backpressure — and the 2015 DynamoDB night when the retry storm was the outage."
+description_vi: "Timeout, retry kèm backoff và jitter, idempotency key, circuit breaker và backpressure — và đêm DynamoDB 2015 khi cơn bão retry chính là sự cố."
+date: 2026-12-15
+category: "system-design"
+tags: ["networking", "systems", "reliability", "resilience", "interview"]
+cover: "../../assets/series/cover-backend-rack.jpg"
+cover_alt: "Blue and yellow network cables running into a rack of servers in a data center."
+draft: true
+sources:
+  - { title: "Summary of the Amazon DynamoDB Service Disruption and Related Impacts in the US-East Region", author: "Amazon Web Services", url: "https://aws.amazon.com/message/5467D2/" }
+  - { title: "RFC 9110: HTTP Semantics", author: "R. Fielding, M. Nottingham, J. Reschke (IETF)", url: "https://www.rfc-editor.org/rfc/rfc9110" }
+---
+
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import Net13BackoffJitter from '../../components/mdx/Net13BackoffJitter.astro';
+import Net13Backpressure from '../../components/mdx/Net13Backpressure.astro';
+import Net13Breaker from '../../components/mdx/Net13Breaker.astro';
+import Net13Idempotency from '../../components/mdx/Net13Idempotency.astro';
+import Net13Outage from '../../components/mdx/Net13Outage.astro';
+import Net13Timeouts from '../../components/mdx/Net13Timeouts.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Every pattern in this series assumes the network usually works; this post is the other case — the network will be slow, lossy or gone, and what your code does next decides whether that becomes an outage.
+
+## 1. The network will fail: timeouts first
+
+From the calling side, a slow dependency and a dead one look identical: no answer — so the first reliability decision is how long you wait.
+
+A call without a timeout is not a patient call; it is a hung worker slot — the thread, goroutine or pooled connection (post 6) committed to an answer that may never come. The budget comes from the caller's deadline, not the dependency's.
+
+<Net13Timeouts />
+
+**The trap:** calling "no timeout" resilience: hung calls pile up silently, each taking a slot, until a slowed dependency takes your whole process with it.
+
+> **Say it in an interview:** A call without a timeout is a hung worker slot — set the budget from what the caller can still use, and fail early enough to act on it.
+
+## 2. Retry, but never together: backoff and jitter
+
+A timeout turns a hung call into a clean failure; the next move is to try again. What kills is the retry every client makes at the same moment.
+
+When a dependency blips, thousands of callers fail together; wait a fixed 100 ms and they all return together, wave after wave. Exponential backoff lowers the average rate but keeps the waves aligned; jitter — a random wait per client — breaks the alignment, turning the herd into a drizzle.
+
+<Net13BackoffJitter />
+
+Both policies ran on this machine — 200 clients, one failing dependency, 3 seconds:
+
+<TerminalOutput command="go run net13_retry.go" label="Go 1.27.1 · darwin/arm64" caption="Real run on the author's machine: a fixed 100 ms delay keeps the dependency absorbing a flat 2,000 requests/second through the outage; full-jitter backoff decays 1,002 → 229 → 255, and the successes after recovery spread over two seconds.">
+```text
+200 clients, dependency fails for 0-3s, then recovers
+second  fixed-100ms  backoff+jitter
+0       2000         1002
+1       2000         229
+2       2000         255
+3       200          166
+4       0            34
+total   6200         1686
+during outage (0-3s): 6000 vs 1486 requests
+successes in second 3: 200 vs 166
+last client done: 3 vs 4
+```
+</TerminalOutput>
+
+**The trap:** a fixed retry delay at scale — a self-scheduled denial-of-service attack; every retrying layer multiplies it: a client retrying a service that retries a database squares the storm.
+
+> **Say it in an interview:** Retry with exponential backoff plus jitter: clients that failed together will retry together, and a fixed delay just keeps the storm synchronized.
+
+## 3. A retry must be harmless: idempotency
+
+Backoff and jitter decide when the retry lands; idempotency decides what happens when it lands twice.
+
+An operation is idempotent when running it twice leaves the system in the state of running it once: a read, a `DELETE`, a same-content `PUT` qualify; "create a payment" does not. A timeout is nastier than a clean refusal — 504 (post 7) means unknown outcome, and a blind retry charges twice.
+
+The fix is an idempotency key — one unique key per operation; duplicates get the stored result replayed.
+
+<Net13Idempotency />
+
+0-RTT replay (post 9) survives the same way: a replay is a duplicate, and duplicates of idempotent operations are harmless.
+
+**The trap:** "safe to retry" is a property of the operation, not the error code — without a key, even the most retryable failure double-charges after a first success.
+
+> **Say it in an interview:** Only retry what the server can safely run twice — give every retried write an idempotency key, because a timeout means the outcome is unknown, not that nothing happened.
+
+## 4. Stop calling a dead dependency: the circuit breaker
+
+Idempotency makes each retry safe for the data — but a dead dependency makes even harmless retries load.
+
+A circuit breaker wraps the call. Closed: calls pass, failures tally; past a threshold it opens — further calls fail immediately, in memory, no round trip, no held slot. After a cool-down, half-open lets a few trials through: success closes, failure re-opens. Open is a fast failure for callers, silence for the dependency.
+
+<Net13Breaker />
+
+**The trap:** forgetting half-open: a breaker that never probes never recovers; probing with the whole herd is a second storm — the trial must be a handful of calls.
+
+> **Say it in an interview:** A circuit breaker trades a slow remote failure for a fast local one: open fails in memory, and half-open probes with a few calls before trusting the dependency again.
+
+## 5. When you are the overload: backpressure
+
+Everything so far protects you from a failing dependency; when inbound traffic is too much, you owe your callers the same honesty.
+
+An unbounded queue feels kinder — nobody is rejected — but it is a lie: latency climbs past every budget from section 1, memory climbs with the queue, and callers get slow failures. A bounded queue refuses early: full means 503 Service Unavailable with Retry-After (RFC 9110 — post 7's honest 5xx).
+
+<Net13Backpressure />
+
+That is backpressure: the refusal travels to the source, where the sender slows down.
+
+**The trap:** measuring reliability by requests accepted. Suppose a service answers everything after tens of seconds while its queue grows, and its neighbor sheds 10% in 5 ms — the neighbor is the reliable one.
+
+> **Say it in an interview:** Backpressure is a bounded queue plus an honest fast refusal — shed load with 503 and Retry-After at the edge rather than accepting work you will fail slowly.
+
+## 6. The outage that was a retry storm: DynamoDB 2015
+
+Every pattern above appears in one documented night: DynamoDB in US-East, September 20, 2015 (AWS's own summary).
+
+At 2:19 am PDT a brief network disruption sent a burst of storage servers to the metadata service; the lists had grown large with Global Secondary Index adoption, the burst slowed it further, and failed servers removed themselves and retried, keeping it overloaded. By 2:37 am the customer error rate stabilized at about 55%. Capacity could not be added — the overloaded service refused administrative requests — so the fix came at 5:06 am: pausing requests to the metadata service. Retries dropped, capacity went in, and by 7:10 am errors were near normal.
+
+<Net13Outage />
+
+Partial failure did the rest: SQS, EC2 Auto Scaling (backlog until 10:52 am) and CloudWatch degraded keeping internal state in DynamoDB, and the Console blocked logins tens of seconds on one long timeout on a call that did not need to succeed.
+
+**The trap:** reading this as "DynamoDB broke": the disruption lasted moments; the retry loop held the wound open for hours, and one long timeout stalled a degraded Console — fixed by failing fast.
+
+> **Say it in an interview:** In the 2015 DynamoDB disruption the retries were the outage: pausing the retries at 5:06 am let capacity go in and the service recover by 7:10 am.
+
+## Remember this
+
+1. A call without a timeout is a hung worker slot; the budget comes from the caller.
+2. Retry with exponential backoff plus jitter — a fixed delay makes everyone who failed together retry together.
+3. A timeout means "outcome unknown": retry only twice-safe operations, with an idempotency key.
+4. A circuit breaker fails fast while the dependency is dead, then probes with a few half-open calls.
+5. Backpressure is a bounded queue plus an honest fast refusal: 503 with Retry-After at the edge.
+6. DynamoDB 2015: retries kept the overload alive 2:19–5:06 am; pausing them recovered the service by 7:10 am.
+
+## Asked in interviews
+
+<InterviewQ q="Why is a call without a timeout dangerous even when the dependency usually works?">
+- It holds a worker slot while the dependency stays silent.
+- Budget from the caller's deadline, not the dependency's latency.
+- The timeout turns an unbounded wait into an actionable failure.
+</InterviewQ>
+
+<InterviewQ q="What does jitter fix that exponential backoff alone does not?">
+- Backoff lowers the average rate but keeps the waves aligned.
+- Jitter decorrelates clients: the herd returns as a drizzle.
+- Real run: fixed delay 2,000 req/s; full jitter 1,002 → 229 → 255.
+</InterviewQ>
+
+<InterviewQ q="Your payment call times out and the client retries. How do you prevent a double charge?">
+- A timeout means unknown outcome — the first request may have committed.
+- One idempotency key per operation; the server stores key → result.
+- A duplicate key replays the stored result; the write runs once.
+</InterviewQ>
+
+<InterviewQ q="When does a circuit breaker help, and what breaks without the half-open state?">
+- Open fails calls in memory: no round trip, no held slot.
+- Without half-open, a tripped breaker never recovers or dumps the herd back.
+- Half-open trials decide: success closes, failure re-opens.
+</InterviewQ>
+
+<InterviewQ q="Your own service is the overload: bounded queue with 503s, or unbounded queue? Why?">
+- Unbounded queues make overload a slow failure for everyone.
+- Bounded sheds excess fast and honestly: 503 with Retry-After.
+- Refuse at the edge where the decision is cheap.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Mọi mô hình trong series này đều ngầm giả sử mạng thường hoạt động; bài này là trường hợp ngược lại — mạng sẽ chậm, mất gói hoặc biến mất, và code của bạn làm gì tiếp quyết định chuyện đó có thành sự cố hay không.
+
+## 1. Mạng sẽ hỏng: timeout trước tiên
+
+Từ phía gọi, dependency chậm và dependency chết như nhau: chưa có câu trả lời — nên quyết định tin cậy đầu tiên là chờ bao lâu.
+
+Một cuộc gọi không có timeout không phải là kiên nhẫn; đó là một slot xử lý bị treo — thread, goroutine hay connection trong pool (bài 6) bị gán cho một câu trả lời có thể sẽ không bao giờ tới. Ngân sách đến từ thời hạn của caller, không phải dependency.
+
+<Net13Timeouts />
+
+**Cái bẫy:** gọi "không timeout" là resilience: các cuộc gọi treo chất đống âm thầm, mỗi cái cướp một slot, cho tới khi một dependency chỉ hơi chậm kéo theo cả tiến trình của bạn.
+
+> **Điểm cần nhớ khi phỏng vấn:** A call without a timeout is a hung worker slot — set the budget from what the caller can still use, and fail early enough to act on it.
+
+## 2. Retry, nhưng đừng bao giờ cùng lúc: backoff và jitter
+
+Timeout biến cuộc gọi treo thành một thất bại sạch; bước tiếp theo là thử lại. Cái giết hệ thống là retry mà mọi client cùng làm một lúc.
+
+Khi dependency chớp một cái hỏng, hàng nghìn caller cùng thất bại; chờ đúng 100 ms là tất cả cùng quay lại, đợt sóng nối đợt sóng. Backoff mũ hạ tốc độ trung bình nhưng vẫn giữ sóng đồng bộ; jitter — khoảng chờ ngẫu nhiên cho từng client — phá vỡ sự đồng bộ, biến bầy thành giọt rải rác.
+
+<Net13BackoffJitter />
+
+Cả hai chính sách đã chạy trên máy này — 200 client, một dependency gãy, 3 giây:
+
+<TerminalOutput command="go run net13_retry.go" label="Go 1.27.1 · darwin/arm64" caption="Chạy thật trên máy của tác giả: delay cố định 100 ms giữ dependency nhận trọn 2.000 request/giây suốt thời gian gãy; backoff kèm full jitter giảm dần 1.002 → 229 → 255, và các thành công lúc hồi phục trải ra hai giây.">
+```text
+200 clients, dependency fails for 0-3s, then recovers
+second  fixed-100ms  backoff+jitter
+0       2000         1002
+1       2000         229
+2       2000         255
+3       200          166
+4       0            34
+total   6200         1686
+during outage (0-3s): 6000 vs 1486 requests
+successes in second 3: 200 vs 166
+last client done: 3 vs 4
+```
+</TerminalOutput>
+
+**Cái bẫy:** delay retry cố định khi hệ thống đã lớn — một đợt tấn công từ chối dịch vụ do chính bạn đặt lịch; mỗi tầng có retry nhân nó lên: client retry một service đang retry một database thì cơn bão bị bình phương.
+
+> **Điểm cần nhớ khi phỏng vấn:** Retry with exponential backoff plus jitter: clients that failed together will retry together, and a fixed delay just keeps the storm synchronized.
+
+## 3. Một lần retry phải vô hại: idempotency
+
+Backoff và jitter quyết định retry rơi lúc nào; idempotency quyết định chuyện gì xảy ra khi nó rơi hai lần.
+
+Một thao tác idempotent khi chạy hai lần để hệ thống đúng ở trạng thái như chạy một lần: read, `DELETE`, `PUT` cùng nội dung đều đạt; "tạo thanh toán" thì không. Timeout khó chịu hơn lời từ chối sạch: 504 (bài 7) nghĩa là kết quả không rõ, retry mù quáng trừ hai lần.
+
+Cách sửa là idempotency key — một key duy nhất cho mỗi thao tác; bản trùng nhận lại kết quả đã lưu.
+
+<Net13Idempotency />
+
+0-RTT replay (bài 9) sống sót nhờ đúng cơ chế này: replay là bản trùng lặp, và bản trùng của thao tác idempotent thì vô hại.
+
+**Cái bẫy:** "an toàn để retry" là thuộc tính của thao tác, không phải của mã lỗi — thiếu key, thất bại dễ retry nhất vẫn trừ hai lần sau lần đầu thành công.
+
+> **Điểm cần nhớ khi phỏng vấn:** Only retry what the server can safely run twice — give every retried write an idempotency key, because a timeout means the outcome is unknown, not that nothing happened.
+
+## 4. Ngừng gọi một dependency đã chết: circuit breaker
+
+Idempotency làm mỗi lần retry an toàn với dữ liệu — nhưng dependency đã chết thì retry vô hại cũng thành tải.
+
+Circuit breaker bọc lấy cuộc gọi. Closed: cuộc gọi đi qua, lỗi được đếm; vượt ngưỡng thì mở — các cuộc gọi tiếp theo thất bại ngay trong bộ nhớ, không vòng mạng, không giữ slot. Sau thời gian nguội, half-open thả vài phép thử: thành công thì đóng, thất bại thì mở lại. Open là thất bại nhanh cho caller, sự yên tĩnh cho dependency.
+
+<Net13Breaker />
+
+**Cái bẫy:** quên half-open: breaker mở mà không thăm dò thì không bao giờ hồi phục; thăm dò bằng cả bầy là cơn bão thứ hai — phép thử phải chỉ là vài cuộc gọi.
+
+> **Điểm cần nhớ khi phỏng vấn:** A circuit breaker trades a slow remote failure for a fast local one: open fails in memory, and half-open probes with a few calls before trusting the dependency again.
+
+## 5. Khi bạn chính là quá tải: backpressure
+
+Mọi thứ phía trên bảo vệ bạn khỏi dependency hỏng; khi lưu lượng vào quá nhiều, bạn nợ caller sự trung thực y như vậy.
+
+Hàng đợi vô hạn nghe tử tế — không ai bị từ chối — nhưng là lời nói dối: độ trễ leo qua mọi ngân sách của mục 1, bộ nhớ phình theo hàng đợi, caller nhận thất bại chậm. Hàng đợi hữu hạn từ chối sớm: đầy nghĩa là 503 Service Unavailable kèm Retry-After (RFC 9110 — 5xx trung thực của bài 7).
+
+<Net13Backpressure />
+
+Đó là backpressure: lời từ chối đi về nguồn, nơi bên gửi chậm lại.
+
+**Cái bẫy:** đo độ tin cậy bằng số request đã nhận. Giả sử một service trả lời mọi thứ sau hàng chục giây khi hàng đợi phình to, còn service bên cạnh rơi 10% trong 5 mili-giây — bên cạnh mới đáng tin.
+
+> **Điểm cần nhớ khi phỏng vấn:** Backpressure is a bounded queue plus an honest fast refusal — shed load with 503 and Retry-After at the edge rather than accepting work you will fail slowly.
+
+## 6. Sự cố vốn là một cơn bão retry: DynamoDB 2015
+
+Mọi mô hình phía trên đều xuất hiện trong một đêm có tài liệu: sự cố DynamoDB ở US-East ngày 20-9-2015 (theo bản tổng kết của AWS).
+
+2:19 sáng PDT, một gián đoạn mạng ngắn khiến loạt storage server đổ về metadata service; danh sách đã phình lớn vì Global Secondary Index, đợt đổ về làm service chậm thêm, và server thất bại tự rời rồi retry, giữ nó quá tải. Đến 2:37 sáng, tỉ lệ lỗi request của khách cố định khoảng 55%. Thêm dung lượng không được — service quá tải từ chối cả request quản trị — nên cách cứu đến 5:06 sáng: tạm dừng request tới metadata service. Retry giảm, dung lượng vào, 7:10 sáng lỗi về gần bình thường.
+
+<Net13Outage />
+
+Sự cố một phần làm phần còn lại: SQS, EC2 Auto Scaling (tụt hậu đến 10:52 sáng) và CloudWatch suy giảm vì giữ trạng thái nội bộ trong DynamoDB; Console chặn đăng nhập hàng chục giây vì timeout quá dài trên cuộc gọi vốn không cần thành công.
+
+**Cái bẫy:** đọc sự cố này thành "DynamoDB hỏng": gián đoạn chỉ vài phút; vòng retry giữ vết thương hở nhiều giờ, và timeout quá dài làm đứng một Console vốn chỉ suy giảm — cách sửa là fail nhanh.
+
+> **Điểm cần nhớ khi phỏng vấn:** In the 2015 DynamoDB disruption the retries were the outage: pausing the retries at 5:06 am let capacity go in and the service recover by 7:10 am.
+
+## Cần nhớ
+
+1. Cuộc gọi không có timeout là một slot xử lý bị treo; ngân sách đến từ caller.
+2. Retry kèm backoff mũ cộng jitter — delay cố định khiến những kẻ cùng thất bại cùng retry với nhau.
+3. Timeout nghĩa là "kết quả không rõ": chỉ retry thao tác chạy hai lần vẫn an toàn, kèm idempotency key.
+4. Circuit breaker fail nhanh khi dependency đã chết, rồi thăm dò bằng vài cuộc gọi half-open.
+5. Backpressure là hàng đợi hữu hạn cộng lời từ chối nhanh trung thực: 503 kèm Retry-After ở rìa.
+6. DynamoDB 2015: retry giữ quá tải sống từ 2:19 đến 5:06 sáng; ngừng retry giúp service hồi phục lúc 7:10 sáng.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao một cuộc gọi không có timeout nguy hiểm ngay cả khi dependency thường vẫn hoạt động?">
+- Nó chiếm một slot xử lý khi dependency còn im lặng.
+- Ngân sách theo thời hạn của caller, không theo độ trễ dependency.
+- Timeout biến khoảng chờ vô hạn thành thất bại xử lý được.
+</InterviewQ>
+
+<InterviewQ q="Jitter sửa được gì mà riêng exponential backoff không sửa được?">
+- Backoff hạ tốc độ trung bình nhưng vẫn giữ sóng đồng bộ.
+- Jitter khử tương quan giữa client: bầy quay lại thành giọt rải rác.
+- Lần chạy thật: delay cố định 2.000 req/giây; full jitter 1.002 → 229 → 255.
+</InterviewQ>
+
+<InterviewQ q="Cuộc gọi thanh toán của bạn timeout và client retry. Làm sao tránh trừ tiền hai lần?">
+- Timeout nghĩa là kết quả không rõ — request đầu có thể đã commit.
+- Một idempotency key cho mỗi thao tác; server lưu key → kết quả.
+- Key trùng nhận lại kết quả đã lưu; thao tác ghi chỉ chạy một lần.
+</InterviewQ>
+
+<InterviewQ q="Circuit breaker giúp được khi nào, và thiếu half-open thì hỏng gì?">
+- Open cho cuộc gọi thất bại ngay trong bộ nhớ: không vòng mạng, không giữ slot.
+- Thiếu half-open, breaker đã ngắt thì không hồi phục, hoặc đổ nguyên bầy trở lại.
+- Phép thử half-open quyết định: thành công thì đóng, thất bại thì mở lại.
+</InterviewQ>
+
+<InterviewQ q="Service của bạn mới là kẻ quá tải: hàng đợi hữu hạn kèm 503, hay hàng đợi vô hạn? Vì sao?">
+- Hàng đợi vô hạn biến quá tải thành thất bại chậm cho tất cả.
+- Hàng đợi hữu hạn rơi bỏ phần dư nhanh và trung thực: 503 kèm Retry-After.
+- Từ chối ngay ở rìa, nơi quyết định rẻ.
+</InterviewQ>
+
+</Vi>
