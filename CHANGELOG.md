@@ -4,6 +4,12 @@ Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã là
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
 
+## 2026-12-17 — CV + portfolio: thêm thành tích tải danh sách lệnh nhanh ~60 lần (Kafi)
+
+- **Đã làm (nhánh `content/cv-order-list-perf`):** thêm 1 bullet vào mục Kafi Securities ở `content.json`, `content-vi.json` và `cv/Khang-Nguyen-CV.tex` (4 s → 60 ms, 7.6 MB → 12 KB; keyset SQL, gzip chỉ JSON, tune query plan/index PostgreSQL, kiểm trên UAT). Build lại PDF (vẫn 1 trang), chép ra `public/assets`. `npm run build`, `node --test` (761) sạch.
+- **Ai quyết:** Khang đưa nội dung; AI chọn chỗ đặt (bullet riêng ngay sau bullet sổ lệnh).
+- **Chưa chốt:** không.
+
 ## 2026-12-16 — Go bài 3 (structs/methods/interfaces) viết lại cho dễ hiểu (mẫu thử)
 
 - **Đã làm (nhánh `feat/go-post3-simplify`):** viết lại bài `go-structs-methods-interfaces` theo flow Khang đưa: mỗi khái niệm trả lời một câu hỏi (struct gom dữ liệu → method gắn hành vi → interface dùng chung nhiều kiểu → composition → polymorphism → dependency injection → typed nil → `any`/type switch → generics). Từ 10 mục còn 9 mục, EN+VI 5.728 từ (trước ~8.500). Giữ mọi bẫy, ca thực tế (issue #79392), 9 hình, Cần nhớ, 5 `InterviewQ`; ví dụ mới (`User`, `Dog`/`Cat`, `Car`, thanh toán, `UserService`) đã chạy trên Go 1.27.1. Quiz không đổi câu, chỉ cập nhật neo "đọc lại" sang mục mới. `npm run build`, `node --test` (753), `ladder.ts` sạch.
