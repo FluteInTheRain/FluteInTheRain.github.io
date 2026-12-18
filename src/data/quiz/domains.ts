@@ -126,6 +126,10 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'net-tcp-in-production': 'interview',
   // dsa: Data Structures and Algorithms series (2026-12-18)
   'dsa-arrays-sets-binary-search': 'interview',
+  'dsa-big-o': 'interview',
+  'dsa-simple-sorts': 'interview',
+  'dsa-hash-tables': 'interview',
+  'dsa-stacks-queues': 'interview',
   'net-http-1-1': 'interview',
   'net-tls-and-https': 'interview',
   'net-http-2-http-3-quic': 'interview',
@@ -232,6 +236,10 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'net-tcp-in-production': 'v2', // 25 questions
   // dsa: Data Structures and Algorithms series (2026-12-18)
   'dsa-arrays-sets-binary-search': 'v2', // 25 questions
+  'dsa-big-o': 'v2', // 25 questions
+  'dsa-simple-sorts': 'v2', // 25 questions
+  'dsa-hash-tables': 'v2', // 25 questions
+  'dsa-stacks-queues': 'v2', // 25 questions
   'net-http-1-1': 'v2', // 25 questions
   'net-tls-and-https': 'v2', // 25 questions
   'net-http-2-http-3-quic': 'v2', // 25 questions
@@ -324,6 +332,10 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'net-tcp-in-production': 2,
   // dsa: Data Structures and Algorithms series (2026-12-18)
   'dsa-arrays-sets-binary-search': 2,
+  'dsa-big-o': 2,
+  'dsa-simple-sorts': 2,
+  'dsa-hash-tables': 2,
+  'dsa-stacks-queues': 2,
   'net-http-1-1': 2,
   'net-tls-and-https': 2,
   'net-http-2-http-3-quic': 2,
