@@ -9,7 +9,7 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Độ dài (EN+VI):** tăng còn 133–152% so với bản cũ (3.706–4.235 từ), Khang chấp nhận bài dài hơn.
 - **Cổng:** `codecheck` 12/12, `ladder` 12/12, `check:quiz-mix` 12/12, 300 neo quiz trỏ đúng, mọi khối code/output y nguyên so với trước, hình EN/VI khớp, 761 test, build sạch.
 - **Ai quyết:** Khang chọn khuôn bốn câu hỏi, câu thứ tư là "khi nào dùng / không dùng", cần nối các mục, chấp nhận bài dài hơn. Khang thử kiểu kể chuyện theo ngày trong tuần rồi bỏ vì khó hiểu hơn.
-- **Chưa chốt:** Khang chưa đọc 11 bài. Các câu "không dùng khi" là lời khuyên chung do agent viết, chưa đối chiếu nguồn. Còn Net, Go, Arch, DDIA (mỗi series một PR, chờ Khang duyệt Backend).
+- **Chưa chốt:** Khang chưa đọc 11 bài. Các câu "không dùng khi" là lời khuyên chung do agent viết, chưa đối chiếu nguồn. Khang duyệt và merge (PR #167), rồi chốt chỉ áp dụng cho series Backend; Net, Go, Arch, DDIA giữ khuôn hiện tại.
 
 ## 2026-12-18 — Backend with Go and Gin: viết lại 11 bài còn lại theo kiểu "bài toán lớn dần" (nhánh `feat/backend-go-simplify`)
 

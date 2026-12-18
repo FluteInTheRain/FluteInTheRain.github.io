@@ -1,10 +1,10 @@
 # Four questions per concept: why, what, how, when (all technical series)
 
-Date: 2026-12-18. Status: **pilot `backend-go-caching-queues` approved by Khang (2026-12-18); rolling out series by series, Backend first.**
+Date: 2026-12-18. Status: **done for Backend with Go and Gin (PR #167). Khang (2026-12-18): apply to this series only; Net, Go, Arch and DDIA keep their current format.**
 Decision (Khang, 2026-12-18): every concept in the technical series is taught by answering four questions, not only
 "what is it": **Why does it exist? What problem does it solve? How does it work inside? When to use it, and when not?**
-Scope: all technical series: Backend with Go and Gin (12), Networking (14), Go (13), Software Architecture (21),
-DDIA (12). Not in scope: AI trading (later), UI/UX, stocks-basics, series order, slugs, series.ts, quiz content.
+Scope: Backend with Go and Gin (12) only. Originally planned for Networking, Go, Software Architecture and DDIA too;
+Khang narrowed it after the Backend rollout. Not in scope: AI trading (later), UI/UX, stocks-basics, series order, slugs, series.ts, quiz content.
 
 ## Section format (per numbered section = one concept)
 
