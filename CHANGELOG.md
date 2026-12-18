@@ -3,7 +3,6 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
-
 ## 2026-12-18 — Backend with Go and Gin: viết lại 11 bài còn lại theo kiểu "bài toán lớn dần" (nhánh `feat/backend-go-simplify`)
 
 - **Đã làm:** 11 bài `backend-go-*` còn lại viết theo khuôn của bài mẫu `backend-go-layered-architecture` (spec `docs/superpowers/specs/2026-12-16-backend-go-simplify-design.md`): bảng "ý | vấn đề nó giải" ở đầu, mỗi mục một vấn đề + một khái niệm, dòng `The core idea`, bẫy dạng gạch đầu dòng, câu phỏng vấn. Thêm 9 hình mới (`BeG01Handler`, `BeG02Idem`, `BeG02Version`, `BeG03Bind`, `BeG03Echo`, `BeG06Gorm`, `BeG08Scopes`, `BeG09Down`, `BeG12Signal`). Quiz giữ 25 câu; chỉ sửa câu chữ/neo ở bài auth và concurrency.
@@ -11,6 +10,12 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Cổng:** `codecheck` 12/12 khớp `demo-go/`, `ladder.ts` 12/12 (chỉ còn 2 cảnh báo `gloss` nằm trong trích dẫn, đã có từ trước), `check:quiz-mix` 12/12 đúng mục tiêu, 300 neo "đọc lại" của quiz đều trỏ tới tiêu đề còn tồn tại, 761 test pass, build 251 trang.
 - **Ai quyết:** Khang duyệt bài mẫu và bảo làm nốt; AI viết, không dùng agent review (theo quy ước của series).
 - **Chưa chốt:** Khang chưa đọc 11 bài trên dev server. Dark mode của 9 hình mới chưa ai xem bằng mắt (chỉ kiểm không có màu hex). 7 mục đánh số vẫn không có hình, đã thiếu từ bản cũ: database 6, lifecycle 6, layered 5 và 7, observability 2, testing 3 và 7.
+
+## 2026-12-17 — CV + portfolio: thêm thành tích tải danh sách lệnh nhanh ~60 lần (Kafi)
+
+- **Đã làm (nhánh `content/cv-order-list-perf`):** thêm 1 bullet vào mục Kafi Securities ở `content.json`, `content-vi.json` và `cv/Khang-Nguyen-CV.tex` (4 s → 60 ms, 7.6 MB → 12 KB; keyset SQL, gzip chỉ JSON, tune query plan/index PostgreSQL, kiểm trên UAT). Build lại PDF (vẫn 1 trang), chép ra `public/assets`. `npm run build`, `node --test` (761) sạch.
+- **Ai quyết:** Khang đưa nội dung; AI chọn chỗ đặt (bullet riêng ngay sau bullet sổ lệnh).
+- **Chưa chốt:** không.
 
 ## 2026-12-16 — Go bài 3 (structs/methods/interfaces) viết lại cho dễ hiểu (mẫu thử)
 
