@@ -66,8 +66,8 @@ Khang picked A (2026-12-18).
   questions" are removed.
 - EN and VI mirror each other (same sections, same order, VI headings translated); site rules unchanged (tokens only,
   light + dark, works without JS, real numbers or stated assumptions, no "illustrative" labels).
-- Length: prose EN+VI about the same as the net series (1,800-2,800 words per language is the net range; current posts
-  are ~3,500 per language, so most posts get shorter). Measure with `node scripts/go/prose-words.ts`.
+- Length: prose **EN + VI together** 1,800-2,800 words (the net range; current posts are ~4,800 together, so most
+  posts roughly halve). Measure with `node scripts/go/prose-words.ts <file> --min 1800 --max 2800`.
 
 ### Voice sample (approved tone, Vietnamese side)
 

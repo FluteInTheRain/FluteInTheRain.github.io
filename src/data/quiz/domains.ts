@@ -75,7 +75,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   // UI/UX series (Refactoring UI): design judgement, so no AI-output questions
   'design-before-you-prompt': 'human',
   'visual-hierarchy-rank-before-you-style': 'human',
-  'spacing-is-a-system': 'human',
+  'spacing-is-a-system': 'interview',
   'typography-is-a-scale-not-a-slider': 'human',
   'color-is-a-palette-not-a-picker': 'human',
   'depth-is-light-not-drop-shadow': 'human',
@@ -161,7 +161,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-summary': 'v2', // 25 questions
   'design-before-you-prompt': 'v2', // 20 questions
   'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
-  'spacing-is-a-system': 'v2', // 40 questions
+  'spacing-is-a-system': 'v2', // 25 questions
   'typography-is-a-scale-not-a-slider': 'v2', // 40 questions
   'color-is-a-palette-not-a-picker': 'v2', // 40 questions
   'depth-is-light-not-drop-shadow': 'v2', // 40 questions
@@ -242,7 +242,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 // Their stems and scenarios may not cite the post (quiz.test.ts), and readers' saved progress starts fresh
 // (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
 export const QUIZ_APPLIED: Record<string, number> = {
-  'spacing-is-a-system': 2, // pilot, 2026-12-03
+  'spacing-is-a-system': 3, // rewritten as a ladder chapter, 2026-12-18
   'color-is-a-palette-not-a-picker': 2,
   'depth-is-light-not-drop-shadow': 2,
   'design-before-you-prompt': 2,

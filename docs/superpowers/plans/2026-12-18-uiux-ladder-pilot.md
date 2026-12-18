@@ -60,7 +60,7 @@
 - [ ] **Step 1:** Pick one running screen (spec suggests a booking page; writer's call) and the section list: one question-heading per idea the post teaches today (start with too much space, spacing scale, don't fill the screen, grids/fixed vs fluid widths, relative sizing, ambiguous spacing; merge/drop as needed, 5-7 sections). Drop "Keep AI-written CSS on the scale" and the chapter-style opening.
 - [ ] **Step 2:** Write the EN half: opening 1-2 sentences + 4-column table (`Idea | Why it is needed | How it works | When not to use it`), numbered `## N. <question>` sections per spec "Post shape", each with its figure and the interview closer, then the end block.
 - [ ] **Step 3:** Write the VI half mirroring EN (same sections and order, translated headings).
-- [ ] **Step 4: Check** `node scripts/uiux/ladder.ts spacing-is-a-system --strict` → no early uses, parity OK; `node scripts/go/prose-words.ts src/content/blog/spacing-is-a-system.mdx` → 1,800-2,800 per language; `grep -n "Key takeaways\|Review questions\|AI" src/content/blog/spacing-is-a-system.mdx` → no frame leftovers.
+- [ ] **Step 4: Check** `node scripts/uiux/ladder.ts spacing-is-a-system --strict` → no early uses, parity OK; `node scripts/go/prose-words.ts src/content/blog/spacing-is-a-system.mdx --min 1800 --max 2800` → EN + VI total in range; `grep -n "Key takeaways\|Review questions\|AI" src/content/blog/spacing-is-a-system.mdx` → no frame leftovers.
 - [ ] **Step 5:** Fix anchors from `grep -rn "spacing-is-a-system#" src`; delete orphaned figures (`grep -rln <Name> src` empty).
 - [ ] **Step 6:** `npm run build` + `node --test` clean. Commit `content(uiux): rewrite spacing as a ladder chapter (pilot)`.
 
