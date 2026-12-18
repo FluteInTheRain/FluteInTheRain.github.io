@@ -19,7 +19,9 @@ sources:
 ---
 
 import BeG03Binders from '../../components/mdx/BeG03Binders.astro';
+import BeG03Bind from '../../components/mdx/BeG03Bind.astro';
 import BeG03Door from '../../components/mdx/BeG03Door.astro';
+import BeG03Echo from '../../components/mdx/BeG03Echo.astro';
 import BeG03Fork from '../../components/mdx/BeG03Fork.astro';
 import BeG03Problem from '../../components/mdx/BeG03Problem.astro';
 import BeG03Tags from '../../components/mdx/BeG03Tags.astro';
@@ -30,15 +32,25 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-Everything that reaches your program from outside is a claim somebody made, not a fact. This post builds a Gin endpoint that reads a request into a struct, checks rules and answers every failure in one shape.
+Whatever a client sends to `POST /cases` is a claim, not a fact. We build that endpoint step by step.
+
+| Idea | The problem it solves |
+|---|---|
+| **Trust boundary** | Any client can send anything. |
+| **Binding** | Raw bytes must become typed values. |
+| **Tag rules** | A title of two letters still gets in. |
+| **400 or 422** | Cut-off JSON and a broken rule differ. |
+| **Problem details** | Failures need one shape. |
+| **No echo** | Error text can leak input. |
+| **One `bind`** | Every handler repeats all this. |
 
 ## 1. Everything from outside is untrusted
 
-Any client can send an empty title, a huge number or a field you never asked for. Where data crosses from theirs to yours is the **trust boundary**: check there, before your own code runs.
+A client opening a case posts a title and a priority, or an empty title, a huge number, a field you never asked for. Where data crosses from theirs to yours is the **trust boundary**: check there, before your code runs.
 
-The cautionary case is Heartbleed. A TLS heartbeat (RFC 6520) carries a payload and a declared length, and the other side echoes the payload. Vulnerable OpenSSL versions believed the declared length: send one byte, claim 64 kilobytes, and the server answered with 64 kilobytes of whatever sat next to it in memory, on a busy server private keys, user names and passwords. They shipped from March 2012 (1.0.1) until the fix in April 2014 (1.0.1g), and exploitation "does not leave any trace of anything abnormal happening to the logs" ([heartbleed.com](https://heartbleed.com/)).
+The cautionary case is Heartbleed. A TLS heartbeat (RFC 6520) carries a payload and a declared length, and the other side echoes the payload. Vulnerable OpenSSL versions believed the declared length: send one byte, claim 64 kilobytes, and the server answered with 64 kilobytes of its own memory, on a busy server private keys and passwords. The bug lived from 2012 to 2014, and exploitation "does not leave any trace of anything abnormal happening to the logs" ([heartbleed.com](https://heartbleed.com/)).
 
-This Gin handler has no boundary: it decodes into a `map[string]any`, so any JSON object gets in.
+A first draft has no boundary: it decodes into a `map[string]any`, so any JSON object gets in.
 
 ```go
 // rawCreate is the untyped door: anything that parses as JSON gets in and is echoed back.
@@ -67,11 +79,15 @@ The fix: describe what is allowed in a struct, with rules.
 
 <BeG03Door />
 
-> **Say it in an interview:** Everything that crosses the trust boundary is a claim, so I describe what is allowed in a typed struct and reject the rest before my own code runs.
+**The core idea:** the trust boundary is the one place where claims are checked.
+
+- Checking only in the mobile app does not help: any script or old app version skips it.
+
+> **Say it in an interview:** Everything crossing the trust boundary is a claim, so I check it against a typed struct before my code runs.
 
 ## 2. Binding: bytes into a struct
 
-*Binding* means reading the raw request into a Go struct. Gin has one method per place the data comes from, each with its own struct tag: `c.ShouldBindJSON` reads the body with the `json` tag, `c.ShouldBindQuery` reads `?status=open&limit=20` with `form`, and `c.ShouldBindUri` reads path parameters such as `:id` with `uri`.
+The struct is the door, but the request arrives as bytes. **Binding** reads them into the struct. Gin has one method per place the data comes from, each with its own struct tag: `c.ShouldBindJSON` reads the body (`json`), `c.ShouldBindQuery` reads `?status=open&limit=20` (`form`) and `c.ShouldBindUri` reads path parameters such as `:id` (`uri`).
 
 ```go
 // CreateCase is the contract for POST /cases: the tags say what may come in.
@@ -93,21 +109,25 @@ type CaseURI struct {
 }
 ```
 
-Each method returns an `error` and leaves the response to you. Gin's `c.BindJSON` family answers 400 by itself, so use `ShouldBind*` and keep the status and body.
+Each returns an `error` and leaves the response to you.
 
 <BeG03Binders />
 
-> **Say it in an interview:** Body, query string and path are all untrusted input, so each is read into a typed struct and checked the same way, and I keep the status and the error body in my own hands.
+**The core idea:** each input source gets its own typed struct.
+
+- Gin's `c.BindJSON` family answers 400 by itself and takes the response away; use `ShouldBind*`.
+
+> **Say it in an interview:** Body, query and path are all untrusted, so each goes into a typed struct, and I keep the status and error body in my hands.
 
 ## 3. Rules live in struct tags
 
-The second tag, `binding:"..."`, says what is acceptable. Gin hands the filled struct to the `validator` library (v10), which reports **every** failed field, but for each field only the first rule that failed.
+A two-letter title still passes: nothing says what is acceptable. The `binding:"..."` tag holds the rules. Gin hands the filled struct to the `validator` library (v10), which reports **every** failed field, but only the first broken rule per field.
 
 <BeG03Tags />
 
-The rules used here: `required` (present and not the zero value), `min` and `max` (string length, number size), `gte` and `lte` (number bounds), `oneof` (a listed set) and `omitempty` (skip the other rules when the field is empty).
+Besides `required`, `min` and `max`, this post uses `gte`/`lte` (number bounds), `oneof` (a listed set) and `omitempty` (skip when empty).
 
-One trap: `required` on `Priority int` means not zero, so `"priority": 0` and a missing key get the same answer.
+Priority 0 hits a trap: the validator cannot tell a zero from a missing key:
 
 <TerminalOutput command={"curl -s -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":0}' | jq -c .errors"} label="Go 1.27.1 · Gin v1.12.0" caption="A zero and a missing key look the same to the validator.">
 ```text
@@ -123,14 +143,18 @@ When zero is a real answer, use a pointer: `Reward *float64` with `omitempty` is
 ```
 </TerminalOutput>
 
-> **Say it in an interview:** Rules sit in `binding` tags, checked after decoding, and every failed field is reported at once; `required` rejects zero, so a field where zero is valid needs a pointer.
+**The core idea:** rules sit next to the fields and run after decoding.
+
+- `required` on a number rejects `0`; use a pointer when zero is valid.
+
+> **Say it in an interview:** Rules sit in tags and every failed field is reported at once; `required` rejects zero, so a field where zero is valid needs a pointer.
 
 ## 4. 400 or 422: two ways to fail
 
-A request can fail in two ways, and each deserves its own status code.
+Reading can fail too, and cut-off JSON is not the same failure as priority 9.
 
-- The bytes cannot be read into the struct: broken JSON, a string where a number belongs. Nothing usable arrived: **400 Bad Request**.
-- The bytes were read, the struct is filled, and a rule fails: priority 9, a title of two letters. Well-formed, but the content is unacceptable: **422 Unprocessable Content** (RFC 9110).
+- The bytes cannot be read into the struct: broken JSON, a string where a number belongs: **400 Bad Request**.
+- The bytes were read and a rule fails: priority 9, a title of two letters. Well-formed, but the content is unacceptable: **422 Unprocessable Content** (RFC 9110).
 
 Gin decodes first and validates second, so the error's type says which happened. `bind` sorts them:
 
@@ -165,13 +189,15 @@ Gin decodes first and validates second, so the error's type says which happened.
 ```
 </TerminalOutput>
 
-Using 422 for a failed rule is this series' choice; many APIs use 400 for that too. Pick one for every endpoint, so clients can tell "fix your syntax" from "fix your values".
+**The core idea:** unreadable is 400, readable but breaking a rule is 422.
 
-> **Say it in an interview:** 400 means the request could not be read into the expected shape; 422 means it was read and a rule failed; Gin decodes before it validates, so the error type tells me which.
+- 422 for a broken rule is this series' choice; many APIs use 400. Pick one and use it everywhere.
+
+> **Say it in an interview:** 400 means the request could not be read into the shape; 422 means it was read and a rule failed; the error type tells me which.
 
 ## 5. One error shape: problem details
 
-One error shape means one error handler in the client. RFC 9457, *Problem Details for HTTP APIs*, defines one: a JSON object with the media type `application/problem+json` and five standard members. `type` is a URI naming the kind of problem, `title` a short summary, `status` the HTTP status again, `detail` this occurrence and `instance` where it happened. We add an extension member, `errors`, with an entry per broken rule. RFC 9457 means `instance` to be a URI for this one occurrence; this series puts the route pattern there, so no typed input is echoed.
+Each failure could still carry its own body, forcing one client handler per shape. RFC 9457, *Problem Details for HTTP APIs*, defines one shape: media type `application/problem+json` and five members, `type` (a URI for the kind of problem), `title`, `status`, `detail` and `instance` (where it happened). We add `errors`, one entry per broken rule.
 
 ```go
 // Problem is the one error shape every failure uses (RFC 9457 problem details).
@@ -221,7 +247,7 @@ Content-Length: 430
 
 <BeG03Problem />
 
-The validator names a field by its Go name, `Title`, but clients know `title`, so this function makes errors use the tag name:
+The validator says `Title`; clients know `title`, so errors use the tag name:
 
 ```go
 // jsonName makes errors say "title", the name the client used, not "Title".
@@ -235,13 +261,15 @@ func jsonName(f reflect.StructField) string {
 }
 ```
 
+**The core idea:** one error shape, one client error handler.
+
+- RFC 9457 means `instance` to identify this occurrence; this series puts the route pattern there, so no typed input is echoed.
+
 > **Say it in an interview:** Every failure gets an RFC 9457 problem details body, `application/problem+json`, plus an `errors` list of field and rule.
 
 ## 6. Never echo raw input
 
-An error message is output, and output built from input leaks data or reflects attacks.
-
-The library's own error text looks convenient to send:
+Text built from input leaks data or reflects attacks. The library's own error text is the trap:
 
 <TerminalOutput command={"curl -s 'localhost:4343/naive/cases?limit=abc'; echo; curl -s 'localhost:4343/naive/cases?status=archived'"} label="Go 1.27.1 · Gin v1.12.0" caption="The first line hands the client's text back; the second names a Go type the client should never learn about.">
 ```text
@@ -273,9 +301,11 @@ func message(fe validator.FieldError) string {
 }
 ```
 
-`fe.Tag()` and `fe.Param()` come from the struct tag, so a hostile value cannot appear in the answer. For the same reason `instance` holds `c.FullPath()`, the route pattern `/cases/:id`, not the typed URL.
+`fe.Tag()` and `fe.Param()` come from the struct tag, so a hostile value cannot appear in the answer.
 
-Two more habits keep strangers out. `http.MaxBytesReader`, the first line of `createCase` in section 7, caps the body at 1 KiB, so an oversized request gets 413 before it is decoded. The server chooses the limit; the client does not declare it, which is the lesson of Heartbleed.
+<BeG03Echo />
+
+Two more habits help. `http.MaxBytesReader` (first line of `createCase`, section 7) caps the body at 1 KiB, so an oversized request gets 413 before decoding. The server picks the limit, not the client: the Heartbleed lesson.
 
 <TerminalOutput command={"printf '{\"title\":\"%s\",\"priority\":3}' \"$(head -c 2000 /dev/zero | tr '\\0' a)\" | curl -s -X POST localhost:4343/cases -H 'content-type: application/json' --data-binary @- | jq -c '{status,title}'"} label="Go 1.27.1 · Gin v1.12.0" caption="A 2,000-character title on a 1 KiB endpoint: 413, before any rule ran.">
 ```text
@@ -291,11 +321,15 @@ And the struct is an allow-list: `admin` and `id` in the body are dropped, becau
 ```
 </TerminalOutput>
 
-> **Say it in an interview:** Error messages come from the rule, never from the value or library text; I name the route pattern, cap the body and bind into a struct so unknown fields are dropped.
+**The core idea:** a message comes from the rule, never from the value.
+
+- Library error text quotes the value and names Go types the client should never learn.
+
+> **Say it in an interview:** Messages come from the rule, never the value or library text; I also cap the body and drop unknown fields.
 
 ## 7. One place for the check
 
-If every handler repeats these steps, one will forget. So one generic `bind` runs a binder, sorts the failure and writes the problem:
+Every handler now repeats the same steps, and one will forget. So one generic `bind` runs a binder, sorts the failure and writes the problem:
 
 ```go
 // bind runs one binder, then sorts every failure into one Problem.
@@ -309,7 +343,9 @@ func bind[T any](c *gin.Context, binder func(any) error) (T, bool) {
 
 ```
 
-Each handler then makes one call and returns when it fails, because the response is already written:
+<BeG03Bind />
+
+Each handler makes one call and returns on failure, since the response is written:
 
 ```go
 func createCase(c *gin.Context) {
@@ -324,32 +360,33 @@ func createCase(c *gin.Context) {
 
 Everything after `if !ok` sees only a valid `CreateCase`. Query and path use the same call, `bind[ListQuery](c, c.ShouldBindQuery)`, so all three inputs fail in one shape.
 
-This check sees one request alone: shape and ranges. Whether a title is taken or a case exists needs stored data, a different check; the next post says where.
+**The core idea:** one helper owns the check; handlers see only valid input.
 
-> **Say it in an interview:** One generic `bind` helper runs the binder and turns every failure into the same problem details body, so handlers only see valid input; it checks shape, not facts that need stored data.
+- It checks one request's shape. Whether a case exists needs stored data, a different check (next post).
+
+> **Say it in an interview:** One generic `bind` turns every failure into the same problem details body, so handlers see only valid input.
 
 ## Remember this
 
 1. Everything from outside is a claim; check it at the trust boundary, before your own code runs.
-2. Body, query string and path parameters are all input: read each into a typed struct (`ShouldBindJSON`, `ShouldBindQuery`, `ShouldBindUri`).
-3. Keep the status and body of an error in your hands: `Bind*` writes its own 400, so use `ShouldBind*`.
-4. Rules go in `binding` tags (`required`, `min`, `max`, `gte`, `lte`, `oneof`, `omitempty`); every failed field is reported at once.
-5. `required` rejects the zero value; when zero is valid, use a pointer.
-6. 400: could not be read into the struct. 422: read, but a rule failed. 413: body over your limit.
-7. One error shape for every failure: RFC 9457 problem details, with an `errors` list of field and rule.
-8. Never echo input: messages come from the rule, bodies are capped, one generic `bind` does it all.
+2. Read body, query and path into typed structs with `ShouldBind*`, never a `map`.
+3. Rules go in `binding` tags; `required` rejects zero, so use a pointer when zero is valid.
+4. 400: could not be read into the struct. 422: read, but a rule failed. 413: body over your limit.
+5. One error shape for every failure: RFC 9457 problem details, with an `errors` list of field and rule.
+6. Messages come from the rule, never from the value or the library's text.
+7. One generic `bind` runs the whole check, so no handler forgets a step.
 
 ## Asked in interviews
 
 <InterviewQ q="How do you validate a request body in a backend API?">
-- Treat it as untrusted: read it into a typed struct with rules at the boundary, before business code.
-- Report every failed field at once: 422 for a broken rule, 400 for an unreadable body.
-- Mention the trap: zero counts as missing.
+- Read it into a typed struct with rules at the boundary.
+- Report every failed field at once, in one error shape.
+- Trap: zero counts as missing.
 </InterviewQ>
 
 <InterviewQ q="The mobile app already validates its form. Why validate again on the server?">
-- Any client, script or old app version can call the API with any value; the app's check is a courtesy.
-- The server is the only place you control, so the boundary lives there.
+- Any script or old app version can call the API; the app's check is a courtesy.
+- The server is the only place you control.
 </InterviewQ>
 
 <InterviewQ q="When do you return 400 and when 422?">
@@ -361,28 +398,37 @@ This check sees one request alone: shape and ranges. Whether a title is taken or
 <InterviewQ q="What should an API error response look like?">
 - One shape for every failure; RFC 9457 problem details: `type`, `title`, `status`, `detail`, `instance`.
 - Media type `application/problem+json`, plus an `errors` list of field and rule.
-- Clients then need only one error handler.
 </InterviewQ>
 
 <InterviewQ q="Why should an error response not echo the library's error text or the client's input?">
-- It can contain the client's own input, as a parse error does, and Go type names.
-- Build messages from the rule that failed, never from the value.
-- Add a body size cap.
+- It can leak the client's input and Go type names.
+- Build messages from the failed rule, never the value.
+- Cap the body size; drop unknown fields.
 </InterviewQ>
 
 </En>
 
 <Vi>
 
-Mọi thứ tới chương trình của bạn từ bên ngoài đều là một lời khai của ai đó, không phải sự thật. Bài này dựng một endpoint Gin đọc request vào struct, kiểm luật và trả mọi lỗi theo một hình dạng.
+Thứ client gửi tới `POST /cases` là lời khai, không phải sự thật. Ta dựng endpoint đó từng bước.
+
+| Ý tưởng | Vấn đề nó giải quyết |
+|---|---|
+| **Ranh giới tin cậy** | Client nào cũng gửi được bất cứ gì. |
+| **Binding** | Byte thô phải thành giá trị có kiểu. |
+| **Luật trong tag** | Tiêu đề hai chữ cái vẫn lọt vào. |
+| **400 hay 422** | JSON bị cắt khác luật bị vi phạm. |
+| **Problem details** | Mọi lỗi cần một hình dạng. |
+| **Không phản hồi input** | Câu lỗi có thể làm rò input. |
+| **Một `bind`** | Handler nào cũng lặp lại mọi việc này. |
 
 ## 1. Mọi thứ từ bên ngoài đều không đáng tin
 
-Client nào cũng có thể gửi tiêu đề rỗng, con số khổng lồ hay field bạn chưa từng yêu cầu. Chỗ dữ liệu đi từ của họ sang của bạn là **ranh giới tin cậy**: kiểm ngay tại đó, trước khi code của bạn chạy.
+Client mở case gửi tiêu đề và mức ưu tiên, hoặc tiêu đề rỗng, con số khổng lồ, field bạn chưa từng yêu cầu. Chỗ dữ liệu đi từ của họ sang của bạn là **ranh giới tin cậy**: kiểm ngay tại đó, trước khi code của bạn chạy.
 
-Ca điển hình là Heartbleed. Một heartbeat TLS (RFC 6520) mang payload và độ dài khai báo, và phía bên kia gửi payload lại. Các bản OpenSSL dính lỗi tin độ dài khai báo: gửi một byte, khai 64 kilobyte, server trả 64 kilobyte bất cứ thứ gì nằm cạnh trong bộ nhớ, trên server bận là khóa riêng, tên người dùng và mật khẩu. Chúng được phát hành từ tháng 3/2012 (1.0.1) tới khi sửa vào tháng 4/2014 (1.0.1g), và việc khai thác "does not leave any trace of anything abnormal happening to the logs" ([heartbleed.com](https://heartbleed.com/)).
+Ca điển hình là Heartbleed. Một heartbeat TLS (RFC 6520) mang payload và độ dài khai báo, và phía bên kia gửi payload lại. Các bản OpenSSL dính lỗi tin độ dài khai báo: gửi một byte, khai 64 kilobyte, server trả 64 kilobyte bộ nhớ của chính nó, trên server bận là khóa riêng và mật khẩu. Lỗi tồn tại từ 2012 tới 2014, và việc khai thác "does not leave any trace of anything abnormal happening to the logs" ([heartbleed.com](https://heartbleed.com/)).
 
-Handler Gin này không có ranh giới: nó giải mã vào `map[string]any`, nên JSON object nào cũng lọt vào.
+Bản nháp đầu không có ranh giới: nó giải mã vào `map[string]any`, nên JSON object nào cũng lọt vào.
 
 ```go
 // rawCreate is the untyped door: anything that parses as JSON gets in and is echoed back.
@@ -411,11 +457,15 @@ Cách sửa: mô tả điều được phép bằng một struct kèm luật.
 
 <BeG03Door />
 
-> **Điểm cần nhớ khi phỏng vấn:** Everything that crosses the trust boundary is a claim, so I describe what is allowed in a typed struct and reject the rest before my own code runs.
+**Ý cốt lõi:** ranh giới tin cậy là nơi duy nhất lời khai được kiểm.
+
+- Chỉ kiểm ở app di động là vô ích: script hay bản app cũ nào cũng bỏ qua nó.
+
+> **Điểm cần nhớ khi phỏng vấn:** Everything crossing the trust boundary is a claim, so I check it against a typed struct before my code runs.
 
 ## 2. Binding: từ byte vào một struct
 
-*Binding* nghĩa là đọc request thô vào một struct Go. Gin có một phương thức cho mỗi nơi dữ liệu đến, mỗi cái một struct tag riêng: `c.ShouldBindJSON` đọc body bằng tag `json`, `c.ShouldBindQuery` đọc `?status=open&limit=20` bằng `form`, và `c.ShouldBindUri` đọc tham số đường dẫn như `:id` bằng `uri`.
+Struct là cái cửa, nhưng request đến dưới dạng byte. **Binding** đọc chúng vào struct. Gin có một phương thức cho mỗi nơi dữ liệu đến, mỗi cái một struct tag riêng: `c.ShouldBindJSON` đọc body (`json`), `c.ShouldBindQuery` đọc `?status=open&limit=20` (`form`) và `c.ShouldBindUri` đọc tham số đường dẫn như `:id` (`uri`).
 
 ```go
 // CreateCase is the contract for POST /cases: the tags say what may come in.
@@ -437,21 +487,25 @@ type CaseURI struct {
 }
 ```
 
-Mỗi phương thức trả về một `error` và để response cho bạn. Họ `c.BindJSON` của Gin tự trả 400, nên hãy dùng `ShouldBind*` để giữ status và body.
+Mỗi cái trả về `error` và để response cho bạn.
 
 <BeG03Binders />
 
-> **Điểm cần nhớ khi phỏng vấn:** Body, query string and path are all untrusted input, so each is read into a typed struct and checked the same way, and I keep the status and the error body in my own hands.
+**Ý cốt lõi:** mỗi nguồn input có một struct có kiểu riêng.
+
+- Họ `c.BindJSON` của Gin tự trả 400 và lấy mất response; hãy dùng `ShouldBind*`.
+
+> **Điểm cần nhớ khi phỏng vấn:** Body, query and path are all untrusted, so each goes into a typed struct, and I keep the status and error body in my hands.
 
 ## 3. Luật nằm trong struct tag
 
-Tag thứ hai, `binding:"..."`, nói điều gì là chấp nhận được. Gin đưa struct đã điền cho thư viện `validator` (v10), nó kiểm từng field và báo **mọi** field lỗi, nhưng với mỗi field chỉ báo luật đầu tiên bị vi phạm.
+Tiêu đề hai chữ cái vẫn qua: chưa gì nói điều gì chấp nhận được. Tag `binding:"..."` giữ các luật. Gin đưa struct đã điền cho thư viện `validator` (v10), nó báo **mọi** field lỗi, nhưng mỗi field chỉ báo luật đầu tiên bị vi phạm.
 
 <BeG03Tags />
 
-Các luật dùng ở đây: `required` (có mặt và không phải zero), `min` và `max` (độ dài chuỗi, độ lớn số), `gte` và `lte` (cận của số), `oneof` (một tập liệt kê) và `omitempty` (bỏ qua luật khác khi field trống).
+Ngoài `required`, `min` và `max`, bài này dùng `gte`/`lte` (cận của số), `oneof` (tập liệt kê) và `omitempty` (bỏ qua khi trống).
 
-Một cái bẫy: `required` trên `Priority int` nghĩa là khác zero, nên `"priority": 0` và key bị thiếu nhận cùng một câu trả lời.
+Priority 0 dính bẫy: validator không phân biệt được số 0 với key bị thiếu:
 
 <TerminalOutput command={"curl -s -X POST localhost:4343/cases -H 'content-type: application/json' -d '{\"title\":\"Free tip\",\"priority\":0}' | jq -c .errors"} label="Go 1.27.1 · Gin v1.12.0" caption="Với validator, số 0 và key bị thiếu trông giống nhau.">
 ```text
@@ -467,16 +521,20 @@ Khi số 0 là đáp án thật, dùng con trỏ: `Reward *float64` với `omite
 ```
 </TerminalOutput>
 
-> **Điểm cần nhớ khi phỏng vấn:** Rules sit in `binding` tags, checked after decoding, and every failed field is reported at once; `required` rejects zero, so a field where zero is valid needs a pointer.
+**Ý cốt lõi:** luật nằm cạnh field và chạy sau khi giải mã.
+
+- `required` trên số loại `0`; dùng con trỏ khi zero hợp lệ.
+
+> **Điểm cần nhớ khi phỏng vấn:** Rules sit in tags and every failed field is reported at once; `required` rejects zero, so a field where zero is valid needs a pointer.
 
 ## 4. 400 hay 422: hai cách thất bại
 
-Một request có thể hỏng theo hai cách, mỗi cách xứng đáng có mã trạng thái riêng.
+Việc đọc cũng có thể hỏng, và JSON bị cắt không cùng loại lỗi với priority 9.
 
-- Các byte không đọc được vào struct: JSON hỏng, một chuỗi ở chỗ cần số. Không có gì dùng được tới nơi: **400 Bad Request**.
-- Các byte đã được đọc, struct đã điền, và một luật bị vi phạm: priority 9, tiêu đề hai chữ cái. Đúng định dạng nhưng nội dung không chấp nhận được: **422 Unprocessable Content** (RFC 9110).
+- Các byte không đọc được vào struct: JSON hỏng, một chuỗi ở chỗ cần số: **400 Bad Request**.
+- Các byte đã được đọc và một luật bị vi phạm: priority 9, tiêu đề hai chữ cái. Đúng định dạng nhưng nội dung không chấp nhận được: **422 Unprocessable Content** (RFC 9110).
 
-Gin giải mã trước rồi mới kiểm, nên kiểu của error cho biết chuyện nào xảy ra. Đoạn này của `bind` phân loại chúng:
+Gin giải mã trước rồi mới kiểm, nên kiểu của error cho biết chuyện nào xảy ra. `bind` phân loại chúng:
 
 ```go
 	var verrs validator.ValidationErrors
@@ -509,13 +567,15 @@ Gin giải mã trước rồi mới kiểm, nên kiểu của error cho biết c
 ```
 </TerminalOutput>
 
-Dùng 422 cho luật bị vi phạm là lựa chọn của series này; nhiều API dùng 400 cho việc đó. Chọn một cho mọi endpoint, để client phân biệt được "sửa cú pháp" với "sửa giá trị".
+**Ý cốt lõi:** không đọc được là 400, đọc được nhưng vi phạm luật là 422.
 
-> **Điểm cần nhớ khi phỏng vấn:** 400 means the request could not be read into the expected shape; 422 means it was read and a rule failed; Gin decodes before it validates, so the error type tells me which.
+- Dùng 422 cho luật bị vi phạm là lựa chọn của series này; nhiều API dùng 400. Chọn một và dùng ở mọi nơi.
+
+> **Điểm cần nhớ khi phỏng vấn:** 400 means the request could not be read into the shape; 422 means it was read and a rule failed; the error type tells me which.
 
 ## 5. Một hình dạng lỗi: problem details
 
-Một hình dạng lỗi nghĩa là client chỉ cần một bộ xử lý lỗi. RFC 9457, *Problem Details for HTTP APIs*, định nghĩa một hình dạng như vậy: một JSON object với media type `application/problem+json` và năm member chuẩn. `type` là một URI gọi tên loại vấn đề, `title` là tóm tắt ngắn, `status` lặp lại mã HTTP, `detail` mô tả lần này và `instance` nói nó xảy ra ở đâu. Ta thêm một member mở rộng, `errors`, mỗi luật bị vi phạm một dòng. RFC 9457 coi `instance` là một URI cho đúng lần xảy ra này; series này đặt mẫu route vào đó, để không phản hồi input đã gõ.
+Mỗi thất bại vẫn có thể mang body riêng, buộc client có một bộ xử lý cho mỗi hình dạng. RFC 9457, *Problem Details for HTTP APIs*, định nghĩa một hình dạng: media type `application/problem+json` và năm member, `type` (URI chỉ loại vấn đề), `title`, `status`, `detail` và `instance` (nơi xảy ra). Ta thêm `errors`, mỗi luật bị vi phạm một dòng.
 
 ```go
 // Problem is the one error shape every failure uses (RFC 9457 problem details).
@@ -565,7 +625,7 @@ Content-Length: 430
 
 <BeG03Problem />
 
-Validator gọi field bằng tên Go, `Title`, nhưng client biết `title`, nên hàm này khiến lỗi dùng tên trong tag:
+Validator nói `Title`; client biết `title`, nên lỗi dùng tên trong tag:
 
 ```go
 // jsonName makes errors say "title", the name the client used, not "Title".
@@ -579,13 +639,15 @@ func jsonName(f reflect.StructField) string {
 }
 ```
 
+**Ý cốt lõi:** một hình dạng lỗi, một bộ xử lý lỗi ở client.
+
+- RFC 9457 coi `instance` là định danh cho đúng lần xảy ra này; series này đặt mẫu route vào đó, để không phản hồi input đã gõ.
+
 > **Điểm cần nhớ khi phỏng vấn:** Every failure gets an RFC 9457 problem details body, `application/problem+json`, plus an `errors` list of field and rule.
 
 ## 6. Đừng bao giờ phản hồi lại input thô
 
-Một thông báo lỗi là output, và output dựng từ input làm rò dữ liệu hoặc phản chiếu tấn công. 
-
-Câu lỗi của chính thư viện trông tiện để gửi:
+Chữ dựng từ input làm rò dữ liệu hoặc phản chiếu tấn công. Câu lỗi của chính thư viện là cái bẫy:
 
 <TerminalOutput command={"curl -s 'localhost:4343/naive/cases?limit=abc'; echo; curl -s 'localhost:4343/naive/cases?status=archived'"} label="Go 1.27.1 · Gin v1.12.0" caption="Dòng đầu trả lại chữ của client; dòng hai nêu một kiểu Go mà client không bao giờ nên biết.">
 ```text
@@ -617,9 +679,11 @@ func message(fe validator.FieldError) string {
 }
 ```
 
-`fe.Tag()` và `fe.Param()` đến từ struct tag, nên một giá trị độc hại không thể xuất hiện trong câu trả lời. Cũng vì lẽ đó `instance` chứa `c.FullPath()`, mẫu route `/cases/:id`, không phải URL đã gõ.
+`fe.Tag()` và `fe.Param()` đến từ struct tag, nên một giá trị độc hại không thể xuất hiện trong câu trả lời.
 
-Hai thói quen nữa giữ người lạ ở ngoài. `http.MaxBytesReader`, dòng đầu của `createCase` ở mục 7, chặn body ở 1 KiB, nên request quá khổ nhận 413 trước khi được giải mã. Server chọn giới hạn, client không tự khai, đó là bài học của Heartbleed.
+<BeG03Echo />
+
+Thêm hai thói quen. `http.MaxBytesReader` (dòng đầu của `createCase`, mục 7) chặn body ở 1 KiB, nên request quá khổ nhận 413 trước khi giải mã. Server chọn giới hạn, không phải client: bài học Heartbleed.
 
 <TerminalOutput command={"printf '{\"title\":\"%s\",\"priority\":3}' \"$(head -c 2000 /dev/zero | tr '\\0' a)\" | curl -s -X POST localhost:4343/cases -H 'content-type: application/json' --data-binary @- | jq -c '{status,title}'"} label="Go 1.27.1 · Gin v1.12.0" caption="Tiêu đề 2.000 ký tự trên endpoint 1 KiB: 413, trước khi luật nào chạy.">
 ```text
@@ -635,11 +699,15 @@ Và struct là danh sách cho phép: `admin` và `id` trong body bị bỏ, vì 
 ```
 </TerminalOutput>
 
-> **Điểm cần nhớ khi phỏng vấn:** Error messages come from the rule, never from the value or library text; I name the route pattern, cap the body and bind into a struct so unknown fields are dropped.
+**Ý cốt lõi:** thông báo đến từ luật, không bao giờ từ giá trị.
+
+- Câu lỗi của thư viện trích lại giá trị và nêu các kiểu Go mà client không bao giờ nên biết.
+
+> **Điểm cần nhớ khi phỏng vấn:** Messages come from the rule, never the value or library text; I also cap the body and drop unknown fields.
 
 ## 7. Một chỗ duy nhất cho phép kiểm
 
-Nếu handler nào cũng lặp các bước này, sẽ có cái quên. Nên một hàm generic, `bind`, chạy binder, phân loại lỗi và ghi problem:
+Giờ handler nào cũng lặp cùng các bước, và sẽ có cái quên. Nên một hàm generic, `bind`, chạy binder, phân loại lỗi và ghi problem:
 
 ```go
 // bind runs one binder, then sorts every failure into one Problem.
@@ -653,7 +721,9 @@ func bind[T any](c *gin.Context, binder func(any) error) (T, bool) {
 
 ```
 
-Mỗi handler rồi chỉ gọi một lần và return khi lỗi, vì response đã được ghi:
+<BeG03Bind />
+
+Mỗi handler gọi một lần và return khi lỗi, vì response đã được ghi:
 
 ```go
 func createCase(c *gin.Context) {
@@ -668,32 +738,33 @@ func createCase(c *gin.Context) {
 
 Mọi thứ sau `if !ok` chỉ thấy một `CreateCase` hợp lệ. Query và path dùng cùng lời gọi, `bind[ListQuery](c, c.ShouldBindQuery)`, nên cả ba input lỗi theo một hình dạng.
 
-Phép kiểm này chỉ thấy một request đứng một mình: hình dạng và khoảng giá trị. Tiêu đề đã có người dùng chưa, vụ án có tồn tại không, cần dữ liệu đã lưu, là phép kiểm khác; bài sau nói tới.
+**Ý cốt lõi:** một hàm giữ trọn phép kiểm; handler chỉ thấy input hợp lệ.
 
-> **Điểm cần nhớ khi phỏng vấn:** One generic `bind` helper runs the binder and turns every failure into the same problem details body, so handlers only see valid input; it checks shape, not facts that need stored data.
+- Nó chỉ kiểm hình dạng của một request. Case có tồn tại không cần dữ liệu đã lưu, là phép kiểm khác (bài sau).
+
+> **Điểm cần nhớ khi phỏng vấn:** One generic `bind` turns every failure into the same problem details body, so handlers see only valid input.
 
 ## Cần nhớ
 
 1. Mọi thứ từ bên ngoài là một lời khai; kiểm nó tại ranh giới tin cậy, trước khi code của bạn chạy.
-2. Body, query string và tham số đường dẫn đều là input: đọc từng cái vào một struct có kiểu (`ShouldBindJSON`, `ShouldBindQuery`, `ShouldBindUri`).
-3. Giữ status và body của lỗi trong tay bạn: `Bind*` tự ghi 400, nên dùng `ShouldBind*`.
-4. Luật nằm trong tag `binding` (`required`, `min`, `max`, `gte`, `lte`, `oneof`, `omitempty`); validator báo mọi field lỗi cùng lúc.
-5. `required` loại giá trị zero; khi zero hợp lệ, dùng con trỏ.
-6. 400: không đọc được vào struct. 422: đã đọc, nhưng một luật bị vi phạm. 413: body vượt giới hạn của bạn.
-7. Một hình dạng lỗi cho mọi thất bại: problem details của RFC 9457, với danh sách `errors` gồm field và luật.
-8. Đừng phản hồi input: thông báo đến từ luật, body có giới hạn, và một hàm `bind` generic làm tất cả.
+2. Đọc body, query và path vào struct có kiểu bằng `ShouldBind*`, không dùng `map`.
+3. Luật nằm trong tag `binding`; `required` loại zero, nên dùng con trỏ khi zero hợp lệ.
+4. 400: không đọc được vào struct. 422: đã đọc, nhưng một luật bị vi phạm. 413: body vượt giới hạn của bạn.
+5. Một hình dạng lỗi cho mọi thất bại: problem details của RFC 9457, với danh sách `errors` gồm field và luật.
+6. Thông báo đến từ luật, không bao giờ từ giá trị hay chữ của thư viện.
+7. Một hàm `bind` generic chạy cả phép kiểm, nên không handler nào quên bước nào.
 
 ## Câu hỏi phỏng vấn
 
 <InterviewQ q="How do you validate a request body in a backend API?" label="Gợi ý trả lời">
-- Coi nó là không đáng tin: đọc vào struct có kiểu với luật tại ranh giới, trước code nghiệp vụ.
-- Báo mọi field lỗi cùng lúc: 422 cho luật bị vi phạm, 400 cho body không đọc được.
-- Nhắc cái bẫy: zero bị coi là thiếu.
+- Đọc vào struct có kiểu với luật tại ranh giới.
+- Báo mọi field lỗi cùng lúc, theo một hình dạng lỗi.
+- Bẫy: zero bị coi là thiếu.
 </InterviewQ>
 
 <InterviewQ q="The mobile app already validates its form. Why validate again on the server?" label="Gợi ý trả lời">
-- Client, script hay bản app cũ nào cũng gọi được API với giá trị bất kỳ; kiểm ở app chỉ là phép lịch sự.
-- Server là nơi duy nhất bạn kiểm soát, nên ranh giới nằm ở đó.
+- Script hay bản app cũ nào cũng gọi được API; kiểm ở app chỉ là phép lịch sự.
+- Server là nơi duy nhất bạn kiểm soát.
 </InterviewQ>
 
 <InterviewQ q="When do you return 400 and when 422?" label="Gợi ý trả lời">
@@ -705,13 +776,12 @@ Phép kiểm này chỉ thấy một request đứng một mình: hình dạng v
 <InterviewQ q="What should an API error response look like?" label="Gợi ý trả lời">
 - Một hình dạng cho mọi thất bại; RFC 9457 problem details: `type`, `title`, `status`, `detail`, `instance`.
 - Media type `application/problem+json`, thêm danh sách `errors` gồm field và luật.
-- Client khi đó chỉ cần một bộ xử lý lỗi.
 </InterviewQ>
 
 <InterviewQ q="Why should an error response not echo the library's error text or the client's input?" label="Gợi ý trả lời">
-- Nó có thể chứa chính input của client, như lỗi parse, cùng tên kiểu Go.
+- Nó có thể làm rò input của client và tên kiểu Go.
 - Dựng thông báo từ luật đã vi phạm, không bao giờ từ giá trị.
-- Thêm giới hạn kích thước body.
+- Giới hạn kích thước body; bỏ field lạ.
 </InterviewQ>
 
 </Vi>

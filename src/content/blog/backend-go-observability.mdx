@@ -29,27 +29,37 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-A service you cannot see into can only be debugged by guessing. The thread: **you debug a system by its evidence**.
+We run one **case tracker**, the demo service. `GET /cases/:id/history` asks an archive for a case's past. The archive answers in about 20 ms, except for case `c-2`, which takes 700 ms while the caller waits at most 500 ms. Each step adds evidence, until we can say why `c-2` fails.
+
+| Idea | The problem it solves |
+|---|---|
+| **Evidence** | Users report errors; what do we look at instead of guessing? |
+| **Structured log** | What happened to one request? |
+| **Request ID** | One request's lines are scattered. |
+| **Metrics** | Is the whole service healthy? |
+| **Trace** | Which step was slow? |
+| **Liveness check** | Is the process alive, without causing an outage? |
+| **Symptom alert** | When do we look, and how do we reach the cause? |
 
 ## 1. Evidence settles what guessing cannot
 
-On 18 November 2025 Cloudflare's network returned errors for hours. Its post-mortem says the team "initially wrongly suspected" a hyper-scale DDoS attack; the cause was a configuration file that doubled in size and passed a limit of 200 features, when about 60 were in use. Evidence has to exist before the incident.
+Users report errors on the history route. The first reflex is to guess, and guessing is slow and often wrong. On 18 November 2025 Cloudflare's network returned errors for hours; its post-mortem says the team "initially wrongly suspected" a hyper-scale DDoS attack, but the cause was a configuration file that passed a limit of 200 features (about 60 were in use). Evidence must exist before the incident.
 
-A service leaves three kinds, and each answers a different question:
+A service leaves three kinds of evidence:
 
 - **Logs:** what happened to this one request.
-- **Metrics:** how the whole service is doing, as numbers.
-- **Traces:** where one request spent its time, across the calls it made.
+- **Metrics:** how the service is doing, as numbers.
+- **Traces:** where one request spent its time.
 
 <BeG10Evidence />
 
-The demo grows the `/cases` service: `GET /cases/:id/history` asks an archive, over HTTP, for a case's past. The archive answers in about 20 ms, except for case `c-2`, which it answers in 700 ms while the caller waits at most 500 ms. The rest of the post collects evidence on that failure.
+**The core idea:** you debug a system by its evidence, not by guessing.
 
 > **Say it in an interview:** Logs say what happened to one request, metrics how the service is doing, traces where the time went.
 
 ## 2. A log line is data, not a sentence
 
-A `print` is prose for a person at a terminal. A log line is a record with fields, so a machine can filter it. `log/slog` writes one JSON object per line: time, level, message and key-value pairs. Keep field names identical on every line, and never write a secret, a password or a whole request body.
+The first evidence is the log. A `print` is prose; a machine cannot filter it. `log/slog` writes one JSON object per line, with time, level, message and key-value pairs. Keep field names identical on every line, and never write a secret or a whole request body.
 
 Log the outcome once, when the request ends:
 
@@ -58,7 +68,7 @@ Log the outcome once, when the request ends:
 			"method", c.Request.Method, "route", route, "status", status, "duration_ms", elapsed.Milliseconds())
 ```
 
-It names the route template, not the URL with the real id, so calls to one route group together:
+It names the route template, not the real URL, so calls to one route group together:
 
 <TerminalOutput command="go run ./p10_observability, then curl -H 'X-Request-ID: req-a1' localhost:4332/cases/c-1/history; the server's line for that route" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="One request, one line, every field a key to filter on.">
 ```text
@@ -66,11 +76,13 @@ It names the route template, not the URL with the real id, so calls to one route
 ```
 </TerminalOutput>
 
-> **Say it in an interview:** A log line is a structured record with the same fields every time, so machines can filter it; never log a secret.
+**The core idea:** a log line is a record with fields, not a sentence.
+
+> **Say it in an interview:** A log line is a record with the same fields every time, so machines can filter it.
 
 ## 3. One request ID on every line
 
-A busy service interleaves lines from hundreds of requests, so one failing request is scattered. The fix is a **request ID**: made at the edge, kept in the request's context, added to every line. If the caller already sent one, the service keeps it, so one id can span services. It also returns the id in a header, so a user can quote it in a bug report.
+A busy service interleaves lines from hundreds of requests, so one failing request is scattered. A **request ID** fixes it: made at the edge, kept in the request's context, added to every line. A caller's own id is kept, so one id can span services.
 
 ```go
 		id := c.GetHeader("X-Request-ID")
@@ -82,7 +94,7 @@ A busy service interleaves lines from hundreds of requests, so one failing reque
 		ctx := context.WithValue(c.Request.Context(), requestIDKey{}, id)
 ```
 
-A small handler around the JSON handler reads it from the context, so no function passes a logger around:
+A small wrapper handler reads it from the context:
 
 ```go
 func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
@@ -96,7 +108,7 @@ func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 ```
 
-The rule: log with the context (`slog.InfoContext(ctx, …)`); without it the line prints with no id. The call to the archive copies the id into its headers:
+Log with the context (`slog.InfoContext(ctx, …)`), or the line has no id. The call to the archive copies the id into its headers:
 
 ```go
 	if rid := requestIDFrom(ctx); rid != "" {
@@ -113,11 +125,13 @@ The rule: log with the context (`slog.InfoContext(ctx, …)`); without it the li
 
 <BeG10RequestId />
 
-> **Say it in an interview:** Give every request an ID at the edge, put it on every log line and every call out, so one request can be followed everywhere.
+**The core idea:** one id, made at the edge, ties every line of a request together.
+
+> **Say it in an interview:** Give every request an ID at the edge and put it on every log line and call out.
 
 ## 4. Metrics: count, bucket, and keep labels small
 
-Nobody reads 10,000 log lines to learn whether the service is healthy. A **metric** is a number kept under a name and a few labels; the Prometheus client serves them as text at `/metrics` for a scraper to read. A counter only goes up (requests finished); a histogram counts durations into buckets.
+Nobody reads 10,000 lines to learn whether the service is healthy. A **metric** is a number kept under a name and a few labels; the Prometheus client serves them as text at `/metrics` for a scraper. A counter only goes up (requests finished); a histogram counts durations into buckets.
 
 ```go
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -135,8 +149,6 @@ Nobody reads 10,000 log lines to learn whether the service is healthy. A **metri
 		m.requests.WithLabelValues(c.Request.Method, route, fmt.Sprint(status)).Inc()
 		m.duration.WithLabelValues(c.Request.Method, route).Observe(elapsed.Seconds())
 ```
-
-In the demo: twelve fast calls and three that hit the 500 ms limit.
 
 <TerminalOutput command="curl -s localhost:4332/metrics | grep '^http_requests_total'" label="Go 1.27.1 · Gin v1.12.0 · prometheus/client_golang v1.25.0" caption="One series per method, route and status: 200 twelve times, 504 three times.">
 ```text
@@ -163,7 +175,7 @@ http_request_duration_seconds_count{method="GET",route="/cases/:id/history"} 15
 ```
 </TerminalOutput>
 
-An average of these fifteen would look fine; the buckets show three slow ones. The trap is in the labels: every distinct combination is a separate series, held in memory and stored by the scraper. Prometheus's guide says not to use them for "user IDs, email addresses, or other unbounded sets of values". A case id is such a value:
+Twelve fast calls and three slow ones: an average would look fine, the buckets show the three. The trap is the labels: every distinct combination is a separate series, held in memory and stored by the scraper. Prometheus's guide says not to use "user IDs, email addresses, or other unbounded sets of values". A case id is such a value:
 
 ```go
 	h.metrics.badLabel.WithLabelValues(c.Param("id")).Inc()
@@ -181,13 +193,15 @@ bad_requests_total{case_id="x5"} 1
 
 <BeG10Series />
 
-Assume 20 routes and 5 status codes: at most 100 series. Add a label with 100,000 users and the counter can reach 10 million. The id belongs in a log line or a span.
+20 routes and 5 statuses make at most 100 series; a label with 100,000 users makes millions. The id belongs in a log line or a span.
 
-> **Say it in an interview:** A counter counts events and a histogram keeps the shape of durations, which an average hides; labels must come from a small fixed set, because every value is a new series.
+**The core idea:** a metric is a cheap number for the whole service, and its labels must stay few.
+
+> **Say it in an interview:** A histogram keeps the shape of durations, which an average hides; labels must be few, because every value is a new series.
 
 ## 5. Traces: one request's timeline across calls
 
-Metrics say a route is slow, logs say which request; neither shows where the time went inside it. A **trace** is the tree of **spans** one request produced; a span is a named, timed step with attributes and a parent. The middleware opens the first span, the service a child around the archive call:
+Metrics say a route is slow, logs say which request; neither shows where the time went. A **trace** is the tree of **spans** one request produced; a span is a named, timed step with a parent. The middleware opens the first span, the service a child around the archive call:
 
 ```go
 		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(c.Request.Header))
@@ -211,7 +225,7 @@ Metrics say a route is slow, logs say which request; neither shows where the tim
 	}
 ```
 
-The archive is another process, so the trace must cross the network. The caller writes the trace context into a header (the W3C `traceparent`), which the archive's middleware reads with `Extract`:
+The archive is another process, so the trace crosses the network: the caller writes the trace context into a header (the W3C `traceparent`), which the archive reads with `Extract`:
 
 ```go
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
@@ -237,13 +251,15 @@ span "GET /cases/:id/history" trace_id=d3720a9ba46a413bc3a035c4f9a9ace1 span_id=
 
 <BeG10Trace />
 
-A span attribute such as `case.id` is fine, since a span belongs to one request. The demo prints one line per span; a real service batches them to a collector.
+A span attribute such as `case.id` is fine: a span belongs to one request.
 
-> **Say it in an interview:** A trace is a tree of timed spans for one request; its context travels in a header so the next service's spans join it.
+**The core idea:** a trace is one request's timeline, split into timed steps.
+
+> **Say it in an interview:** A trace is a tree of timed spans; its context travels in a header so the next service joins it.
 
 ## 6. A health endpoint asks only about itself
 
-A health endpoint answers a machine: is this process alive? The first version calls nothing:
+The platform needs its own evidence: is this process alive, or should it be restarted? A **health endpoint** answers it. The first version calls nothing:
 
 ```go
 // livez answers one question, "is this process able to answer?". It calls no dependency.
@@ -261,7 +277,7 @@ func (h *CaseHandler) badHealthz(c *gin.Context) {
 }
 ```
 
-The trap is the second, which asks the archive. When the archive is slow every instance reports unhealthy at once, and whatever restarts or removes unhealthy instances takes them all. A slow dependency becomes a full outage that restarting cannot fix.
+The trap is the second, which asks the archive. When the archive is slow, every instance reports unhealthy at once and all are restarted: a slow dependency becomes a full outage that restarting cannot fix.
 
 <TerminalOutput command="curl -s -w ' -> %{http_code}\n' localhost:4332/livez, then the same for /bad/healthz" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="The process is fine in both cases; the second check took 500 ms to say otherwise.">
 ```text
@@ -272,13 +288,15 @@ The trap is the second, which asks the archive. When the archive is slow every i
 
 <BeG10Health />
 
-Dependency health still matters, as a metric and an alert, not as the answer that decides a restart. Whether an instance should receive traffic is a deployment question for a later post.
+Dependency health belongs in a metric and an alert.
 
-> **Say it in an interview:** A liveness check answers only whether this process is alive; checking dependencies turns their slowness into your outage.
+**The core idea:** a liveness check asks only about this process.
+
+> **Say it in an interview:** A liveness check asks only about this process; checking dependencies turns their slowness into your outage.
 
 ## 7. Alert on symptoms, then walk down the evidence
 
-Alert on what users feel: the share of responses that are errors, and the share of requests slower than a limit, over a few minutes. Do not page on causes such as CPU at 80%, which may hurt nobody. Here: 3 of 15 answers from `/cases/:id/history` were 504, and 3 of 15 took longer than 0.5 s (15 in `le="+Inf"` minus 12 in `le="0.5"`).
+An alert says when to look. Alert on what users feel: the share of error responses and the share of requests slower than a limit, over a few minutes, not causes such as CPU at 80%, which may hurt nobody. Here: 3 of 15 answers from `/cases/:id/history` were 504, and 3 of 15 took longer than 0.5 s (15 in `le="+Inf"` minus 12 in `le="0.5"`).
 
 Then walk down. Metrics say where: one route, a fifth of its answers. Logs say which request:
 
@@ -289,35 +307,34 @@ Then walk down. Metrics say where: one route, a fifth of its answers. Logs say w
 ```
 </TerminalOutput>
 
-The id leads to the trace from section 5: the time is in the archive call, which was still busy with `c-2`. The fix goes there, and the same two metrics confirm it.
+The id leads to the trace from section 5: the time is in the archive call, still busy with `c-2`. The fix goes there, and the same two metrics confirm it.
 
 <BeG10Walk />
 
-Observability costs too: Cloudflare's post-mortem notes "large amounts of CPU" going to its own debugging and observability systems. Keep per-request work small, so the tool that finds a fault does not become one.
+**The core idea:** alert on symptoms, then walk down from metrics to logs to a trace.
 
-> **Say it in an interview:** Alert on user-visible symptoms, then go from metrics (where) to logs (which request) to a trace (which step).
+> **Say it in an interview:** Alert on symptoms, then go from metrics (where) to logs (which request) to a trace (which step).
 
 ## Remember this
 
 1. Evidence beats guessing: logs for one request, metrics for the service, traces for where the time went.
 2. A log line is a record with the same fields every time, and never holds a secret.
-3. A request ID is made at the edge, kept in the context, put on every line and every call out, and returned.
-4. A counter goes up; a histogram keeps the shape of durations, which an average hides.
-5. Labels come from a small fixed set; an id in a label makes one series per value.
-6. A trace is a tree of spans; its context travels in a header so the next service joins it.
-7. A liveness check asks only about its own process, never its dependencies.
-8. Alert on symptoms users feel, then walk metrics, logs and a trace down to the cause.
+3. A request ID is made at the edge and put on every line and every call out.
+4. A histogram keeps the shape of durations, which an average hides; labels come from a small fixed set.
+5. A trace is a tree of spans; its context travels in a header.
+6. A liveness check asks only about its own process.
+7. Alert on symptoms, then walk metrics, logs and a trace down to the cause.
 
 ## Asked in interviews
 
-<InterviewQ q="Your service is slow for some users. What evidence do you reach for?">
-- Metrics first: which route, how many requests, the whole service or a slice.
-- Logs: which individual requests, with id and error.
-- A trace of one of them: which step took the time.
+<InterviewQ q="Users report errors on one route and you cannot reproduce them. What evidence do you reach for?">
+- Metrics: which route, what share of requests.
+- Logs: which requests, with id and error.
+- A trace of one: which step took the time.
 </InterviewQ>
 
-<InterviewQ q="How do you follow one request through several services?">
-- Create an ID at the edge, or accept the caller's, and keep it in the request's context.
+<InterviewQ q="One request crosses three services. How do you follow it?">
+- Make an ID at the edge, or accept the caller's, and keep it in the context.
 - Put it on every log line and in a header on every call out; pass trace context the same way.
 </InterviewQ>
 
@@ -327,7 +344,7 @@ Observability costs too: Cloudflare's post-mortem notes "large amounts of CPU" g
 </InterviewQ>
 
 <InterviewQ q="Why should a liveness check not call the database?">
-- A slow database makes every instance report unhealthy at once, so all are restarted or removed: an outage restarting cannot fix.
+- A slow database makes every instance report unhealthy at once: an outage restarting cannot fix.
 - Report dependency health as a metric and an alert.
 </InterviewQ>
 
@@ -340,27 +357,37 @@ Observability costs too: Cloudflare's post-mortem notes "large amounts of CPU" g
 
 <Vi>
 
-Một service mà bạn không nhìn vào trong được thì chỉ có thể debug bằng cách đoán. Sợi chỉ: **bạn debug một hệ thống bằng bằng chứng của nó**.
+Ta chạy một **case tracker**, service demo. `GET /cases/:id/history` hỏi một archive về quá khứ của một case. Archive trả lời trong khoảng 20 ms, trừ case `c-2` mất 700 ms, trong khi bên gọi chỉ chờ tối đa 500 ms. Mỗi bước thêm bằng chứng, cho tới khi nói được vì sao `c-2` lỗi.
+
+| Ý tưởng | Vấn đề nó giải quyết |
+|---|---|
+| **Bằng chứng** | Người dùng báo lỗi; nhìn gì thay vì đoán? |
+| **Log có cấu trúc** | Chuyện gì xảy ra với một request? |
+| **Request ID** | Các dòng của một request bị rải rác. |
+| **Metric** | Cả service có khỏe không? |
+| **Trace** | Bước nào chậm? |
+| **Liveness check** | Tiến trình còn sống không, mà không gây sập? |
+| **Alert theo triệu chứng** | Khi nào ta nhìn, và đi tới nguyên nhân thế nào? |
 
 ## 1. Bằng chứng giải quyết được điều đoán không giải quyết nổi
 
-Ngày 18/11/2025 mạng của Cloudflare trả lỗi suốt nhiều giờ. Bài post-mortem của họ viết rằng đội ngũ ban đầu "initially wrongly suspected" (nghi nhầm) một cuộc tấn công DDoS cực lớn; nguyên nhân là một file cấu hình phình gấp đôi và vượt giới hạn 200 feature, trong khi đang dùng khoảng 60. Bằng chứng phải có sẵn trước sự cố.
+Người dùng báo lỗi ở route history. Phản xạ đầu tiên là đoán, mà đoán thì chậm và hay sai. Ngày 18/11/2025 mạng của Cloudflare trả lỗi suốt nhiều giờ; bài post-mortem viết rằng đội ngũ ban đầu "initially wrongly suspected" (nghi nhầm) một cuộc tấn công DDoS cực lớn, nhưng nguyên nhân là một file cấu hình vượt giới hạn 200 feature (đang dùng khoảng 60). Bằng chứng phải có sẵn trước sự cố.
 
-Một service để lại ba loại, mỗi loại trả lời một câu hỏi khác:
+Một service để lại ba loại bằng chứng:
 
 - **Log:** chuyện gì đã xảy ra với một request này.
 - **Metric:** cả service đang chạy thế nào, dưới dạng con số.
-- **Trace:** một request tốn thời gian ở đâu, qua các lời gọi nó thực hiện.
+- **Trace:** một request tốn thời gian ở đâu.
 
 <BeG10Evidence />
 
-Demo mở rộng service `/cases`: `GET /cases/:id/history` hỏi một archive, qua HTTP, về quá khứ của một case. Archive trả lời trong khoảng 20 ms, trừ case `c-2` mất 700 ms, trong khi bên gọi chỉ chờ tối đa 500 ms. Phần còn lại của bài thu bằng chứng về lỗi đó.
+**Ý cốt lõi:** bạn debug một hệ thống bằng bằng chứng, không phải bằng đoán.
 
 > **Điểm cần nhớ khi phỏng vấn:** Logs say what happened to one request, metrics how the service is doing, traces where the time went.
 
 ## 2. Một dòng log là dữ liệu, không phải một câu văn
 
-`print` là văn xuôi cho người ngồi trước terminal. Dòng log là bản ghi có các trường, để máy lọc được. `log/slog` ghi mỗi dòng một object JSON: thời gian, mức, thông điệp và các cặp khóa-giá trị. Giữ tên trường giống nhau trên mọi dòng, và đừng bao giờ ghi bí mật, mật khẩu hay nguyên body của request.
+Bằng chứng đầu tiên là log. `print` là văn xuôi; máy không lọc được. `log/slog` ghi mỗi dòng một object JSON, gồm thời gian, mức, thông điệp và các cặp khóa-giá trị. Giữ tên trường giống nhau trên mọi dòng, và đừng bao giờ ghi bí mật hay nguyên body của request.
 
 Ghi kết quả đúng một lần, khi request kết thúc:
 
@@ -369,7 +396,7 @@ Ghi kết quả đúng một lần, khi request kết thúc:
 			"method", c.Request.Method, "route", route, "status", status, "duration_ms", elapsed.Milliseconds())
 ```
 
-Nó ghi template của route, không phải URL với id thật, nên các lời gọi tới một route được gom lại:
+Nó ghi template của route, không phải URL thật, nên các lời gọi tới một route được gom lại:
 
 <TerminalOutput command="go run ./p10_observability, then curl -H 'X-Request-ID: req-a1' localhost:4332/cases/c-1/history; the server's line for that route" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Một request, một dòng, trường nào cũng là khóa để lọc.">
 ```text
@@ -377,11 +404,13 @@ Nó ghi template của route, không phải URL với id thật, nên các lời
 ```
 </TerminalOutput>
 
-> **Điểm cần nhớ khi phỏng vấn:** A log line is a structured record with the same fields every time, so machines can filter it; never log a secret.
+**Ý cốt lõi:** dòng log là một bản ghi có các trường, không phải một câu văn.
+
+> **Điểm cần nhớ khi phỏng vấn:** A log line is a record with the same fields every time, so machines can filter it.
 
 ## 3. Một request ID trên mọi dòng
 
-Service bận rộn xen kẽ log của hàng trăm request, nên một request lỗi bị rải rác. Cách sửa là một **request ID**: tạo ở rìa, giữ trong context của request, gắn vào mọi dòng. Nếu bên gọi đã gửi sẵn một id, service giữ nguyên, nên một id đi qua được nhiều service. Service cũng trả id về trong header, để người dùng trích dẫn khi báo lỗi.
+Service bận rộn xen kẽ log của hàng trăm request, nên một request lỗi bị rải rác. **Request ID** sửa việc này: tạo ở rìa, giữ trong context của request, gắn vào mọi dòng. Id của bên gọi được giữ nguyên, nên một id đi qua được nhiều service.
 
 ```go
 		id := c.GetHeader("X-Request-ID")
@@ -393,7 +422,7 @@ Service bận rộn xen kẽ log của hàng trăm request, nên một request l
 		ctx := context.WithValue(c.Request.Context(), requestIDKey{}, id)
 ```
 
-Một handler nhỏ bọc quanh JSON handler đọc nó từ context, nên không hàm nào phải truyền logger đi:
+Một handler bọc nhỏ đọc nó từ context:
 
 ```go
 func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
@@ -407,7 +436,7 @@ func (h ctxHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 ```
 
-Quy tắc: log kèm context (`slog.InfoContext(ctx, …)`); không có thì dòng vẫn in nhưng không có id. Lời gọi tới archive chép id vào header:
+Log kèm context (`slog.InfoContext(ctx, …)`), nếu không dòng log không có id. Lời gọi tới archive chép id vào header:
 
 ```go
 	if rid := requestIDFrom(ctx); rid != "" {
@@ -424,11 +453,13 @@ Quy tắc: log kèm context (`slog.InfoContext(ctx, …)`); không có thì dòn
 
 <BeG10RequestId />
 
-> **Điểm cần nhớ khi phỏng vấn:** Give every request an ID at the edge, put it on every log line and every call out, so one request can be followed everywhere.
+**Ý cốt lõi:** một id tạo ở rìa buộc mọi dòng của một request lại với nhau.
+
+> **Điểm cần nhớ khi phỏng vấn:** Give every request an ID at the edge and put it on every log line and call out.
 
 ## 4. Metric: đếm, chia bucket và giữ label nhỏ
 
-Không ai đọc 10.000 dòng log để biết service có khỏe không. Một **metric** là một con số giữ dưới một cái tên và vài label; client Prometheus phục vụ chúng dạng text tại `/metrics` cho một scraper đọc. Counter chỉ tăng (số request đã xong); histogram xếp thời lượng vào các bucket.
+Không ai đọc 10.000 dòng để biết service có khỏe không. Một **metric** là một con số giữ dưới một cái tên và vài label; client Prometheus phục vụ chúng dạng text tại `/metrics` cho một scraper. Counter chỉ tăng (số request đã xong); histogram xếp thời lượng vào các bucket.
 
 ```go
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -446,8 +477,6 @@ Không ai đọc 10.000 dòng log để biết service có khỏe không. Một 
 		m.requests.WithLabelValues(c.Request.Method, route, fmt.Sprint(status)).Inc()
 		m.duration.WithLabelValues(c.Request.Method, route).Observe(elapsed.Seconds())
 ```
-
-Trong demo: mười hai lời gọi nhanh và ba lời gọi chạm giới hạn 500 ms.
 
 <TerminalOutput command="curl -s localhost:4332/metrics | grep '^http_requests_total'" label="Go 1.27.1 · Gin v1.12.0 · prometheus/client_golang v1.25.0" caption="Mỗi tổ hợp method, route và status là một series: 200 mười hai lần, 504 ba lần.">
 ```text
@@ -474,7 +503,7 @@ http_request_duration_seconds_count{method="GET",route="/cases/:id/history"} 15
 ```
 </TerminalOutput>
 
-Trung bình của mười lăm request này trông ổn; các bucket cho thấy ba cái chậm. Cái bẫy nằm ở label: mỗi tổ hợp khác nhau là một series riêng, nằm trong bộ nhớ và được scraper lưu. Hướng dẫn của Prometheus bảo đừng dùng label cho "user IDs, email addresses, or other unbounded sets of values". Id của case là giá trị như vậy:
+Mười hai lời gọi nhanh và ba lời gọi chậm: trung bình trông ổn, các bucket cho thấy ba cái đó. Cái bẫy là label: mỗi tổ hợp khác nhau là một series riêng, nằm trong bộ nhớ và được scraper lưu. Hướng dẫn của Prometheus bảo đừng dùng "user IDs, email addresses, or other unbounded sets of values". Id của case là giá trị như vậy:
 
 ```go
 	h.metrics.badLabel.WithLabelValues(c.Param("id")).Inc()
@@ -492,13 +521,15 @@ bad_requests_total{case_id="x5"} 1
 
 <BeG10Series />
 
-Giả sử có 20 route và 5 mã status: tối đa 100 series. Thêm một label có 100.000 người dùng thì counter có thể lên tới 10 triệu. Id thuộc về dòng log hoặc span.
+20 route và 5 status tạo tối đa 100 series; một label có 100.000 người dùng tạo hàng triệu. Id thuộc về dòng log hoặc span.
 
-> **Điểm cần nhớ khi phỏng vấn:** A counter counts events and a histogram keeps the shape of durations, which an average hides; labels must come from a small fixed set, because every value is a new series.
+**Ý cốt lõi:** metric là con số rẻ cho cả service, và label của nó phải ít.
+
+> **Điểm cần nhớ khi phỏng vấn:** A histogram keeps the shape of durations, which an average hides; labels must be few, because every value is a new series.
 
 ## 5. Trace: dòng thời gian của một request qua các lời gọi
 
-Metric cho biết một route chậm, log cho biết request nào; không cái nào cho thấy thời gian đi đâu bên trong. Một **trace** là cây các **span** mà một request tạo ra; span là một bước có tên, có thời gian, kèm attribute và một span cha. Middleware mở span đầu, service mở một span con quanh lời gọi archive:
+Metric cho biết một route chậm, log cho biết request nào; không cái nào cho thấy thời gian đi đâu. Một **trace** là cây các **span** mà một request tạo ra; span là một bước có tên, có thời gian và một span cha. Middleware mở span đầu, service mở một span con quanh lời gọi archive:
 
 ```go
 		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(c.Request.Header))
@@ -522,7 +553,7 @@ Metric cho biết một route chậm, log cho biết request nào; không cái n
 	}
 ```
 
-Archive là tiến trình khác, nên trace phải đi qua mạng. Bên gọi ghi trace context vào một header (`traceparent` của W3C), middleware của archive đọc nó bằng `Extract`:
+Archive là tiến trình khác, nên trace đi qua mạng: bên gọi ghi trace context vào một header (`traceparent` của W3C), archive đọc nó bằng `Extract`:
 
 ```go
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
@@ -548,13 +579,15 @@ span "GET /cases/:id/history" trace_id=d3720a9ba46a413bc3a035c4f9a9ace1 span_id=
 
 <BeG10Trace />
 
-Attribute của span như `case.id` thì ổn, vì span thuộc về một request. Demo in mỗi span một dòng; service thật gom span theo lô gửi tới một collector.
+Attribute của span như `case.id` thì ổn: span thuộc về một request.
 
-> **Điểm cần nhớ khi phỏng vấn:** A trace is a tree of timed spans for one request; its context travels in a header so the next service's spans join it.
+**Ý cốt lõi:** trace là dòng thời gian của một request, chia thành các bước có tính giờ.
+
+> **Điểm cần nhớ khi phỏng vấn:** A trace is a tree of timed spans; its context travels in a header so the next service joins it.
 
 ## 6. Health endpoint chỉ hỏi về chính nó
 
-Health endpoint trả lời cho máy: tiến trình này còn sống không? Bản đầu không gọi gì:
+Nền tảng cần bằng chứng riêng: tiến trình này còn sống, hay cần khởi động lại? **Health endpoint** trả lời việc đó. Bản đầu không gọi gì:
 
 ```go
 // livez answers one question, "is this process able to answer?". It calls no dependency.
@@ -572,7 +605,7 @@ func (h *CaseHandler) badHealthz(c *gin.Context) {
 }
 ```
 
-Cái bẫy là hàm thứ hai, hàm hỏi archive. Khi archive chậm, mọi instance báo không khỏe cùng lúc, và thứ gì khởi động lại hay gỡ instance không khỏe sẽ lấy đi tất cả. Dependency chậm thành sập toàn bộ mà khởi động lại không sửa được.
+Cái bẫy là hàm thứ hai, hàm hỏi archive. Khi archive chậm, mọi instance báo không khỏe cùng lúc và bị khởi động lại hết: dependency chậm thành sập toàn bộ mà khởi động lại không sửa được.
 
 <TerminalOutput command="curl -s -w ' -> %{http_code}\n' localhost:4332/livez, then the same for /bad/healthz" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64" caption="Tiến trình khỏe trong cả hai trường hợp; check thứ hai mất 500 ms để nói ngược lại.">
 ```text
@@ -583,13 +616,15 @@ Cái bẫy là hàm thứ hai, hàm hỏi archive. Khi archive chậm, mọi ins
 
 <BeG10Health />
 
-Sức khỏe dependency vẫn quan trọng, dưới dạng metric và alert, không phải câu trả lời quyết định việc khởi động lại. Instance có nên nhận traffic hay không là câu hỏi của khâu deploy, ở bài sau.
+Sức khỏe dependency thuộc về metric và alert.
 
-> **Điểm cần nhớ khi phỏng vấn:** A liveness check answers only whether this process is alive; checking dependencies turns their slowness into your outage.
+**Ý cốt lõi:** liveness check chỉ hỏi về tiến trình này.
+
+> **Điểm cần nhớ khi phỏng vấn:** A liveness check asks only about this process; checking dependencies turns their slowness into your outage.
 
 ## 7. Alert theo triệu chứng, rồi đi xuống theo bằng chứng
 
-Alert trên thứ người dùng cảm nhận: tỷ lệ response là lỗi, và tỷ lệ request chậm hơn một giới hạn, trong vài phút. Đừng báo động vì nguyên nhân như CPU 80%, có thể chẳng hại ai. Ở đây: 3 trong 15 câu trả lời của `/cases/:id/history` là 504, và 3 trong 15 request mất hơn 0,5 s (15 ở `le="+Inf"` trừ 12 ở `le="0.5"`).
+Alert cho biết khi nào nên nhìn. Alert trên thứ người dùng cảm nhận: tỷ lệ response lỗi và tỷ lệ request chậm hơn một giới hạn, trong vài phút, không phải nguyên nhân như CPU 80%, có thể chẳng hại ai. Ở đây: 3 trong 15 câu trả lời của `/cases/:id/history` là 504, và 3 trong 15 request mất hơn 0,5 s (15 ở `le="+Inf"` trừ 12 ở `le="0.5"`).
 
 Rồi đi xuống. Metric cho biết ở đâu: một route, một phần năm câu trả lời của nó. Log cho biết request nào:
 
@@ -600,35 +635,34 @@ Rồi đi xuống. Metric cho biết ở đâu: một route, một phần năm c
 ```
 </TerminalOutput>
 
-Id dẫn tới trace ở mục 5: thời gian nằm ở lời gọi archive, vẫn đang bận với `c-2`. Chỗ sửa ở đó, và chính hai metric trên xác nhận lại.
+Id dẫn tới trace ở mục 5: thời gian nằm ở lời gọi archive, vẫn bận với `c-2`. Chỗ sửa ở đó, và hai metric trên xác nhận lại.
 
 <BeG10Walk />
 
-Observability cũng tốn chi phí: post-mortem của Cloudflare ghi "large amounts of CPU" đổ vào chính các hệ thống debug và observability của họ. Giữ phần việc mỗi request nhỏ, để công cụ tìm lỗi không tự thành lỗi.
+**Ý cốt lõi:** alert theo triệu chứng, rồi đi xuống từ metric tới log tới trace.
 
-> **Điểm cần nhớ khi phỏng vấn:** Alert on user-visible symptoms, then go from metrics (where) to logs (which request) to a trace (which step).
+> **Điểm cần nhớ khi phỏng vấn:** Alert on symptoms, then go from metrics (where) to logs (which request) to a trace (which step).
 
 ## Cần nhớ
 
 1. Bằng chứng thắng đoán mò: log cho một request, metric cho cả service, trace cho chỗ thời gian đi đâu.
 2. Dòng log là bản ghi có các trường giống nhau mọi lần, và không bao giờ chứa bí mật.
-3. Request ID tạo ở rìa, giữ trong context, gắn vào mọi dòng và mọi lời gọi ra ngoài, rồi trả về.
-4. Counter chỉ tăng; histogram giữ hình dạng của thời lượng, thứ mà trung bình che đi.
-5. Label lấy từ tập nhỏ cố định; một id trong label tạo một series cho mỗi giá trị.
-6. Trace là cây các span; context của nó đi trong header để service kế tiếp nhập vào.
-7. Liveness check chỉ hỏi về tiến trình của chính nó, không hỏi dependency.
-8. Alert theo triệu chứng người dùng cảm nhận, rồi đi metric, log, trace xuống tới nguyên nhân.
+3. Request ID tạo ở rìa, gắn vào mọi dòng và mọi lời gọi ra ngoài.
+4. Histogram giữ hình dạng của thời lượng, thứ mà trung bình che đi; label lấy từ tập nhỏ cố định.
+5. Trace là cây các span; context của nó đi trong header.
+6. Liveness check chỉ hỏi về tiến trình của chính nó.
+7. Alert theo triệu chứng, rồi đi metric, log, trace xuống tới nguyên nhân.
 
 ## Câu hỏi phỏng vấn
 
-<InterviewQ label="Gợi ý trả lời" q="Service chậm với một số người dùng. Bạn tìm bằng chứng nào?">
-- Metric trước: route nào, bao nhiêu request, chậm cả service hay một lát cắt.
-- Log: những request cụ thể nào, kèm id và lỗi.
+<InterviewQ label="Gợi ý trả lời" q="Người dùng báo lỗi ở một route và bạn không tái hiện được. Bạn tìm bằng chứng nào?">
+- Metric: route nào, bao nhiêu phần trăm request.
+- Log: request nào, kèm id và lỗi.
 - Trace của một request: bước nào tốn thời gian.
 </InterviewQ>
 
-<InterviewQ label="Gợi ý trả lời" q="Làm sao theo dõi một request đi qua nhiều service?">
-- Tạo ID ở rìa, hoặc nhận ID của bên gọi, và giữ trong context của request.
+<InterviewQ label="Gợi ý trả lời" q="Một request đi qua ba service. Làm sao theo dõi nó?">
+- Tạo ID ở rìa, hoặc nhận ID của bên gọi, và giữ trong context.
 - Gắn vào mọi dòng log và gửi trong header ở mọi lời gọi ra ngoài; truyền trace context theo cách đó.
 </InterviewQ>
 
@@ -638,7 +672,7 @@ Observability cũng tốn chi phí: post-mortem của Cloudflare ghi "large amou
 </InterviewQ>
 
 <InterviewQ label="Gợi ý trả lời" q="Vì sao liveness check không nên gọi database?">
-- Database chậm khiến mọi instance báo không khỏe cùng lúc, nên tất cả bị khởi động lại hoặc gỡ: sự cố mà khởi động lại không sửa được.
+- Database chậm khiến mọi instance báo không khỏe cùng lúc: sự cố mà khởi động lại không sửa được.
 - Báo sức khỏe dependency bằng metric và alert.
 </InterviewQ>
 
