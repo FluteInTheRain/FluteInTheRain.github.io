@@ -3,6 +3,14 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-18 — Khuôn "bốn câu hỏi" cho mỗi khái niệm: series Backend (nhánh `feat/four-questions`)
+
+- **Đã làm:** mỗi mục đánh số của cả 12 bài `backend-go-*` giờ trả lời bốn câu hỏi theo thứ tự: `Why it exists` / `Vì sao có nó`, `What it solves` / `Nó giải quyết gì`, `How it works` / `Bên trong chạy thế nào`, `When to use it, when not` / `Khi nào dùng, khi nào không` (2 gạch đầu dòng: dùng khi / không dùng khi). Cuối mỗi mục có dòng `Left open →` / `Còn bỏ ngỏ →` nối sang "Vì sao có nó" của mục sau. Bỏ dòng "core idea". Bài mẫu `backend-go-caching-queues` do AI viết; 11 bài còn lại mỗi bài một agent Sonnet. Spec: `docs/superpowers/specs/2026-12-18-four-questions-design.md`. Sửa thêm một lỗi có từ trước: bản VI mục 2 bài database hiện nhầm hình `BeG06Gorm` thay vì `BeG06Stack`.
+- **Độ dài (EN+VI):** tăng còn 133–152% so với bản cũ (3.706–4.235 từ), Khang chấp nhận bài dài hơn.
+- **Cổng:** `codecheck` 12/12, `ladder` 12/12, `check:quiz-mix` 12/12, 300 neo quiz trỏ đúng, mọi khối code/output y nguyên so với trước, hình EN/VI khớp, 761 test, build sạch.
+- **Ai quyết:** Khang chọn khuôn bốn câu hỏi, câu thứ tư là "khi nào dùng / không dùng", cần nối các mục, chấp nhận bài dài hơn. Khang thử kiểu kể chuyện theo ngày trong tuần rồi bỏ vì khó hiểu hơn.
+- **Chưa chốt:** Khang chưa đọc 11 bài. Các câu "không dùng khi" là lời khuyên chung do agent viết, chưa đối chiếu nguồn. Còn Net, Go, Arch, DDIA (mỗi series một PR, chờ Khang duyệt Backend).
+
 ## 2026-12-18 — Backend with Go and Gin: viết lại 11 bài còn lại theo kiểu "bài toán lớn dần" (nhánh `feat/backend-go-simplify`)
 
 - **Đã làm:** 11 bài `backend-go-*` còn lại viết theo khuôn của bài mẫu `backend-go-layered-architecture` (spec `docs/superpowers/specs/2026-12-16-backend-go-simplify-design.md`): bảng "ý | vấn đề nó giải" ở đầu, mỗi mục một vấn đề + một khái niệm, dòng `The core idea`, bẫy dạng gạch đầu dòng, câu phỏng vấn. Thêm 9 hình mới (`BeG01Handler`, `BeG02Idem`, `BeG02Version`, `BeG03Bind`, `BeG03Echo`, `BeG06Gorm`, `BeG08Scopes`, `BeG09Down`, `BeG12Signal`). Quiz giữ 25 câu; chỉ sửa câu chữ/neo ở bài auth và concurrency.

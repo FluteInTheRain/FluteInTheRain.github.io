@@ -30,7 +30,7 @@ import Vi from '../../components/mdx/Vi.astro';
 
 <En>
 
-Our case tracker reads every case from a database that takes 200 ms. Each step fixes one problem and brings the next. The thread: **the fastest query is the one you do not make**.
+Our case tracker reads every case from a database that takes 200 ms. Each step fixes one problem and brings the next.
 
 | Idea | The problem it solves |
 |---|---|
@@ -44,7 +44,11 @@ Our case tracker reads every case from a database that takes 200 ms. Each step f
 
 ## 1. Cache-aside: look, fetch, remember
 
-`GET /cases/:id` reads the slow database, and a counter records every read. Most reads ask for the same few cases, so remember the answers. **Cache-aside** is the simplest way: look in the cache first, and on a miss read the database and store the answer. The cache is Redis, an in-memory store that runs as its own process, so every instance of the service shares it.
+**Why it exists.** `GET /cases/:id` reads the slow database, and most reads ask for the same few cases. Paying 200 ms again for an answer we already had is waste.
+
+**What it solves.** **Cache-aside** keeps a copy of recent answers in a fast store, so a repeated read skips the database.
+
+**How it works.** Look in the cache first; on a miss, read the database and store the answer. The cache is Redis, an in-memory store that runs as its own process, so every instance of the service shares it. A counter records every database read.
 
 <BeG09Aside />
 
@@ -80,13 +84,24 @@ $ curl -s localhost:4330/stats
 ```
 </TerminalOutput>
 
-**The core idea:** the database stays the truth; the cache is a copy that can be wrong.
+- The database stays the truth; the cache is a copy that can be wrong.
+
+**When to use it, when not.**
+
+- Use it when the same data is read far more often than it changes, and a slightly old answer is acceptable.
+- Skip it when every read must see the latest write (a balance before a payment), or when reads rarely repeat and the cache would mostly miss.
 
 > **Say it in an interview:** Look in the cache; on a miss read the source and store the answer.
 
+**Left open →** the copy does not know when the database changes.
+
 ## 2. A copy goes stale: TTL and invalidation
 
-A detective closes the case, and the cache still says open. Two tools limit the damage. A **TTL** (time to live) makes the cache forget an entry after a set time; the demo uses 30 seconds in the `Set` call above. **Invalidation** deletes the entry when the data changes, so the next read fetches the new value:
+**Why it exists.** Cache-aside made reads fast by keeping a copy, and a copy can lie: a detective closes the case, and the cache still says open.
+
+**What it solves.** A **TTL** (time to live) makes the cache forget an entry after a set time; **invalidation** deletes the entry when the data changes. Together they bound how long a copy stays wrong.
+
+**How it works.** The demo's TTL is 30 seconds, in the `Set` call above. The write path deletes the key, so the next read fetches the new value:
 
 ```go
 		if forget {
@@ -113,17 +128,24 @@ $ curl -s localhost:4330/cases/c-1
 
 <BeG09Stale />
 
-**The core idea:** a TTL bounds how wrong a copy gets; deleting on write makes it right sooner.
-
 - Every code path that writes the data must know about the cache. One forgotten path is the usual "cache bug".
+
+**When to use it, when not.**
+
+- Use a TTL on every entry as a safety net, and delete on write wherever users expect to see their own change at once.
+- Skip delete-on-write for data nobody edits in place, such as a list of countries; a long TTL is enough there.
 
 > **Say it in an interview:** A TTL bounds staleness; deleting on write freshens it sooner.
 
+**Left open →** every entry now expires, and on a hot key all readers hit that moment together.
+
 ## 3. Many misses at once: the stampede
 
-Entries expire, and that is the next problem. A hot case is read many times a second. When its entry expires, every request arriving before the first rebuild finishes misses together and hits the database: a **stampede**. Facebook measured it on memcache: peak database load was 17K queries per second without protection and 1.3K with leases, where one client may rebuild and the others wait and read the cache again.
+**Why it exists.** The TTL makes every entry expire on purpose. A hot case is read many times a second, and when its entry expires, every request arriving before the first rebuild finishes misses together and hits the database: a **stampede**. Facebook measured it on memcache: peak database load was 17K queries per second without protection and 1.3K with leases, where one client may rebuild and the others wait and read the cache again.
 
-Twenty requests for a cold case, started together, against the plain code:
+**What it solves.** Letting one request per key rebuild while the others wait for its result, so one expiry costs one database read.
+
+**How it works.** First the problem: twenty requests for a cold case, started together, against the plain code:
 
 <TerminalOutput command="seq 20 | xargs -P 20 -I{} curl -s -o /dev/null -D - localhost:4330/cases/c-2 | grep X-Cache | sort | uniq -c; then /stats" label="Go 1.27.1 · Gin v1.12.0 · Redis 7.4.6 · darwin/arm64" caption="All twenty missed and all twenty read the database.">
 ```text
@@ -132,7 +154,7 @@ Twenty requests for a cold case, started together, against the plain code:
 ```
 </TerminalOutput>
 
-The fix lets one request per key rebuild while the others wait for its result:
+Go's `singleflight` package does the waiting: calls with the same key share one run.
 
 ```go
 	v, err, _ := c.group.Do(id, func() (any, error) { return c.rebuild(ctx, id) })
@@ -147,15 +169,24 @@ The fix lets one request per key rebuild while the others wait for its result:
 
 <BeG09Herd />
 
-**The core idea:** when a hot key expires, let one request rebuild and the rest wait for it.
-
 - This merges calls inside one process; each instance still rebuilds once, which is usually fine.
+
+**When to use it, when not.**
+
+- Use it on hot keys whose rebuild is slow or costly.
+- Skip it when the same key is rarely requested at the same moment; the extra coordination buys nothing.
 
 > **Say it in an interview:** A stampede is many misses on one hot key; let one request rebuild.
 
+**Left open →** every read now leans on Redis, and Redis can die.
+
 ## 4. Redis is another process: fail fast
 
-The tracker now leans on Redis, so what if it is down? It is a second process, so a call can be slow or fail; post 7's rule applies: every call out gets a bound. When a cache fails, the service should get slower, not stop.
+**Why it exists.** Sections 1 to 3 put Redis in front of every read. Redis is a second process, so a call to it can be slow or fail, and if every request waits on a dead cache, the thing meant to speed the service up stops it.
+
+**What it solves.** **Fail fast**: short timeouts, no retries, and an unreadable cache counts as a miss. A dead cache costs speed, never availability.
+
+**How it works.** Post 7's rule applies: every call out gets a bound.
 
 ```go
 	// A cache that is down must fail fast: short timeouts and no retries, or every request pays for it.
@@ -168,7 +199,7 @@ The tracker now leans on Redis, so what if it is down? It is a second process, s
 	})
 ```
 
-An unreadable cache counts as a miss: `Get` logs it and reads the database. Here no Redis listens at the address:
+`Get` logs the error and reads the database. Here no Redis listens at the address:
 
 <BeG09Down />
 
@@ -181,13 +212,22 @@ $ curl -s -w ' -> %{http_code} in %{time_total}s\n' localhost:4330/cases/c-1
 ```
 </TerminalOutput>
 
-**The core idea:** a dead cache must cost the service speed, never availability.
+**When to use it, when not.**
+
+- Use it for a dependency whose answer exists elsewhere, like a cache in front of the database.
+- Skip it when the dependency holds the only copy: when Redis is the queue (section 5), a failure must surface as an error, not be skipped.
 
 > **Say it in an interview:** Short timeouts, and a cache failure counts as a miss.
 
+**Left open →** reads are fast and safe; the next feature is slow work the client should not wait for.
+
 ## 5. Work for later: a queue and a worker
 
-Reads are fast and safe. Next feature: tell the detective when a case needs attention. The email need not finish before the answer. The handler puts a **job** in a **queue** and answers 202; a **worker** takes jobs and does them. Post 7's channel did this in one process and lost jobs on a crash. A Redis list keeps them outside:
+**Why it exists.** With reads settled, the next feature writes: tell the detective when a case needs attention. Sending the email inside the request makes the client wait for the mail provider, and post 7's channel lost its jobs when the process crashed.
+
+**What it solves.** A **queue** holds **jobs** outside the process: the handler adds a job and answers 202, and a **worker** takes jobs and does them later.
+
+**How it works.** A Redis list is the queue:
 
 ```go
 func (q *Queue) Enqueue(ctx context.Context, job Job) error {
@@ -221,13 +261,22 @@ If the worker just popped a job and crashed, the job would be gone. So it moves 
 ```
 </TerminalOutput>
 
-**The core idea:** a queue lets the request answer now and the work happen later, outside the process.
+**When to use it, when not.**
+
+- Use it when the work can finish after the answer: emails, reports, calls to slow partners.
+- Skip it when the client needs the result in the response, or the work takes a few milliseconds; a queue is one more part to run and watch.
 
 > **Say it in an interview:** A queue answers now and works later; acknowledge only after the work.
 
+**Left open →** the worker calls a mail provider, and that call can fail.
+
 ## 6. A failed job: retry later, with backoff
 
-The mail provider times out. Retrying at once rarely helps, and thousands of jobs retrying together become a second stampede on a struggling dependency. **Backoff** doubles the wait after each failure, and **jitter** adds a random part so jobs that failed together do not return together:
+**Why it exists.** The worker from section 5 calls the mail provider, and the provider times out. Retrying at once rarely helps, and thousands of jobs retrying together become a second stampede on a struggling dependency.
+
+**What it solves.** **Backoff** doubles the wait after each failure, and **jitter** adds a random part so jobs that failed together do not return together.
+
+**How it works.** The wait for each attempt:
 
 ```go
 func (q *Queue) backoff(attempt int) time.Duration {
@@ -248,16 +297,21 @@ A job sent with `?fail=2` fails its first two attempts:
 ```
 </TerminalOutput>
 
-**The core idea:** retry with growing, jittered waits, and give up after a limit.
-
 - After four attempts a failing job goes to a dead list for a person (`/stats` shows `"dead":1` for `?fail=9`).
 - The demo's retry timer lives in memory, so a crash in the wait loses the job; a sorted set by due time is the durable version.
 
+**When to use it, when not.**
+
+- Use it for failures that may pass: a timeout, a 503, a dropped connection.
+- Skip the retry for failures that will repeat, such as a 400 or a bad address; send those to the dead list at once.
+
 > **Say it in an interview:** Retry with growing, jittered waits and a limit, then a dead list.
+
+**Left open →** a job that is retried or recovered after a crash can run after its work was already done.
 
 ## 7. At-least-once: the same job can arrive twice
 
-The worker takes, works, acknowledges. If it dies after the work and before the acknowledgement, the job is still in `processing`; at start the worker puts it back and it runs again. That is **at-least-once** delivery: nothing is lost, but a job can run twice. This run pauses before the acknowledgement (`-ack-delay 3s`) and sends a real `kill -9` inside the pause:
+**Why it exists.** Retries and crash recovery both run a job again. The worker takes, works, acknowledges; if it dies after the work and before the acknowledgement, the job is still in `processing`; at start the worker puts it back and it runs again. That is **at-least-once** delivery: nothing is lost, but a job can run twice. This run pauses before the acknowledgement (`-ack-delay 3s`) and sends a real `kill -9` inside the pause:
 
 <TerminalOutput command="go run ./p09_cache -ack-delay 3s; POST a notify job; /stats a second later; kill -9; start it again; then /outbox" label="Go 1.27.1 · Gin v1.12.0 · Redis 7.4.6 · darwin/arm64" caption="The first process delivered the message and died before acknowledging. The second recovered the job and delivered it again: the customer got two messages.">
 ```text
@@ -273,7 +327,9 @@ The worker takes, works, acknowledges. If it dies after the work and before the 
 
 <BeG09Redeliver />
 
-A queue cannot promise "exactly once" for an effect outside itself, so the consumer must be **idempotent** (post 2): running twice leaves the same result as once. The job id is the key, and checking it and doing the effect happen in one step:
+**What it solves.** A queue cannot promise "exactly once" for an effect outside itself, so the consumer must be **idempotent** (post 2): running twice leaves the same result as once, and a redelivery is harmless.
+
+**How it works.** The job id is the key, and checking it and doing the effect happen in one step:
 
 ```go
 var deliverOnce = redis.NewScript(`
@@ -293,9 +349,12 @@ return 0`)
 ```
 </TerminalOutput>
 
-**The core idea:** assume a job can run twice, and key its effect on the job id.
-
 - In a real system that step is a unique constraint in the database or the provider's own idempotency key.
+
+**When to use it, when not.**
+
+- Use it for every consumer whose effect is seen outside: a message, a payment, an inserted row.
+- Skip the dedupe key when the effect is idempotent by itself, such as setting a status to closed; doing it twice changes nothing.
 
 > **Say it in an interview:** Delivery is at least once, so make the consumer idempotent.
 
@@ -340,7 +399,7 @@ return 0`)
 
 <Vi>
 
-Case tracker của ta đọc mọi case từ một database mất 200 ms. Mỗi bước sửa một vấn đề và sinh ra vấn đề kế tiếp. Sợi chỉ: **truy vấn nhanh nhất là truy vấn bạn không phải gọi**.
+Case tracker của ta đọc mọi case từ một database mất 200 ms. Mỗi bước sửa một vấn đề và sinh ra vấn đề kế tiếp.
 
 | Ý tưởng | Vấn đề nó giải quyết |
 |---|---|
@@ -354,7 +413,11 @@ Case tracker của ta đọc mọi case từ một database mất 200 ms. Mỗi 
 
 ## 1. Cache-aside: nhìn, lấy, rồi nhớ
 
-`GET /cases/:id` đọc database chậm, và một bộ đếm ghi lại mỗi lần đọc. Phần lớn các lần đọc hỏi cùng vài case, nên hãy nhớ câu trả lời. **Cache-aside** là cách đơn giản nhất: nhìn trong cache trước, nếu miss thì đọc database rồi lưu câu trả lời. Cache là Redis, một kho trong bộ nhớ chạy như tiến trình riêng, nên mọi instance của service dùng chung nó.
+**Vì sao có nó.** `GET /cases/:id` đọc database chậm, và phần lớn các lần đọc hỏi cùng vài case. Trả lại 200 ms cho một câu trả lời đã có là lãng phí.
+
+**Nó giải quyết gì.** **Cache-aside** giữ bản sao các câu trả lời gần đây trong một kho nhanh, để lần đọc lặp lại bỏ qua database.
+
+**Bên trong chạy thế nào.** Nhìn trong cache trước; nếu miss thì đọc database rồi lưu câu trả lời. Cache là Redis, một kho trong bộ nhớ chạy như tiến trình riêng, nên mọi instance của service dùng chung nó. Một bộ đếm ghi lại mỗi lần đọc database.
 
 <BeG09Aside />
 
@@ -390,13 +453,24 @@ $ curl -s localhost:4330/stats
 ```
 </TerminalOutput>
 
-**Ý cốt lõi:** database vẫn là sự thật; cache là một bản sao có thể sai.
+- Database vẫn là sự thật; cache là một bản sao có thể sai.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi cùng một dữ liệu được đọc nhiều hơn hẳn số lần nó đổi, và câu trả lời hơi cũ vẫn chấp nhận được.
+- Không dùng khi mọi lần đọc phải thấy lần ghi mới nhất (số dư trước khi thanh toán), hoặc khi các lần đọc hiếm khi lặp lại và cache gần như toàn miss.
 
 > **Điểm cần nhớ khi phỏng vấn:** Look in the cache; on a miss read the source and store the answer.
 
+**Còn bỏ ngỏ →** bản sao không biết khi nào database đổi.
+
 ## 2. Bản sao sẽ cũ: TTL và invalidation
 
-Một thám tử đóng case, còn cache vẫn nói open. Hai công cụ giới hạn thiệt hại. **TTL** (time to live) bắt cache quên một entry sau một khoảng thời gian; demo dùng 30 giây trong lời gọi `Set` ở trên. **Invalidation** xóa entry khi dữ liệu đổi, để lần đọc sau lấy giá trị mới:
+**Vì sao có nó.** Cache-aside làm đọc nhanh nhờ giữ bản sao, và bản sao có thể sai: một thám tử đóng case, còn cache vẫn nói open.
+
+**Nó giải quyết gì.** **TTL** (time to live) bắt cache quên một entry sau một khoảng thời gian; **invalidation** xóa entry khi dữ liệu đổi. Cùng nhau chúng giới hạn bản sao sai trong bao lâu.
+
+**Bên trong chạy thế nào.** TTL của demo là 30 giây, trong lời gọi `Set` ở trên. Đường ghi xóa key, để lần đọc sau lấy giá trị mới:
 
 ```go
 		if forget {
@@ -423,17 +497,24 @@ $ curl -s localhost:4330/cases/c-1
 
 <BeG09Stale />
 
-**Ý cốt lõi:** TTL giới hạn một bản sao sai tới đâu; xóa khi ghi làm nó đúng sớm hơn.
-
 - Mọi đường ghi dữ liệu đều phải biết tới cache. Một đường bị quên là "bug cache" thường gặp.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng TTL cho mọi entry làm lưới an toàn, và xóa khi ghi ở chỗ người dùng mong thấy ngay thay đổi của chính họ.
+- Không cần xóa khi ghi với dữ liệu không ai sửa tại chỗ, như danh sách quốc gia; một TTL dài là đủ.
 
 > **Điểm cần nhớ khi phỏng vấn:** A TTL bounds staleness; deleting on write freshens it sooner.
 
+**Còn bỏ ngỏ →** giờ entry nào cũng hết hạn, và với key nóng thì mọi người đọc cùng chạm đúng khoảnh khắc đó.
+
 ## 3. Nhiều miss cùng lúc: stampede
 
-Entry sẽ hết hạn, và đó là vấn đề kế tiếp. Một case nóng được đọc nhiều lần mỗi giây. Khi entry của nó hết hạn, mọi request đến trước khi lần dựng lại đầu tiên xong đều miss cùng lúc và đổ xuống database: một **stampede**. Facebook đã đo nó trên memcache: đỉnh tải database là 17K query mỗi giây khi không bảo vệ và 1,3K khi dùng lease, nơi một client được dựng lại còn các client khác chờ rồi đọc lại cache.
+**Vì sao có nó.** TTL cố ý làm mọi entry hết hạn. Một case nóng được đọc nhiều lần mỗi giây. Khi entry của nó hết hạn, mọi request đến trước khi lần dựng lại đầu tiên xong đều miss cùng lúc và đổ xuống database: một **stampede**. Facebook đã đo nó trên memcache: đỉnh tải database là 17K query mỗi giây khi không bảo vệ và 1,3K khi dùng lease, nơi một client được dựng lại còn các client khác chờ rồi đọc lại cache.
 
-Hai mươi request cho một case lạnh, bắt đầu cùng lúc, với code thường:
+**Nó giải quyết gì.** Cho một request mỗi key dựng lại trong khi các request khác chờ kết quả của nó, nên một lần hết hạn chỉ tốn một lần đọc database.
+
+**Bên trong chạy thế nào.** Trước hết là vấn đề: hai mươi request cho một case lạnh, bắt đầu cùng lúc, với code thường:
 
 <TerminalOutput command="seq 20 | xargs -P 20 -I{} curl -s -o /dev/null -D - localhost:4330/cases/c-2 | grep X-Cache | sort | uniq -c; then /stats" label="Go 1.27.1 · Gin v1.12.0 · Redis 7.4.6 · darwin/arm64" caption="Cả hai mươi đều miss và cả hai mươi đều đọc database.">
 ```text
@@ -442,7 +523,7 @@ Hai mươi request cho một case lạnh, bắt đầu cùng lúc, với code th
 ```
 </TerminalOutput>
 
-Cách sửa cho một request mỗi key dựng lại, các request khác chờ kết quả của nó:
+Package `singleflight` của Go lo việc chờ: các lời gọi cùng key dùng chung một lần chạy.
 
 ```go
 	v, err, _ := c.group.Do(id, func() (any, error) { return c.rebuild(ctx, id) })
@@ -457,15 +538,24 @@ Cách sửa cho một request mỗi key dựng lại, các request khác chờ k
 
 <BeG09Herd />
 
-**Ý cốt lõi:** khi một key nóng hết hạn, cho một request dựng lại và các request còn lại chờ nó.
-
 - Cách này gộp các lời gọi trong một tiến trình; mỗi instance vẫn dựng lại một lần, thường chấp nhận được.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng cho key nóng có lần dựng lại chậm hoặc tốn kém.
+- Không dùng khi cùng một key hiếm khi được hỏi cùng một lúc; phần phối hợp thêm vào chẳng mua được gì.
 
 > **Điểm cần nhớ khi phỏng vấn:** A stampede is many misses on one hot key; let one request rebuild.
 
+**Còn bỏ ngỏ →** mọi lần đọc giờ dựa vào Redis, và Redis có thể chết.
+
 ## 4. Redis là một tiến trình khác: hỏng thì thất bại nhanh
 
-Tracker giờ dựa vào Redis, vậy nếu nó chết thì sao? Nó là tiến trình thứ hai, nên một lời gọi có thể chậm hoặc lỗi; quy tắc của bài 7 áp dụng: mọi lời gọi ra ngoài đều có giới hạn. Khi cache hỏng, service phải chậm đi chứ không dừng.
+**Vì sao có nó.** Mục 1 đến 3 đặt Redis trước mọi lần đọc. Redis là một tiến trình thứ hai, nên lời gọi tới nó có thể chậm hoặc lỗi, và nếu mọi request chờ một cache đã chết, thứ sinh ra để làm service nhanh hơn lại làm nó dừng.
+
+**Nó giải quyết gì.** **Fail fast**: timeout ngắn, không retry, và cache không đọc được thì coi như miss. Cache chết chỉ làm service chậm, không làm nó ngừng phục vụ.
+
+**Bên trong chạy thế nào.** Quy tắc của bài 7 áp dụng: mọi lời gọi ra ngoài đều có giới hạn.
 
 ```go
 	// A cache that is down must fail fast: short timeouts and no retries, or every request pays for it.
@@ -478,7 +568,7 @@ Tracker giờ dựa vào Redis, vậy nếu nó chết thì sao? Nó là tiến 
 	})
 ```
 
-Cache không đọc được thì coi như miss: `Get` ghi log rồi đọc database. Ở đây không có Redis nào lắng nghe tại địa chỉ:
+`Get` ghi log lỗi rồi đọc database. Ở đây không có Redis nào lắng nghe tại địa chỉ:
 
 <BeG09Down />
 
@@ -491,13 +581,22 @@ $ curl -s -w ' -> %{http_code} in %{time_total}s\n' localhost:4330/cases/c-1
 ```
 </TerminalOutput>
 
-**Ý cốt lõi:** một cache chết chỉ được làm service chậm, không được làm nó ngừng phục vụ.
+**Khi nào dùng, khi nào không.**
+
+- Dùng cho dependency mà câu trả lời còn ở nơi khác, như cache đứng trước database.
+- Không dùng khi dependency giữ bản duy nhất: khi Redis là queue (mục 5), lỗi phải hiện ra thành lỗi, không được bỏ qua.
 
 > **Điểm cần nhớ khi phỏng vấn:** Short timeouts, and a cache failure counts as a miss.
 
+**Còn bỏ ngỏ →** đọc đã nhanh và an toàn; tính năng kế tiếp là việc chậm mà client không nên phải chờ.
+
 ## 5. Việc để sau: queue và worker
 
-Đọc đã nhanh và an toàn. Tính năng kế tiếp: báo cho thám tử khi một case cần chú ý. Email không cần xong trước khi trả lời. Handler đặt một **job** vào **queue** rồi trả 202; một **worker** lấy job ra làm. Channel ở bài 7 làm việc này trong một tiến trình và mất job khi crash. Một list của Redis giữ chúng bên ngoài:
+**Vì sao có nó.** Phần đọc đã ổn, tính năng kế tiếp là ghi: báo cho thám tử khi một case cần chú ý. Gửi email ngay trong request bắt client chờ nhà cung cấp mail, còn channel ở bài 7 mất job khi tiến trình crash.
+
+**Nó giải quyết gì.** **Queue** giữ các **job** bên ngoài tiến trình: handler thêm một job rồi trả 202, và một **worker** lấy job ra làm sau.
+
+**Bên trong chạy thế nào.** Một list của Redis là queue:
 
 ```go
 func (q *Queue) Enqueue(ctx context.Context, job Job) error {
@@ -531,13 +630,22 @@ Nếu worker chỉ pop một job rồi crash thì job mất. Nên nó chuyển j
 ```
 </TerminalOutput>
 
-**Ý cốt lõi:** queue để request trả lời ngay và việc xảy ra sau, bên ngoài tiến trình.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi việc có thể xong sau câu trả lời: email, báo cáo, gọi đối tác chậm.
+- Không dùng khi client cần kết quả ngay trong response, hoặc việc chỉ mất vài mili giây; queue là thêm một bộ phận phải chạy và theo dõi.
 
 > **Điểm cần nhớ khi phỏng vấn:** A queue answers now and works later; acknowledge only after the work.
 
+**Còn bỏ ngỏ →** worker gọi nhà cung cấp mail, và lời gọi đó có thể lỗi.
+
 ## 6. Job thất bại: retry sau, có backoff
 
-Nhà cung cấp mail bị timeout. Thử lại ngay hiếm khi giúp ích, và hàng nghìn job thử lại cùng lúc thành một stampede thứ hai đè lên một dependency đang yếu. **Backoff** nhân đôi thời gian chờ sau mỗi lần thất bại, còn **jitter** thêm một phần ngẫu nhiên để các job cùng thất bại không quay lại cùng lúc:
+**Vì sao có nó.** Worker ở mục 5 gọi nhà cung cấp mail, và nhà cung cấp bị timeout. Thử lại ngay hiếm khi giúp ích, và hàng nghìn job thử lại cùng lúc thành một stampede thứ hai đè lên một dependency đang yếu.
+
+**Nó giải quyết gì.** **Backoff** nhân đôi thời gian chờ sau mỗi lần thất bại, còn **jitter** thêm một phần ngẫu nhiên để các job cùng thất bại không quay lại cùng lúc.
+
+**Bên trong chạy thế nào.** Thời gian chờ cho mỗi lần thử:
 
 ```go
 func (q *Queue) backoff(attempt int) time.Duration {
@@ -558,16 +666,21 @@ Một job gửi với `?fail=2` thất bại hai lần đầu:
 ```
 </TerminalOutput>
 
-**Ý cốt lõi:** retry với thời gian chờ tăng dần có jitter, và bỏ cuộc sau một giới hạn.
-
 - Sau bốn lần thử, job thất bại vào dead list cho người xem (`/stats` hiện `"dead":1` với `?fail=9`).
 - Bộ hẹn giờ retry trong demo nằm trong bộ nhớ, nên crash lúc chờ làm mất job; sorted set theo thời điểm đến hạn là bản bền vững.
 
+**Khi nào dùng, khi nào không.**
+
+- Dùng cho lỗi có thể tự qua: timeout, 503, kết nối bị rớt.
+- Không retry lỗi sẽ lặp lại, như 400 hay địa chỉ sai; đưa chúng vào dead list ngay.
+
 > **Điểm cần nhớ khi phỏng vấn:** Retry with growing, jittered waits and a limit, then a dead list.
+
+**Còn bỏ ngỏ →** một job được retry hoặc khôi phục sau crash có thể chạy lại khi việc của nó đã xong.
 
 ## 7. At-least-once: cùng một job có thể đến hai lần
 
-Worker lấy, làm, acknowledge. Nếu nó chết sau khi làm và trước khi acknowledge, job vẫn nằm trong `processing`; khi khởi động worker đặt nó lại và nó chạy lần nữa. Đó là giao **at-least-once**: không mất gì, nhưng một job có thể chạy hai lần. Lần chạy này dừng trước khi acknowledge (`-ack-delay 3s`) và gửi một lệnh `kill -9` thật trong khoảng dừng:
+**Vì sao có nó.** Retry và khôi phục sau crash đều chạy lại một job. Worker lấy, làm, acknowledge; nếu nó chết sau khi làm và trước khi acknowledge, job vẫn nằm trong `processing`; khi khởi động worker đặt nó lại và nó chạy lần nữa. Đó là giao **at-least-once**: không mất gì, nhưng một job có thể chạy hai lần. Lần chạy này dừng trước khi acknowledge (`-ack-delay 3s`) và gửi một lệnh `kill -9` thật trong khoảng dừng:
 
 <TerminalOutput command="go run ./p09_cache -ack-delay 3s; POST a notify job; /stats a second later; kill -9; start it again; then /outbox" label="Go 1.27.1 · Gin v1.12.0 · Redis 7.4.6 · darwin/arm64" caption="Tiến trình đầu gửi tin nhắn rồi chết trước khi acknowledge. Tiến trình thứ hai khôi phục job và gửi lại: khách nhận hai tin nhắn.">
 ```text
@@ -583,7 +696,9 @@ Worker lấy, làm, acknowledge. Nếu nó chết sau khi làm và trước khi 
 
 <BeG09Redeliver />
 
-Queue không hứa được "đúng một lần" cho một tác động bên ngoài nó, nên consumer phải **idempotent** (bài 2): chạy hai lần cho cùng kết quả như một lần. Job id là khóa, và việc kiểm tra nó cùng việc thực hiện tác động diễn ra trong một bước:
+**Nó giải quyết gì.** Queue không hứa được "đúng một lần" cho một tác động bên ngoài nó, nên consumer phải **idempotent** (bài 2): chạy hai lần cho cùng kết quả như một lần, và lần giao lại trở nên vô hại.
+
+**Bên trong chạy thế nào.** Job id là khóa, và việc kiểm tra nó cùng việc thực hiện tác động diễn ra trong một bước:
 
 ```go
 var deliverOnce = redis.NewScript(`
@@ -603,9 +718,12 @@ return 0`)
 ```
 </TerminalOutput>
 
-**Ý cốt lõi:** cứ giả định một job có thể chạy hai lần, và gắn tác động của nó với job id.
-
 - Trong hệ thống thật, bước đó là ràng buộc unique trong database hoặc idempotency key của chính nhà cung cấp.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng cho mọi consumer có tác động nhìn thấy bên ngoài: một tin nhắn, một khoản thanh toán, một dòng được chèn.
+- Không cần khóa chống trùng khi tác động tự nó đã idempotent, như đặt trạng thái thành closed; làm hai lần chẳng đổi gì.
 
 > **Điểm cần nhớ khi phỏng vấn:** Delivery is at least once, so make the consumer idempotent.
 
