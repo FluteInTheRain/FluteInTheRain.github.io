@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-18 — UI/UX: viết lại series thành "chương bậc thang", bản thử bài `spacing-is-a-system` (nhánh `feat/uiux-ladder`)
+
+- **Đã làm:** spec `docs/superpowers/specs/2026-12-18-uiux-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-18-uiux-ladder-pilot.md`. Script `scripts/uiux/ladder.ts` (+ test) kiểm bài trước không dùng thuật ngữ bài sau. Bài 3 viết lại: một trang đặt lịch phòng khám sửa dần qua 6 mục, mỗi mục kết bằng `Say it in an interview`, cuối bài `Remember this` + 5 `<InterviewQ>`; bỏ khung "dev dùng AI", "Key takeaways", "Review questions"; 2.750 chữ EN+VI (cũ 4.836). Quiz 40 → 25 câu (10 hỏi thẳng + 15 tình huống, 3 hình mới `Uxq03MealCart/AdminPage/PhoneLanding`), domain `human` → `interview`, `QUIZ_APPLIED` = 3.
+- **Kiểm tra:** ladder `--strict` sạch, `node --test` 768/768, `check:quiz-mix` on target, build sạch. Chưa chụp ảnh sáng/tối/360px.
+- **Ai quyết:** Khang chọn mục tiêu (trả lời phỏng vấn + đánh giá UI khi đi làm), cách A (giữ 9 bài, viết lại từng bài), 4 câu hỏi tư duy (vì sao có, giải quyết gì, chạy thế nào, khi nào không dùng) viết thành văn ngắn liền mạch, không in nhãn. AI quyết: khoảng chữ theo series Mạng, domain `interview`.
+- **Chưa chốt:** Khang duyệt bài thử rồi mới làm 8 bài còn lại (plan riêng). `ladder --all` hiện báo bài 1 có 5 chỗ dùng thuật ngữ bài sau.
+
 ## 2026-12-18 — Backend with Go and Gin: viết lại 11 bài còn lại theo kiểu "bài toán lớn dần" (nhánh `feat/backend-go-simplify`)
 
 - **Đã làm:** 11 bài `backend-go-*` còn lại viết theo khuôn của bài mẫu `backend-go-layered-architecture` (spec `docs/superpowers/specs/2026-12-16-backend-go-simplify-design.md`): bảng "ý | vấn đề nó giải" ở đầu, mỗi mục một vấn đề + một khái niệm, dòng `The core idea`, bẫy dạng gạch đầu dòng, câu phỏng vấn. Thêm 9 hình mới (`BeG01Handler`, `BeG02Idem`, `BeG02Version`, `BeG03Bind`, `BeG03Echo`, `BeG06Gorm`, `BeG08Scopes`, `BeG09Down`, `BeG12Signal`). Quiz giữ 25 câu; chỉ sửa câu chữ/neo ở bài auth và concurrency.
