@@ -2326,6 +2326,261 @@ const net: Series = {
   ],
 };
 
+const DS = {
+  arrays: 'dsa-arrays-sets-binary-search',
+  bigO: 'dsa-big-o',
+  sorts: 'dsa-simple-sorts',
+  hash: 'dsa-hash-tables',
+  stacks: 'dsa-stacks-queues',
+  recursion: 'dsa-recursion',
+  dp: 'dsa-dynamic-programming',
+  quick: 'dsa-quicksort-quickselect',
+  linked: 'dsa-linked-lists',
+  bst: 'dsa-binary-search-trees',
+  heaps: 'dsa-heaps',
+  tries: 'dsa-tries',
+  graphs: 'dsa-graphs',
+  space: 'dsa-space-and-optimization',
+};
+
+const dsa: Series = {
+  id: 'dsa',
+  title: {
+    en: 'Data structures and algorithms, the common-sense way',
+    vi: 'Cấu trúc dữ liệu và giải thuật, hiểu bằng lẽ thường',
+  },
+  kicker: { en: 'A 14-part series', vi: 'Series 14 bài' },
+  tagline: {
+    en: 'A short reference to learn the system by heart: count the steps, then pick the structure that saves them.',
+    vi: 'Bản tham khảo ngắn để thuộc cả hệ thống: đếm số bước, rồi chọn cấu trúc giúp bớt bước.',
+  },
+  pitch: [
+    {
+      en: 'Every structure here exists because a simpler one costs too many steps for some job. Each post asks four questions per idea: why it exists, what it solves, how it works, and when to use it or not.',
+      vi: 'Mỗi cấu trúc ở đây ra đời vì một cấu trúc đơn giản hơn tốn quá nhiều bước cho một việc nào đó. Mỗi bài hỏi bốn câu cho từng ý: vì sao có nó, nó giải quyết gì, bên trong chạy thế nào, khi nào dùng và khi nào không.',
+    },
+    {
+      en: 'Posts stand on the ones before them: no idea is used before it is taught. Code is short Python you can run, and step counts come from real runs.',
+      vi: 'Bài sau đứng trên bài trước: không dùng ý nào trước khi dạy. Code là Python ngắn chạy được, số bước lấy từ lần chạy thật.',
+    },
+  ],
+  credit: {
+    en: 'Built on "A Common-Sense Guide to Data Structures and Algorithms" (2nd ed.) by Jay Wengrow. Read the book to go deeper.',
+    vi: 'Dựa trên sách "A Common-Sense Guide to Data Structures and Algorithms" (bản 2) của Jay Wengrow. Muốn đi sâu thì đọc sách.',
+  },
+  cover: {
+    title: { lead: 'Data ', accent: 'Structures', rest: ' & Algorithms' },
+    tagline: 'Count the steps, pick the structure',
+    hue: 150,
+    image: coverData,
+    alt: 'An IDE hard drive with its cover removed, showing the silver platter, the actuator arm and the read/write head.',
+    position: '55% 50%',
+    credit: {
+      title: 'Open hard-drive',
+      author: 'Zzubnik',
+      url: 'https://commons.wikimedia.org/wiki/File:Open_hard-drive.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'State the Big O of reading, searching, inserting and deleting in every structure, and say why.',
+      vi: 'Nói được Big O của đọc, tìm, chèn, xóa trên từng cấu trúc, kèm lý do.',
+    },
+    {
+      en: 'Pick between arrays, hash tables, linked lists, trees, heaps, tries and graphs from the operations a job needs.',
+      vi: 'Chọn giữa mảng, hash table, linked list, cây, heap, trie và đồ thị dựa trên thao tác mà việc cần.',
+    },
+    {
+      en: 'Write and trace recursion, memoization, quicksort, BFS, DFS and Dijkstra in Python.',
+      vi: 'Viết và lần theo đệ quy, memoization, quicksort, BFS, DFS và Dijkstra bằng Python.',
+    },
+  ],
+  acts: [
+    {
+      id: 'measure',
+      label: { en: '1. Counting steps', vi: '1. Đếm số bước' },
+      blurb: {
+        en: 'Arrays, sets, binary search, Big O and the first sorts.',
+        vi: 'Mảng, set, tìm nhị phân, Big O và các thuật toán sắp xếp đầu tiên.',
+      },
+    },
+    {
+      id: 'tools',
+      label: { en: '2. Fast lookups & recursion', vi: '2. Tra nhanh & đệ quy' },
+      blurb: {
+        en: 'Hash tables, stacks and queues, recursion, dynamic programming and quicksort.',
+        vi: 'Hash table, stack và queue, đệ quy, quy hoạch động và quicksort.',
+      },
+    },
+    {
+      id: 'nodes',
+      label: { en: '3. Node-based structures', vi: '3. Cấu trúc dựa trên node' },
+      blurb: {
+        en: 'Linked lists, binary search trees, heaps, tries and graphs.',
+        vi: 'Linked list, cây nhị phân tìm kiếm, heap, trie và đồ thị.',
+      },
+    },
+    {
+      id: 'wrap',
+      label: { en: '4. Space & optimizing', vi: '4. Bộ nhớ & tối ưu' },
+      blurb: {
+        en: 'Space complexity, trade-offs and a cheat sheet for the whole series.',
+        vi: 'Độ phức tạp bộ nhớ, các đánh đổi và bảng tra cho cả series.',
+      },
+    },
+  ],
+  parts: [
+    {
+      slug: DS.arrays,
+      topic: { en: 'Arrays, sets & binary search', vi: 'Mảng, set & tìm nhị phân' },
+      hook: {
+        en: 'Measure speed in steps, not seconds; see why ordered arrays make binary search possible.',
+        vi: 'Đo tốc độ bằng số bước, không bằng giây; thấy vì sao mảng có thứ tự cho phép tìm nhị phân.',
+      },
+      act: 'measure',
+      builds: [],
+    },
+    {
+      slug: DS.bigO,
+      topic: { en: 'Big O', vi: 'Big O' },
+      hook: {
+        en: 'Describe how steps grow with N, drop constants, and read the worst case.',
+        vi: 'Mô tả số bước tăng theo N ra sao, bỏ hằng số, đọc trường hợp xấu nhất.',
+      },
+      act: 'measure',
+      builds: [DS.arrays],
+    },
+    {
+      slug: DS.sorts,
+      topic: { en: 'Simple sorts', vi: 'Sắp xếp đơn giản' },
+      hook: {
+        en: 'Bubble, selection and insertion sort: same O(N²), different real costs.',
+        vi: 'Bubble, selection và insertion sort: cùng O(N²) nhưng chi phí thật khác nhau.',
+      },
+      act: 'measure',
+      builds: [DS.bigO],
+    },
+    {
+      slug: DS.hash,
+      topic: { en: 'Hash tables', vi: 'Hash table' },
+      hook: {
+        en: 'Turn a key into a slot for O(1) lookups, and what collisions cost.',
+        vi: 'Biến khóa thành vị trí để tra O(1), và va chạm tốn gì.',
+      },
+      act: 'tools',
+      builds: [DS.bigO],
+    },
+    {
+      slug: DS.stacks,
+      topic: { en: 'Stacks & queues', vi: 'Stack & queue' },
+      hook: {
+        en: 'Constrained structures that make order-sensitive jobs simple.',
+        vi: 'Cấu trúc có giới hạn giúp việc phụ thuộc thứ tự trở nên đơn giản.',
+      },
+      act: 'tools',
+      builds: [DS.arrays],
+    },
+    {
+      slug: DS.recursion,
+      topic: { en: 'Recursion', vi: 'Đệ quy' },
+      hook: {
+        en: 'Base case, call stack, and thinking top-down instead of step by step.',
+        vi: 'Trường hợp cơ sở, call stack, và nghĩ từ trên xuống thay vì từng bước.',
+      },
+      act: 'tools',
+      builds: [DS.stacks],
+    },
+    {
+      slug: DS.dp,
+      topic: { en: 'Dynamic programming', vi: 'Quy hoạch động' },
+      hook: {
+        en: 'Stop repeating recursive calls with memoization or a bottom-up loop.',
+        vi: 'Ngừng gọi đệ quy lặp lại bằng memoization hoặc vòng lặp từ dưới lên.',
+      },
+      act: 'tools',
+      builds: [DS.recursion],
+    },
+    {
+      slug: DS.quick,
+      topic: { en: 'Quicksort & quickselect', vi: 'Quicksort & quickselect' },
+      hook: {
+        en: 'Partition around a pivot to sort in O(N log N) on average.',
+        vi: 'Phân hoạch quanh pivot để sắp xếp O(N log N) trung bình.',
+      },
+      act: 'tools',
+      builds: [DS.recursion, DS.sorts],
+    },
+    {
+      slug: DS.linked,
+      topic: { en: 'Linked lists', vi: 'Linked list' },
+      hook: {
+        en: 'Nodes scattered in memory: cheap inserts at the front, slow reads.',
+        vi: 'Node nằm rải rác trong bộ nhớ: chèn đầu rẻ, đọc chậm.',
+      },
+      act: 'nodes',
+      builds: [DS.stacks],
+    },
+    {
+      slug: DS.bst,
+      topic: { en: 'Binary search trees', vi: 'Cây nhị phân tìm kiếm' },
+      hook: {
+        en: 'Keep data ordered with O(log N) search, insert and delete.',
+        vi: 'Giữ dữ liệu có thứ tự mà vẫn tìm, chèn, xóa O(log N).',
+      },
+      act: 'nodes',
+      builds: [DS.linked, DS.recursion],
+    },
+    {
+      slug: DS.heaps,
+      topic: { en: 'Heaps & priority queues', vi: 'Heap & hàng đợi ưu tiên' },
+      hook: {
+        en: 'Always reach the top item fast, stored as an array.',
+        vi: 'Luôn lấy nhanh phần tử ưu tiên nhất, lưu bằng mảng.',
+      },
+      act: 'nodes',
+      builds: [DS.bst],
+    },
+    {
+      slug: DS.tries,
+      topic: { en: 'Tries', vi: 'Trie' },
+      hook: {
+        en: 'Store words letter by letter for fast prefix search and autocomplete.',
+        vi: 'Lưu từ theo từng chữ cái để tìm theo tiền tố và gợi ý tự động.',
+      },
+      act: 'nodes',
+      builds: [DS.hash, DS.recursion],
+    },
+    {
+      slug: DS.graphs,
+      topic: { en: 'Graphs', vi: 'Đồ thị' },
+      hook: {
+        en: 'Vertices and edges; BFS, DFS and Dijkstra for shortest paths.',
+        vi: 'Đỉnh và cạnh; BFS, DFS và Dijkstra cho đường đi ngắn nhất.',
+      },
+      act: 'nodes',
+      builds: [DS.stacks, DS.recursion, DS.hash],
+    },
+    {
+      slug: DS.space,
+      topic: { en: 'Space & optimizing', vi: 'Bộ nhớ & tối ưu' },
+      hook: {
+        en: 'Count memory like steps, trade space for time, and the series cheat sheet.',
+        vi: 'Đếm bộ nhớ như đếm bước, đổi bộ nhớ lấy thời gian, và bảng tra cả series.',
+      },
+      act: 'wrap',
+      builds: [DS.graphs, DS.dp],
+    },
+  ],
+  paths: [
+    {
+      id: 'full',
+      label: { en: 'Read it all', vi: 'Đọc hết series' },
+      order: Object.values(DS),
+    },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -2335,6 +2590,7 @@ export const SERIES: Record<string, Series> = {
   [stocksBasics.id]: stocksBasics,
   [softwareArchitecture.id]: softwareArchitecture,
   [net.id]: net,
+  [dsa.id]: dsa,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 

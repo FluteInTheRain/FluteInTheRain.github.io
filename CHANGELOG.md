@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-18 — Series mới: Cấu trúc dữ liệu và giải thuật (DSA), bài 1–5 (nhánh `feat/dsa-series`)
+
+- **Đã làm:** series `dsa` 14 bài, dựa trên sách "A Common-Sense Guide to Data Structures and Algorithms" (bản 2, Jay Wengrow), code Python. Bài 1–5 đã đăng: mảng/set/tìm nhị phân, Big O, sắp xếp đơn giản, hash table, stack và queue. Mỗi bài 5 mục theo khuôn bốn câu hỏi nối nhân quả (vì sao có nó → vậy cần → muốn vậy → vì vậy nên dùng/không dùng), mỗi mục có hình, cuối bài `Remember this` + 5 `<InterviewQ>`, quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ). Thêm mục series `dsa` vào `src/data/series.ts` (bài 6–14 hiện "soon"). Kiểm bằng `scripts/dsa/ladder.ts` và `scripts/dsa/codecheck.ts` (code trong bài phải là trích đoạn của `demo-dsa/*.py`). Spec: `docs/superpowers/specs/2026-12-18-dsa-series-design.md`.
+- **Ai quyết:** Khang chọn sách, Python, ~14 bài gộp chương, quiz 10+15, khuôn bốn câu hỏi có quan hệ nhân quả, độ dài tới ~2.600 từ, phạm vi giữ đúng sách (chưa thêm pattern phỏng vấn). AI viết bài 1, agent Sonnet viết bài 2–5.
+- **Chưa chốt:** hình bài 2–5 chưa ai xem bằng mắt. Ảnh bìa mượn từ series DDIA. Bài 5 ghi số đo thời gian thật, chạy lại demo thì phải sửa số.
+
 ## 2026-12-18 — Khuôn "bốn câu hỏi" cho mỗi khái niệm: series Backend (nhánh `feat/four-questions`)
 
 - **Đã làm:** mỗi mục đánh số của cả 12 bài `backend-go-*` giờ trả lời bốn câu hỏi theo thứ tự: `Why it exists` / `Vì sao có nó`, `What it solves` / `Nó giải quyết gì`, `How it works` / `Bên trong chạy thế nào`, `When to use it, when not` / `Khi nào dùng, khi nào không` (2 gạch đầu dòng: dùng khi / không dùng khi). Cuối mỗi mục có dòng `Left open →` / `Còn bỏ ngỏ →` nối sang "Vì sao có nó" của mục sau. Bỏ dòng "core idea". Bài mẫu `backend-go-caching-queues` do AI viết; 11 bài còn lại mỗi bài một agent Sonnet. Spec: `docs/superpowers/specs/2026-12-18-four-questions-design.md`. Sửa thêm một lỗi có từ trước: bản VI mục 2 bài database hiện nhầm hình `BeG06Gorm` thay vì `BeG06Stack`.

@@ -1,6 +1,6 @@
 # Data Structures and Algorithms series: a short reference to know by heart
 
-Date: 2026-12-18. Status: **approved by Khang (2026-12-18): category `system-design`, 1,400-2,600 words per post (raised from 2,200), post 1 pilot first; scope stays with the book.**
+Date: 2026-12-18. Status: **approved by Khang (2026-12-18): category `system-design`, 1,400-2,600 words per post (raised from 2,200), post 1 pilot first; scope stays with the book. Posts 1-5 published 2026-12-18.**
 Source book: "A Common-Sense Guide to Data Structures and Algorithms", 2nd ed., Jay Wengrow (2020), imported as the local
 book skill `wengrow-dsa` (`~/.agents/skills/wengrow-dsa/`, never committed).
 
