@@ -1,6 +1,6 @@
 # Four questions per concept: why, what, how, when (all technical series)
 
-Date: 2026-12-18. Status: **pilot on `backend-go-caching-queues`; roll out only after Khang approves the pilot.**
+Date: 2026-12-18. Status: **pilot `backend-go-caching-queues` approved by Khang (2026-12-18); rolling out series by series, Backend first.**
 Decision (Khang, 2026-12-18): every concept in the technical series is taught by answering four questions, not only
 "what is it": **Why does it exist? What problem does it solve? How does it work inside? When to use it, and when not?**
 Scope: all technical series: Backend with Go and Gin (12), Networking (14), Go (13), Software Architecture (21),
@@ -21,6 +21,12 @@ Inside each numbered section, four bold lead-ins in this order, EN / VI:
    concrete situation and what to do instead. For concepts that are facts rather than tools (e.g. at-least-once delivery,
    a TCP state), phrase it as "when it matters / when you can ignore it".
 5. `> **Say it in an interview:** ...` unchanged.
+6. `**Left open →** ...` / `**Còn bỏ ngỏ →** ...`: one line after the interview line, naming the limit this concept leaves,
+   which is exactly the problem the next section's "Why it exists" opens with (quote it back: "Cache-aside made reads fast by
+   keeping a copy, and a copy can lie: ..."). The last numbered section has no bridge.
+
+The post intro stays plain (the running system and the 1-2 sentence setup); do not announce the four questions.
+No narrative framing: no days of the week, plot or character arcs (Khang tried it on the pilot and found it harder to read).
 
 Bold lead-ins, not `###` headings: no extra anchors, no TOC noise, quiz `reread.anchor` values stay valid.
 
@@ -28,10 +34,9 @@ Bold lead-ins, not `###` headings: no extra anchors, no TOC noise, quiz `reread.
 
 - Everything in the series' own spec still holds (ladder script, codecheck for backend-go, real captures, figures,
   EN/VI mirror, tokens not hex, works without JS, quiz unchanged, anchors).
-- **Word budget:** prose EN+VI stays inside the series range and at most 105% of the current post
-  (`node scripts/go/prose-words.ts`, compare with `git show main:<post>`). The interview line is English in both halves,
-  so it counts twice; cut repeated sentences (a trap bullet that repeats prose, a "core idea" restated) to pay for the
-  new "when" bullets.
+- **Word budget (Khang, 2026-12-18: "chấp nhận dài hơn"):** posts may grow; the pilot went from 2,734 to 3,791 prose
+  words (139%). Aim for at most ~145% of the current post and do not pad. The series' old upper word caps no longer apply
+  to this rewrite; the lower caps still do.
 - "When not" claims must be true and general; no invented numbers.
 
 ## Rollout
