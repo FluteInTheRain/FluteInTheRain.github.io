@@ -26,9 +26,8 @@ questions", and their quizzes are 40 or 20 questions. Every other series has alr
 
 ## Anti-goals (fails even if it "works")
 
-- **A visible template.** The four questions are how the writer thinks, never printed as labels. No "Problem: / Why: /
-  How: / When not:" fields, no "- term: explanation" bullet lists, no fixed sub-headings per section. Khang rejected
-  that explicitly.
+- **Bullet-label templates.** No "- Problem: ..." style lists and no fixed sub-headings per section. The four questions
+  appear only as the bold lead-ins of the four paragraphs.
 - Long, flowing essay prose. Khang tried a smoother, longer version and asked to go back to the shorter one. Target the
   voice in "Voice sample" below.
 - Book framing ("Chapter N", "the book says"); References already credit the book.
@@ -49,11 +48,12 @@ Khang picked A (2026-12-18).
   columns carry the four questions in short form, e.g. `| Idea | Why it is needed | How it works | When not to use it |`.
 - **One running screen per post** (a booking page, a settings form, a pricing card...), different per post, chosen by
   the writer. Each numbered section starts from what the previous section left wrong on that screen and fixes exactly
-  one thing. Heading is a question (`### 3. Why does every gap look slightly off?`).
-- **Inside a section:** short paragraphs (2-4 sentences each), in this natural order: what is wrong on the screen, the
-  concept that fixes it (bold the term once, explain it in plain words), how it works and why (a figure: before/after
-  mock or diagram), where it stops applying (a real exception), and how to check for it on a real screen. Transitions
-  are carried by the prose, not by labels.
+  one thing. (See the next point for headings.)
+- **Inside a section (Khang, 2026-12-18, after the first pilot):** heading = the concept's name (`## 2. Spacing scale`).
+  Exactly four short paragraphs in this order, each opened by a bold lead-in: **Why it exists.** / **What it solves.** /
+  **How it works.** / **When to use it, when not.** (VI: **Vì sao nó tồn tại.** / **Nó giải quyết gì.** / **Bên trong nó
+  chạy thế nào.** / **Khi nào dùng, khi nào không.**). Figures go after the paragraph they illustrate. The running screen
+  supplies the examples, with no story or timeline. No bullets, no "Label: text" lists.
 - **Section closer:** exactly one fixed element, `> **Say it in an interview:** ...` (one or two sentences).
 - **Every idea has its own visual** (existing rule for UI/UX posts): mock, SVG, real screenshot or demo. A table, code
   block or callout alone does not count. Keep every existing figure and real sourced case that still fits the running
@@ -66,8 +66,8 @@ Khang picked A (2026-12-18).
   questions" are removed.
 - EN and VI mirror each other (same sections, same order, VI headings translated); site rules unchanged (tokens only,
   light + dark, works without JS, real numbers or stated assumptions, no "illustrative" labels).
-- Length: prose **EN + VI together** 1,800-2,800 words (the net range; current posts are ~4,800 together, so most
-  posts roughly halve). Measure with `node scripts/go/prose-words.ts <file> --min 1800 --max 2800`.
+- Length: prose **EN + VI together** 2,400-3,400 words (current posts are ~4,800; the four-paragraph sections need a bit more
+  than the net range). Measure with `node scripts/go/prose-words.ts <file> --min 2400 --max 3400`.
 
 ### Voice sample (approved tone, Vietnamese side)
 
