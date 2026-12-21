@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-21 — Database đợt B: bài 6–9 (nhánh `feat/db-wave-b`, xếp chồng trên `feat/db-wave-a`)
+
+- **Đã làm:** 4 bài, mỗi bài quiz 25 câu: 6 `db-er-design` (thực thể, thuộc tính, quan hệ 1-1/1-N/N-M, bảng trung gian, thực thể yếu; case số an sinh xã hội 078-05-1120 in trên ví mẫu năm 1938), 7 `db-normalization` (ba bất thường, phụ thuộc hàm, 1NF→BCNF, tách không mất dữ liệu, khi nào phá chuẩn; không có case thật vì không tìm được nguồn chắc), 8 `db-storage-pages` (độ trễ đĩa/RAM, page 8 kB, heap, ctid, buffer pool, lưu theo dòng/cột; case Foursquare 10/2010), 9 `db-indexes` (B+tree, range scan, hash, index nhiều cột, index phủ, cái giá khi ghi, selectivity; case GitHub 12/3/2021). Thêm `demo-db/bulk.sql`: 1 triệu order sinh cố định (seed), bài nào cần thì ghi `-- needs: bulk` ở dòng đầu.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 4 bài; 830 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài, gửi sửa (dữ liệu hình index ghép không khớp chú thích, chữ chưa dịch, nhãn đè đường kẻ).
+- **Ai quyết:** Khang bảo làm tiếp; AI viết bằng 4 agent Sonnet song song, không agent review.
+- **Chưa chốt:** Khang chưa đọc bài 6–9. Bài 9 nêu "nạp vào bảng có 4 index lâu hơn 4–7 lần" từ lần đo tay của agent (đã ghi rõ thời gian thay đổi theo máy). Số giờ sập của Foursquare lấy theo TechCrunch (11 giờ), nguồn khác ghi 17.
+
 ## 2026-12-21 — Database đợt A: bài 2–5 (nhánh `feat/db-wave-a`, xếp chồng trên `feat/db-series`)
 
 - **Đã làm:** 4 bài, mỗi bài có quiz 25 câu: 2 `db-sql-basics` (DDL/DML, thứ tự logic của câu lệnh, NULL và logic ba giá trị; case The Register "Who, Me?" UPDATE quên WHERE), 3 `db-joins-aggregates` (inner/left join, GROUP BY/HAVING, window function, subquery/EXISTS; case Cloudflare 18/11/2025 truy vấn metadata không lọc theo database làm mỗi cột trả về hai lần), 4 `db-constraints-views` (ràng buộc, ON DELETE, kiểu cho tiền/thời gian, view/materialized view, GRANT; case chỉ số Vancouver Stock Exchange 1982–83), 5 `db-sql-from-code` (kết nối và pool, SQL injection, prepared statement, function, trigger; demo Go + pgx; case TalkTalk 2015). `capture.sh` giờ dùng một database riêng cho mỗi bài để chạy song song.
