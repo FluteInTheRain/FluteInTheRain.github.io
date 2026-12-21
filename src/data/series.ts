@@ -10,6 +10,7 @@ import coverGo from '../assets/series/cover-go-stones.jpg';
 import coverStocks from '../assets/series/cover-stocks-nyse-floor.jpg';
 import coverBackend from '../assets/series/cover-backend-rack.jpg';
 import coverAi from '../assets/series/cover-ai-robonaut.jpg';
+import coverDb from '../assets/series/cover-db-card-catalog.jpg';
 import coverArch from '../assets/series/cover-arch-empire-state-workman.jpg';
 
 export interface L10n { en: string; vi: string }
@@ -2581,6 +2582,245 @@ const dsa: Series = {
   ],
 };
 
+const DB = {
+  model: 'db-relational-model',
+  sql: 'db-sql-basics',
+  joins: 'db-joins-aggregates',
+  constraints: 'db-constraints-views',
+  code: 'db-sql-from-code',
+  er: 'db-er-design',
+  normal: 'db-normalization',
+  storage: 'db-storage-pages',
+  indexes: 'db-indexes',
+  processing: 'db-query-processing',
+  optimization: 'db-query-optimization',
+  tx: 'db-transactions',
+  concurrency: 'db-concurrency',
+  recovery: 'db-recovery',
+};
+
+const db: Series = {
+  id: 'db',
+  title: {
+    en: 'Relational databases, from the query down to the disk',
+    vi: 'Cơ sở dữ liệu quan hệ, từ câu truy vấn xuống tận đĩa',
+  },
+  kicker: { en: 'A 14-part series', vi: 'Series 14 bài' },
+  tagline: {
+    en: 'Use a database well, then open it up: what happens to a query, a write and a crash on a single machine.',
+    vi: 'Dùng database cho tốt, rồi mở nó ra: chuyện gì xảy ra với một câu truy vấn, một lần ghi và một lần sập máy trên một máy.',
+  },
+  pitch: [
+    {
+      en: 'The first half is the part you use every day: the relational model, SQL, schema design and normalization. The second half is the engine under it: pages on disk, indexes, query plans, transactions, locks and the log.',
+      vi: 'Nửa đầu là phần bạn dùng mỗi ngày: mô hình quan hệ, SQL, thiết kế schema và chuẩn hóa. Nửa sau là động cơ bên dưới: trang trên đĩa, index, kế hoạch truy vấn, transaction, khóa và log.',
+    },
+    {
+      en: 'Posts stand on the ones before them: no idea is used before it is taught. Examples run on PostgreSQL, and every behaviour shown comes from a real run.',
+      vi: 'Bài sau đứng trên bài trước: không dùng ý nào trước khi dạy. Ví dụ chạy trên PostgreSQL, và mọi hành vi được nêu đều lấy từ lần chạy thật.',
+    },
+  ],
+  credit: {
+    en: 'Built on "Database System Concepts" (7th ed.) by Abraham Silberschatz, Henry F. Korth and S. Sudarshan. Read the book to go deeper.',
+    vi: 'Dựa trên sách "Database System Concepts" (bản 7) của Abraham Silberschatz, Henry F. Korth và S. Sudarshan. Muốn đi sâu thì đọc sách.',
+  },
+  cover: {
+    title: { lead: 'Relational ', accent: 'Databases' },
+    tagline: 'From the query down to the disk',
+    hue: 330,
+    image: coverDb,
+    alt: 'Drawers of a library card catalogue pulled out, packed with index cards.',
+    position: '50% 50%',
+    credit: {
+      title: 'Copyright Card Catalog Drawer',
+      author: 'Michael Holley (Swtpc6800)',
+      url: 'https://commons.wikimedia.org/wiki/File:Copyright_Card_Catalog_Drawer.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Grasp the core of both halves of a relational database: how you use it, and how it works inside.',
+      vi: 'Nắm phần cốt lõi của cả hai nửa một database quan hệ: cách dùng nó và cách nó chạy bên trong.',
+    },
+    {
+      en: 'Understand it well enough to apply it at work: write and design with it, and know which component handles a given concern.',
+      vi: 'Hiểu đủ để áp dụng khi đi làm: viết và thiết kế với nó, và biết mối quan tâm nào do thành phần nào xử lý.',
+    },
+    {
+      en: 'Answer middle-level database interview questions with reasons, not definitions.',
+      vi: 'Trả lời được câu hỏi phỏng vấn database mức middle bằng lý do, không chỉ định nghĩa.',
+    },
+  ],
+  acts: [
+    {
+      id: 'using',
+      label: { en: 'Using a database', vi: 'Dùng database' },
+      blurb: {
+        en: 'The relational model, SQL, joins, constraints, using it from code, schema design and normalization.',
+        vi: 'Mô hình quan hệ, SQL, join, ràng buộc, dùng từ code, thiết kế schema và chuẩn hóa.',
+      },
+    },
+    {
+      id: 'engine',
+      label: { en: 'Inside the engine', vi: 'Bên trong động cơ' },
+      blurb: {
+        en: 'Storage pages, indexes, query processing and optimization, transactions, concurrency and recovery.',
+        vi: 'Trang lưu trữ, index, xử lý và tối ưu truy vấn, transaction, đồng thời và khôi phục.',
+      },
+    },
+  ],
+  parts: [
+    {
+      slug: DB.model,
+      topic: { en: 'The relational model', vi: 'Mô hình quan hệ' },
+      hook: {
+        en: 'Tables, keys and relations: why data is split into tables, and the map of the engine used through the series.',
+        vi: 'Bảng, khóa và quan hệ: vì sao dữ liệu được tách thành bảng, và sơ đồ động cơ dùng xuyên suốt series.',
+      },
+      act: 'using',
+      builds: [],
+    },
+    {
+      slug: DB.sql,
+      topic: { en: 'SQL basics', vi: 'SQL cơ bản' },
+      hook: {
+        en: 'Ask for what you want, not how to get it: select, filter, sort, insert, update and delete.',
+        vi: 'Nói bạn muốn gì, không nói cách lấy: select, lọc, sắp xếp, insert, update và delete.',
+      },
+      act: 'using',
+      builds: [DB.model],
+    },
+    {
+      slug: DB.joins,
+      topic: { en: 'Joins & aggregates', vi: 'Join & tổng hợp' },
+      hook: {
+        en: 'Put split tables back together, group rows, and read the result of nulls and outer joins correctly.',
+        vi: 'Ghép các bảng đã tách lại, gom nhóm hàng, và đọc đúng kết quả của null và outer join.',
+      },
+      act: 'using',
+      builds: [DB.sql],
+    },
+    {
+      slug: DB.constraints,
+      topic: { en: 'Constraints & views', vi: 'Ràng buộc & view' },
+      hook: {
+        en: 'Let the database refuse bad data, and hide a query behind a name with views.',
+        vi: 'Để database từ chối dữ liệu sai, và giấu một câu truy vấn sau một cái tên bằng view.',
+      },
+      act: 'using',
+      builds: [DB.joins],
+    },
+    {
+      slug: DB.code,
+      topic: { en: 'SQL from code', vi: 'SQL từ code' },
+      hook: {
+        en: 'Connections, parameters and injection, and the N+1 trap when an application talks to a database.',
+        vi: 'Kết nối, tham số và injection, cùng cái bẫy N+1 khi ứng dụng nói chuyện với database.',
+      },
+      act: 'using',
+      builds: [DB.constraints],
+    },
+    {
+      slug: DB.er,
+      topic: { en: 'ER design', vi: 'Thiết kế ER' },
+      hook: {
+        en: 'Turn a real-world description into entities and relationships, then into tables.',
+        vi: 'Biến một mô tả đời thực thành thực thể và quan hệ, rồi thành bảng.',
+      },
+      act: 'using',
+      builds: [DB.constraints],
+    },
+    {
+      slug: DB.normal,
+      topic: { en: 'Normalization', vi: 'Chuẩn hóa' },
+      hook: {
+        en: 'Spot the anomalies a bad schema causes and fix them with functional dependencies and normal forms.',
+        vi: 'Nhận ra các bất thường do schema xấu gây ra và sửa bằng phụ thuộc hàm và các dạng chuẩn.',
+      },
+      act: 'using',
+      builds: [DB.er],
+    },
+    {
+      slug: DB.storage,
+      topic: { en: 'Storage & pages', vi: 'Lưu trữ & trang' },
+      hook: {
+        en: 'How rows become pages on disk, and why the buffer pool decides most of the speed.',
+        vi: 'Hàng trở thành trang trên đĩa thế nào, và vì sao buffer pool quyết định phần lớn tốc độ.',
+      },
+      act: 'engine',
+      builds: [DB.normal],
+    },
+    {
+      slug: DB.indexes,
+      topic: { en: 'Indexes', vi: 'Index' },
+      hook: {
+        en: 'B+-trees and hash indexes: what an index saves, what it costs on writes, and when it is ignored.',
+        vi: 'B+-tree và hash index: index tiết kiệm gì, tốn gì khi ghi, và khi nào bị bỏ qua.',
+      },
+      act: 'engine',
+      builds: [DB.storage],
+    },
+    {
+      slug: DB.processing,
+      topic: { en: 'Query processing', vi: 'Xử lý truy vấn' },
+      hook: {
+        en: 'How a query becomes operators: scans, join algorithms, sorting and how to read a plan.',
+        vi: 'Truy vấn biến thành các toán tử thế nào: quét, thuật toán join, sắp xếp và cách đọc một plan.',
+      },
+      act: 'engine',
+      builds: [DB.indexes],
+    },
+    {
+      slug: DB.optimization,
+      topic: { en: 'Query optimization', vi: 'Tối ưu truy vấn' },
+      hook: {
+        en: 'How the planner picks a plan from statistics, and what to do when it picks badly.',
+        vi: 'Planner chọn plan từ thống kê thế nào, và làm gì khi nó chọn sai.',
+      },
+      act: 'engine',
+      builds: [DB.processing],
+    },
+    {
+      slug: DB.tx,
+      topic: { en: 'Transactions', vi: 'Transaction' },
+      hook: {
+        en: 'Group steps into all-or-nothing units: ACID, and what each letter protects against.',
+        vi: 'Gom các bước thành đơn vị được ăn cả ngã về không: ACID, và mỗi chữ cái chống lại điều gì.',
+      },
+      act: 'engine',
+      builds: [DB.constraints],
+    },
+    {
+      slug: DB.concurrency,
+      topic: { en: 'Concurrency', vi: 'Đồng thời' },
+      hook: {
+        en: 'Many transactions at once: locks, MVCC, isolation levels and deadlocks.',
+        vi: 'Nhiều transaction cùng lúc: khóa, MVCC, mức cô lập và deadlock.',
+      },
+      act: 'engine',
+      builds: [DB.tx],
+    },
+    {
+      slug: DB.recovery,
+      topic: { en: 'Recovery', vi: 'Khôi phục' },
+      hook: {
+        en: 'Survive a crash: the write-ahead log, checkpoints and redo/undo, plus the series recap.',
+        vi: 'Sống sót qua sập máy: write-ahead log, checkpoint và redo/undo, kèm tổng kết series.',
+      },
+      act: 'engine',
+      builds: [DB.concurrency, DB.storage],
+    },
+  ],
+  paths: [
+    {
+      id: 'full',
+      label: { en: 'Read it all', vi: 'Đọc hết series' },
+      order: Object.values(DB),
+    },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -2591,6 +2831,7 @@ export const SERIES: Record<string, Series> = {
   [softwareArchitecture.id]: softwareArchitecture,
   [net.id]: net,
   [dsa.id]: dsa,
+  [db.id]: db,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 
