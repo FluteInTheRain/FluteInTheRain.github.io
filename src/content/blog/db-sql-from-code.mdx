@@ -1,0 +1,997 @@
+---
+title: "SQL from code: connections, prepared statements, functions and triggers"
+title_vi: "SQL từ code: kết nối, prepared statement, hàm và trigger"
+description: "What it costs a program to reach the database, why a connection pool exists, how SQL injection works and why prepared statements stop it, and when stored functions and triggers belong inside the database."
+description_vi: "Chương trình chạm tới database tốn gì, vì sao có connection pool, SQL injection hoạt động ra sao và vì sao prepared statement chặn được nó, và khi nào stored function với trigger nên nằm trong database."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "prepared-statements", "sql-injection", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "TalkTalk cyber attack: how the ICO's investigation unfolded", author: "Information Commissioner's Office (UK)", url: "https://ico.org.uk/about-the-ico/media-centre/talktalk-cyber-attack-how-the-ico-investigation-unfolded" }
+  - { title: "2015 TalkTalk data breach", author: "Wikipedia, citing the ICO monetary penalty notice of 5 Oct 2016", url: "https://en.wikipedia.org/wiki/2015_TalkTalk_data_breach" }
+  - { title: "PostgreSQL 17 documentation: Connection Establishment", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/connect-estab.html" }
+  - { title: "PostgreSQL 17 documentation: PREPARE", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/sql-prepare.html" }
+  - { title: "PostgreSQL 17 documentation: Triggers", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/triggers.html" }
+  - { title: "pgx v5 (Go PostgreSQL driver), package documentation", author: "Jack Christensen and contributors", url: "https://pkg.go.dev/github.com/jackc/pgx/v5" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db05Bind from '../../components/mdx/Db05Bind.astro';
+import Db05Concat from '../../components/mdx/Db05Concat.astro';
+import Db05Connect from '../../components/mdx/Db05Connect.astro';
+import Db05Hidden from '../../components/mdx/Db05Hidden.astro';
+import Db05Leak from '../../components/mdx/Db05Leak.astro';
+import Db05Plans from '../../components/mdx/Db05Plans.astro';
+import Db05Pool from '../../components/mdx/Db05Pool.astro';
+import Db05Trigger from '../../components/mdx/Db05Trigger.astro';
+import Db05Where from '../../components/mdx/Db05Where.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A brokerage's web site shows a customer page, and its program has to ask PostgreSQL for the rows. This post follows that request from the program's side: what it costs to reach the database, how to hand the database a value without letting the value turn into SQL, and how much logic to leave inside the database itself.
+
+| Idea | The problem it removes |
+|---|---|
+| **Connection pool** | Paying the cost of opening a connection on every request. |
+| **Parameter, prepared statement** | User input turning into SQL, and the same text being parsed again and again. |
+| **Stored function, procedure** | The same rule copied into every program and drifting apart. |
+| **Trigger** | Every writer having to remember to record a change. |
+
+<Db01Engine highlight="parser" />
+
+The gold box is where this post starts. The parser reads whatever text the program sends, so what the program puts into that text decides everything after it.
+
+<Db05Connect />
+
+## 1. Connections and pools
+
+The customer page needs one lookup. Before the program can send it, it has to reach the database, and it does that through a **connection**: a channel between the program and one session on the server, on which it sends SQL text and reads rows back. A connection is not free to open. The program makes a TCP connection, the server checks the login, and PostgreSQL starts a separate server process for that session (its documentation calls this a "process per user" model). Only then can the first SQL text go through.
+
+A site that opens a fresh connection for every request pays that setup again and again, often more than the lookup itself costs. So programs open a few connections once and lend them out. That store of open connections is a **connection pool**: a request borrows an idle connection, runs its SQL and gives the connection back, still open. When every connection is busy, the next request waits.
+
+<Db05Pool />
+
+The pool is small on purpose. Each connection is a server process that holds memory, and the server accepts at most `max_connections` of them, 100 by default. The view `pg_stat_activity` lists every session; the one below is the psql session that ran the query.
+
+```sql
+SHOW max_connections;
+
+SELECT backend_type, count(*) AS sessions
+FROM pg_stat_activity
+WHERE datname = current_database()
+GROUP BY backend_type
+ORDER BY backend_type;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="The server's limit, and the one session this psql run is using.">
+```text
+== what the server keeps for each connection ==
+ max_connections 
+-----------------
+ 100
+(1 row)
+
+  backend_type  | sessions 
+----------------+----------
+ client backend |        1
+(1 row)
+```
+</TerminalOutput>
+
+The Go program in this post's demo counts connections. Twenty lookups that each open their own connection open twenty. The same twenty lookups through a pool open one, because each lookup hands the connection back before the next begins.
+
+```go
+	fmt.Println("== twenty lookups, one connection each time ==")
+	opened := 0
+	for i := 0; i < 20; i++ {
+		c, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			log.Fatal(err)
+		}
+		opened++
+		var n int
+		if err := c.QueryRow(ctx, "SELECT count(*) FROM customer").Scan(&n); err != nil {
+			log.Fatal(err)
+		}
+		c.Close(ctx)
+	}
+	fmt.Println("  connections opened:", opened)
+
+	fmt.Println("== twenty lookups through a pool ==")
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pool.Close()
+	for i := 0; i < 20; i++ {
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM customer").Scan(&n); err != nil {
+			log.Fatal(err)
+		}
+	}
+	fmt.Println("  connections opened:", pool.Stat().NewConnsCount())
+```
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Twenty connections against one, for the same twenty lookups.">
+```text
+== twenty lookups, one connection each time ==
+  connections opened: 20
+== twenty lookups through a pool ==
+  connections opened: 1
+```
+</TerminalOutput>
+
+Size the pool by what the server can serve, not by how many requests arrive. A pool that is too big crowds the server and runs into its limit. A pool that is too small makes requests queue for a connection. Use a pool in any program that handles many short requests; a batch job that holds one session for a long run needs a single connection.
+
+> **Say it in an interview:** Opening a connection costs a network handshake, a login and a new server process, so programs keep a small pool of open connections and lend them to requests, with the pool size well under the server's `max_connections`.
+
+## 2. Building SQL from strings: SQL injection
+
+In October 2015 attackers downloaded the personal data of 156,959 TalkTalk customers, among them 15,656 sets of bank account numbers and sort codes. They did it with SQL injection against three old web pages that the UK telecom had inherited when it bought Tiscali in 2009. The same weakness had been used in July and September of that year without remedial action. The UK Information Commissioner's Office fined TalkTalk £400,000 on 5 October 2016, at that time the largest fine it had issued.
+
+The mechanism fits in a few lines. The brokerage page lets a customer be looked up by email, and the program builds the SQL by joining the typed text into a string:
+
+```go
+// The unsafe way: the user's text becomes part of the SQL text.
+func unsafeLookup(ctx context.Context, conn *pgx.Conn, email string) {
+	sql := "SELECT id, name, email FROM customer WHERE email = '" + email + "' ORDER BY id"
+	fmt.Println("sent:", sql)
+	show(ctx, conn, sql)
+}
+```
+
+The database receives one piece of text. It cannot know which part the programmer wrote and which part the visitor typed, so the parser reads all of it as SQL.
+
+<Db05Concat />
+
+With a normal email the lookup returns one row. With `x' OR '1'='1` the quote closes the string early, and `OR '1'='1'` becomes a second condition that is true for every row, so all five customers come back.
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="The same function with a normal input and with the injection string.">
+```text
+sent: SELECT id, name, email FROM customer WHERE email = 'an@example.com' ORDER BY id
+  row: 1 | An Nguyen | an@example.com
+  rows: 1
+sent: SELECT id, name, email FROM customer WHERE email = 'x' OR '1'='1' ORDER BY id
+  row: 1 | An Nguyen | an@example.com
+  row: 2 | Binh Tran | binh@example.com
+  row: 3 | Chi Le | chi@example.com
+  row: 4 | Dung Pham | dung@example.com
+  row: 5 | Em Vo | em@example.com
+  rows: 5
+```
+</TerminalOutput>
+
+The leak is not limited to the table the query names. The next input adds a second SELECT, and the customer page returns balances from `account`, a table it was never meant to show.
+
+<Db05Leak />
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Account ids and balances come back through a customer lookup.">
+```text
+sent: SELECT id, name, email FROM customer WHERE email = '' UNION SELECT id, cash_balance::text, '-' FROM account WHERE 'a'='a' ORDER BY id
+  row: 101 | 50000.00 | -
+  row: 102 | 12000.00 | -
+  row: 103 | 80000.00 | -
+  row: 104 | 5000.00 | -
+  row: 105 | 20000.00 | -
+  row: 106 | 7500.00 | -
+  rows: 6
+```
+</TerminalOutput>
+
+Injected text runs with the rights of the program's own login, so the first limit on the damage is a database login allowed to do only what the program needs (post 4). The real fix is to stop mixing: keep the visitor's text away from the SQL text altogether. Escaping quotes by hand is the fragile route, because one case missed reopens the hole.
+
+> **Say it in an interview:** SQL injection happens when user input is joined into SQL text, so the parser reads it as code; the fix is to send values separately from the SQL, never to build the text from input.
+
+## 3. Parameters and prepared statements
+
+The fix is to send the SQL text and the values separately. The text keeps a placeholder, `$1`, where the value goes, and the value travels in its own message as data.
+
+```go
+// The safe way: the SQL text is fixed, and the value travels separately as $1.
+func safeLookup(ctx context.Context, conn *pgx.Conn, email string) {
+	sql := "SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id"
+	fmt.Println("sent:", sql, "with $1 =", email)
+	show(ctx, conn, sql, email)
+}
+```
+
+The same three inputs now return one row, none and none:
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="The injection strings find no email, because they are only values.">
+```text
+== parameter ==
+sent: SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id with $1 = an@example.com
+  row: 1 | An Nguyen | an@example.com
+  rows: 1
+sent: SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id with $1 = x' OR '1'='1
+  rows: 0
+sent: SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id with $1 = ' UNION SELECT id, cash_balance::text, '-' FROM account WHERE 'a'='a
+  rows: 0
+```
+</TerminalOutput>
+
+The reason is where each part goes. For a statement with placeholders, PostgreSQL first parses the text and fixes its shape: one table, one condition, one unknown value. The value is bound into that shape afterwards, so it is never parsed. `x' OR '1'='1` is just a string that no email equals.
+
+<Db05Bind />
+
+PostgreSQL shows this without any program. `PREPARE` stores a statement under a name, and `EXECUTE` runs it with a value:
+
+```sql
+PREPARE find_customer (text) AS
+    SELECT id, name, email FROM customer WHERE email = $1;
+
+EXECUTE find_customer('an@example.com');
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="A normal value finds one customer.">
+```text
+ id |   name    |     email      
+----+-----------+----------------
+  1 | An Nguyen | an@example.com
+(1 row)
+```
+</TerminalOutput>
+
+The injection string given to the same statement is only a value again:
+
+```sql
+EXECUTE find_customer('x'' OR ''1''=''1');
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="No email equals the string, so no rows come back.">
+```text
+ id | name | email 
+----+------+-------
+(0 rows)
+```
+</TerminalOutput>
+
+Parsing once is the second gain. A program that sends the same lookup a thousand times as a prepared statement makes the server parse the text once and then only bind values. In Go that is `Prepare` followed by calls that use the name. A plain `Query` with arguments, as in `safeLookup`, takes the same path, because pgx prepares and caches the statement on the connection by default.
+
+```go
+	fmt.Println("== prepared once, executed many times ==")
+	if _, err := conn.Prepare(ctx, "find_customer",
+		"SELECT id, name FROM customer WHERE email = $1"); err != nil {
+		log.Fatal(err)
+	}
+	for _, email := range []string{"an@example.com", "binh@example.com", "chi@example.com"} {
+		var id int
+		var name string
+		if err := conn.QueryRow(ctx, "find_customer", email).Scan(&id, &name); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("  %s -> %d %s\n", email, id, name)
+	}
+```
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="One prepared statement, three values.">
+```text
+  an@example.com -> 1 An Nguyen
+  binh@example.com -> 2 Binh Tran
+  chi@example.com -> 3 Chi Le
+```
+</TerminalOutput>
+
+Planning is a separate step from parsing. For a prepared statement PostgreSQL plans each of the first five executions with the real value (a custom plan), then compares that with a plan that ignores the value (a generic plan) and reuses the generic one if it is not much more expensive. After the eight executions in the demo, `pg_prepared_statements` shows five custom plans and three generic ones.
+
+<Db05Plans />
+
+```sql
+SELECT name, custom_plans, generic_plans FROM pg_prepared_statements ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Five custom plans, then the generic plan reused three times.">
+```text
+     name      | custom_plans | generic_plans 
+---------------+--------------+---------------
+ find_customer |            5 |             3
+(1 row)
+```
+</TerminalOutput>
+
+A prepared statement lives on one connection, so a pool of ten connections ends up with ten copies, each prepared the first time that connection needs it. When the values differ a lot, one reused plan can suit some of them badly, and post 11 shows how the planner chooses. And a placeholder stands only for a value: a table name, a column name or the direction of an ORDER BY cannot be a parameter. When the program must choose one of those, it picks from a short fixed list in its own code and never pastes the user's text.
+
+> **Say it in an interview:** A prepared statement is parsed once with placeholders and run many times with bound values; because the value is never parsed as SQL, injection cannot happen, and repeated parsing is saved.
+
+## 4. Stored functions and procedures
+
+The brokerage charges a fee of 0.15 percent of an order's value (an assumption for this example). The web app shows it, the mobile app shows it and a nightly report adds it up. Each program holds its own copy of the rule, and one day one of them rounds differently and the totals stop agreeing.
+
+A **stored function** moves the rule into the database: a named piece of code, kept there, that takes values and returns one. Every program calls it, so there is one copy.
+
+<Db05Where />
+
+```sql
+CREATE FUNCTION brokerage_fee(qty integer, price numeric) RETURNS numeric
+LANGUAGE sql IMMUTABLE
+RETURN round(qty * price * 0.0015, 2);
+```
+
+```sql
+SELECT id, qty, price, brokerage_fee(qty, price) AS fee
+FROM orders
+WHERE id <= 4
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="The fee for four orders, computed inside the database.">
+```text
+ id | qty | price  |  fee  
+----+-----+--------+-------
+  1 | 100 | 120.50 | 18.08
+  2 | 200 |  95.20 | 28.56
+  3 | 500 |  27.10 | 20.33
+  4 | 300 |  68.00 | 30.60
+(4 rows)
+```
+</TerminalOutput>
+
+The body is stored in the system catalog (`pg_proc`) and runs inside the server, next to the data. A **stored procedure** is the sibling for doing work instead of returning a value. It is run with `CALL`, and it can check its input, change rows and refuse. A function can sit inside a SELECT, as above; a procedure is called on its own. This one refuses a deposit that is not positive:
+
+```sql
+CREATE PROCEDURE deposit(acct integer, amount numeric)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF amount <= 0 THEN
+        RAISE EXCEPTION 'deposit must be positive, got %', amount;
+    END IF;
+    UPDATE account SET cash_balance = cash_balance + amount WHERE id = acct;
+END;
+$$;
+```
+
+```sql
+CALL deposit(101, -50.00);
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="The rule lives in the database, so every caller meets it.">
+```text
+ERROR:  deposit must be positive, got -50.00
+CONTEXT:  PL/pgSQL function deposit(integer,numeric) line 4 at RAISE
+```
+</TerminalOutput>
+
+Logic inside the database has costs that follow from where it lives. It is a second codebase in another language, here PL/pgSQL, which has to be versioned, deployed and tested next to the program's own. It runs on the database server, the one machine every program shares, so heavy computation there cannot be spread by adding application servers. And a program can still skip the call and write the tables directly unless the database's rights forbid it.
+
+What it gives back is one copy of a rule, and a multi-step job that sits next to the data and needs one round trip instead of several. Put data rules and short steps that stay close to the data in the database. Keep workflows, calls to other services and heavy computation in the program.
+
+> **Say it in an interview:** A stored function or procedure keeps a rule in one place inside the database and saves round trips, at the price of a second codebase on the shared server; use it for data rules, not for heavy business logic.
+
+## 5. Triggers
+
+Compliance wants a record of every change to an account's balance: which account, the old value, the new value. Programs change balances in three places, and a person with a SQL console can change one too. If each writer must remember to add an audit row, one day one forgets.
+
+A **trigger** moves that duty into the database. It is a function the database runs by itself when a row is inserted, updated or deleted. This audit table gets a row from the function below:
+
+```sql
+CREATE TABLE account_audit (
+    id          serial PRIMARY KEY,
+    account_id  integer NOT NULL,
+    old_balance numeric(14,2) NOT NULL,
+    new_balance numeric(14,2) NOT NULL,
+    changed_at  timestamp NOT NULL DEFAULT now()
+);
+```
+
+```sql
+CREATE FUNCTION audit_balance() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO account_audit (account_id, old_balance, new_balance)
+    VALUES (OLD.id, OLD.cash_balance, NEW.cash_balance);
+    RETURN NEW;
+END;
+$$;
+```
+
+Inside the function, `OLD` is the row before the change and `NEW` the row after it. The trigger ties the function to the `account` table:
+
+```sql
+CREATE TRIGGER account_balance_audit
+AFTER UPDATE OF cash_balance ON account
+FOR EACH ROW
+WHEN (OLD.cash_balance IS DISTINCT FROM NEW.cash_balance)
+EXECUTE FUNCTION audit_balance();
+```
+
+`AFTER UPDATE OF cash_balance` runs the function after a balance is changed, once per changed row, and the `WHEN` clause skips updates that leave the balance as it was. A `BEFORE` trigger runs earlier instead and can change or reject the new row.
+
+<Db05Trigger />
+
+Two writers now change balances by different paths, the procedure from section 4 and a plain UPDATE:
+
+```sql
+CALL deposit(101, 2500.00);
+
+UPDATE account SET cash_balance = cash_balance - 1000.00 WHERE id = 104;
+
+SELECT account_id, old_balance, new_balance FROM account_audit ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Both paths left an audit row; neither statement mentions account_audit.">
+```text
+ account_id | old_balance | new_balance 
+------------+-------------+-------------
+        101 |    50000.00 |    52500.00
+        104 |     5000.00 |     4000.00
+(2 rows)
+```
+</TerminalOutput>
+
+The trigger belongs to the table. `\d account` lists it under `Triggers`, and the catalog behind that line is `pg_trigger`:
+
+```sql
+\d account
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="The last lines name the trigger and when it fires.">
+```text
+                    Table "public.account"
+    Column    |     Type      | Collation | Nullable | Default 
+--------------+---------------+-----------+----------+---------
+ id           | integer       |           | not null | 
+ customer_id  | integer       |           | not null | 
+ cash_balance | numeric(14,2) |           | not null | 
+Indexes:
+    "account_pkey" PRIMARY KEY, btree (id)
+Check constraints:
+    "account_cash_balance_check" CHECK (cash_balance >= 0::numeric)
+Foreign-key constraints:
+    "account_customer_id_fkey" FOREIGN KEY (customer_id) REFERENCES customer(id)
+Referenced by:
+    TABLE "orders" CONSTRAINT "orders_account_id_fkey" FOREIGN KEY (account_id) REFERENCES account(id)
+Triggers:
+    account_balance_audit AFTER UPDATE OF cash_balance ON account FOR EACH ROW WHEN (old.cash_balance IS DISTINCT FROM new.cash_balance) EXECUTE FUNCTION audit_balance()
+
+```
+</TerminalOutput>
+
+That is also the risk: the statement does not show it. Someone reading `UPDATE account ...` sees one change, and the database does more. A later trigger can add another step, such as a daily total, each one adds time to every write, and a bulk UPDATE of a million rows fires the trigger a million times. A trigger that fails makes the write that fired it fail with it; post 12 explains why the two stand or fall together.
+
+<Db05Hidden />
+
+Use a trigger for something small that must hold for every writer: an audit row, a copy kept in step. Leave out business workflows, anything slow and calls to outside systems. When a constraint (post 4) or a function call in the program states the rule where readers can see it, prefer that. And when a write does something nobody expected, list the table's triggers first.
+
+> **Say it in an interview:** A trigger runs a function automatically on a write, so a rule such as auditing holds for every writer; the cost is hidden logic that adds work to every write, so keep triggers small and visible with `\d`.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Connection** | A channel to one server session; opening it costs a handshake, a login and a server process. |
+| **Connection pool** | A small set of open connections lent to requests and handed back. |
+| **SQL injection** | User input joined into SQL text, so the parser reads it as code. |
+| **Parameter (placeholder)** | A `$1` in the SQL text; the value travels separately and is never parsed. |
+| **Prepared statement** | SQL parsed once with placeholders, then run many times with bound values. |
+| **Stored function** | Named code in the database that takes values and returns one; usable inside a SELECT. |
+| **Stored procedure** | Named code in the database that does work and is run with `CALL`. |
+| **Trigger** | A function the database runs by itself when a row is inserted, updated or deleted. |
+
+1. Use a pool, keep it small, and keep it under the server's `max_connections`.
+2. Never build SQL by joining user text into it; send values as parameters.
+3. A placeholder can stand for a value only; pick table names, column names and sort direction from a fixed list in code.
+4. Put a rule in a stored function when several programs need the same rule next to the data; keep heavy logic in the program.
+5. Keep triggers small and few, and check `\d table` when a write does something surprising.
+
+## Asked in interviews
+
+<InterviewQ q="Why do applications use a connection pool, and what goes wrong with a pool that is too large?">
+- Opening a connection costs a handshake, a login and a server process, so the pool pays it once and lends connections out.
+- Too large a pool crowds the server and can hit `max_connections`.
+- Too small a pool makes requests wait for a connection.
+</InterviewQ>
+
+<InterviewQ q="How does SQL injection work, and how do you prevent it?">
+- User input is joined into the SQL text, so the parser reads part of it as SQL.
+- The fix is to send values as parameters, separate from the text.
+- A login limited to what the program needs caps the damage.
+</InterviewQ>
+
+<InterviewQ q="Why does a prepared statement stop injection, and what else does it give you?">
+- The text with placeholders is parsed first and its shape is fixed; the value is bound afterwards and never parsed.
+- The statement is parsed once and run many times.
+- A placeholder cannot stand for a table or column name, so those come from a fixed list.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between a stored function and a stored procedure, and when would you put logic in the database?">
+- A function returns a value and can be used inside a SELECT; a procedure is run with `CALL` and does work.
+- Logic in the database gives one copy of a rule for every program and saves round trips for steps that touch the data.
+- It adds a second codebase on the shared server, so heavy business logic stays in the program.
+</InterviewQ>
+
+<InterviewQ q="What is a trigger, and what are its risks?">
+- A function the database runs automatically when a row is inserted, updated or deleted, for example to write an audit row.
+- It holds for every writer, however the write arrives.
+- The logic is hidden from the statement, adds work to every write and runs once per row in a bulk update.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Trang khách hàng của một công ty môi giới cần chương trình hỏi PostgreSQL lấy các dòng. Bài này đi theo yêu cầu đó từ phía chương trình: chạm tới database tốn gì, đưa cho database một giá trị mà không để giá trị biến thành SQL ra sao, và nên để bao nhiêu logic nằm ngay trong database.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Connection pool** | Phải trả giá mở kết nối ở mỗi yêu cầu. |
+| **Tham số, prepared statement** | Dữ liệu người dùng nhập biến thành SQL, và cùng một câu chữ bị parse đi parse lại. |
+| **Stored function, procedure** | Cùng một luật bị chép vào mọi chương trình rồi lệch nhau. |
+| **Trigger** | Mỗi bên ghi đều phải nhớ ghi lại thay đổi. |
+
+<Db01Engine highlight="parser" />
+
+Hộp vàng là nơi bài này bắt đầu. Parser đọc mọi câu chữ chương trình gửi tới, nên chương trình đặt gì vào câu chữ đó sẽ quyết định mọi thứ phía sau.
+
+<Db05Connect />
+
+## 1. Kết nối và pool
+
+Trang khách hàng cần một lần tra cứu. Trước khi gửi được, chương trình phải chạm tới database, và nó làm vậy qua một **kết nối** (connection): một kênh giữa chương trình và một phiên làm việc trên server, trên đó chương trình gửi câu SQL và đọc dòng trả về. Mở một kết nối không miễn phí. Chương trình tạo kết nối TCP, server kiểm tra đăng nhập, và PostgreSQL khởi động một tiến trình server riêng cho phiên đó (tài liệu của nó gọi đây là mô hình "process per user"). Chỉ sau đó câu SQL đầu tiên mới đi qua được.
+
+Một trang web mở kết nối mới cho mỗi yêu cầu sẽ trả công chuẩn bị đó hết lần này đến lần khác, thường tốn hơn cả chính lần tra cứu. Vì vậy chương trình mở vài kết nối một lần rồi cho mượn. Kho các kết nối đang mở đó là **connection pool**: một yêu cầu mượn một kết nối rảnh, chạy SQL rồi trả lại, kết nối vẫn mở. Khi mọi kết nối đều bận, yêu cầu kế tiếp phải chờ.
+
+<Db05Pool />
+
+Pool nhỏ là có chủ ý. Mỗi kết nối là một tiến trình server giữ bộ nhớ, và server chỉ nhận tối đa `max_connections` kết nối, mặc định là 100. View `pg_stat_activity` liệt kê mọi phiên; phiên bên dưới là phiên psql đã chạy câu truy vấn.
+
+```sql
+SHOW max_connections;
+
+SELECT backend_type, count(*) AS sessions
+FROM pg_stat_activity
+WHERE datname = current_database()
+GROUP BY backend_type
+ORDER BY backend_type;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Giới hạn của server, và phiên duy nhất mà lần chạy psql này đang dùng.">
+```text
+== what the server keeps for each connection ==
+ max_connections 
+-----------------
+ 100
+(1 row)
+
+  backend_type  | sessions 
+----------------+----------
+ client backend |        1
+(1 row)
+```
+</TerminalOutput>
+
+Chương trình Go trong demo của bài đếm số kết nối. Hai mươi lần tra mà mỗi lần tự mở kết nối thì mở hai mươi. Hai mươi lần tra đó qua một pool thì mở một, vì mỗi lần tra trả kết nối lại trước khi lần sau bắt đầu.
+
+```go
+	fmt.Println("== twenty lookups, one connection each time ==")
+	opened := 0
+	for i := 0; i < 20; i++ {
+		c, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			log.Fatal(err)
+		}
+		opened++
+		var n int
+		if err := c.QueryRow(ctx, "SELECT count(*) FROM customer").Scan(&n); err != nil {
+			log.Fatal(err)
+		}
+		c.Close(ctx)
+	}
+	fmt.Println("  connections opened:", opened)
+
+	fmt.Println("== twenty lookups through a pool ==")
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pool.Close()
+	for i := 0; i < 20; i++ {
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM customer").Scan(&n); err != nil {
+			log.Fatal(err)
+		}
+	}
+	fmt.Println("  connections opened:", pool.Stat().NewConnsCount())
+```
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Hai mươi kết nối so với một, cho cùng hai mươi lần tra.">
+```text
+== twenty lookups, one connection each time ==
+  connections opened: 20
+== twenty lookups through a pool ==
+  connections opened: 1
+```
+</TerminalOutput>
+
+Hãy chọn cỡ pool theo thứ server phục vụ nổi, không theo số yêu cầu đổ về. Pool quá lớn làm server chật chội và chạm giới hạn của nó. Pool quá nhỏ khiến yêu cầu xếp hàng chờ kết nối. Dùng pool ở mọi chương trình xử lý nhiều yêu cầu ngắn; một job chạy lô giữ một phiên suốt lượt chạy dài chỉ cần một kết nối.
+
+> **Nói khi phỏng vấn:** Mở một kết nối tốn một lần bắt tay mạng, một lần đăng nhập và một tiến trình server mới, nên chương trình giữ một pool nhỏ các kết nối đang mở và cho yêu cầu mượn, cỡ pool nằm xa dưới `max_connections` của server.
+
+## 2. Ghép SQL từ chuỗi: SQL injection
+
+Tháng 10/2015, kẻ tấn công tải về dữ liệu cá nhân của 156.959 khách hàng TalkTalk, trong đó có 15.656 bộ số tài khoản ngân hàng và sort code. Chúng làm vậy bằng SQL injection nhắm vào ba trang web cũ mà nhà mạng Anh này thừa hưởng khi mua Tiscali năm 2009. Cùng điểm yếu đó đã bị khai thác hồi tháng 7 và tháng 9 năm ấy mà không có biện pháp khắc phục nào. Cơ quan Ủy viên Thông tin Anh (ICO) phạt TalkTalk 400.000 bảng ngày 5/10/2016, khi đó là mức phạt lớn nhất mà họ từng áp dụng.
+
+Cơ chế gói trong vài dòng. Trang của công ty môi giới cho tra khách hàng theo email, và chương trình ghép SQL bằng cách nối chữ người dùng gõ vào một chuỗi:
+
+```go
+// The unsafe way: the user's text becomes part of the SQL text.
+func unsafeLookup(ctx context.Context, conn *pgx.Conn, email string) {
+	sql := "SELECT id, name, email FROM customer WHERE email = '" + email + "' ORDER BY id"
+	fmt.Println("sent:", sql)
+	show(ctx, conn, sql)
+}
+```
+
+Database nhận một đoạn chữ duy nhất. Nó không thể biết phần nào do lập trình viên viết và phần nào do khách truy cập gõ, nên parser đọc tất cả như SQL.
+
+<Db05Concat />
+
+Với email bình thường, lần tra trả về một dòng. Với `x' OR '1'='1`, dấu nháy đóng chuỗi sớm, và `OR '1'='1'` thành điều kiện thứ hai đúng với mọi dòng, nên cả năm khách hàng trả về.
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Cùng một hàm với đầu vào bình thường và với chuỗi injection.">
+```text
+sent: SELECT id, name, email FROM customer WHERE email = 'an@example.com' ORDER BY id
+  row: 1 | An Nguyen | an@example.com
+  rows: 1
+sent: SELECT id, name, email FROM customer WHERE email = 'x' OR '1'='1' ORDER BY id
+  row: 1 | An Nguyen | an@example.com
+  row: 2 | Binh Tran | binh@example.com
+  row: 3 | Chi Le | chi@example.com
+  row: 4 | Dung Pham | dung@example.com
+  row: 5 | Em Vo | em@example.com
+  rows: 5
+```
+</TerminalOutput>
+
+Rò rỉ không giới hạn ở bảng mà câu truy vấn nhắc tên. Đầu vào tiếp theo thêm một SELECT thứ hai, và trang khách hàng trả về số dư từ `account`, một bảng nó không bao giờ định hiện ra.
+
+<Db05Leak />
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Id và số dư tài khoản trả về qua một lần tra customer.">
+```text
+sent: SELECT id, name, email FROM customer WHERE email = '' UNION SELECT id, cash_balance::text, '-' FROM account WHERE 'a'='a' ORDER BY id
+  row: 101 | 50000.00 | -
+  row: 102 | 12000.00 | -
+  row: 103 | 80000.00 | -
+  row: 104 | 5000.00 | -
+  row: 105 | 20000.00 | -
+  row: 106 | 7500.00 | -
+  rows: 6
+```
+</TerminalOutput>
+
+Chữ bị chèn chạy với quyền của chính tài khoản đăng nhập của chương trình, nên giới hạn đầu tiên cho thiệt hại là một tài khoản database chỉ được làm đúng những gì chương trình cần (bài 4). Cách sửa thật sự là ngừng trộn: giữ chữ của khách truy cập tránh xa câu SQL hoàn toàn. Tự escape dấu nháy bằng tay là con đường mong manh, vì sót một trường hợp là mở lại lỗ hổng.
+
+> **Nói khi phỏng vấn:** SQL injection xảy ra khi dữ liệu người dùng bị nối vào câu SQL, nên parser đọc nó như code; cách sửa là gửi giá trị tách khỏi câu SQL, không bao giờ dựng câu từ dữ liệu nhập.
+
+## 3. Tham số và prepared statement
+
+Cách sửa là gửi câu SQL và các giá trị tách nhau. Câu chữ giữ một chỗ giữ chỗ, `$1`, ở nơi giá trị sẽ vào, còn giá trị đi trong một thông điệp riêng như dữ liệu.
+
+```go
+// The safe way: the SQL text is fixed, and the value travels separately as $1.
+func safeLookup(ctx context.Context, conn *pgx.Conn, email string) {
+	sql := "SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id"
+	fmt.Println("sent:", sql, "with $1 =", email)
+	show(ctx, conn, sql, email)
+}
+```
+
+Ba đầu vào đó giờ trả về một dòng, không dòng và không dòng:
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Các chuỗi injection không khớp email nào, vì chúng chỉ là giá trị.">
+```text
+== parameter ==
+sent: SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id with $1 = an@example.com
+  row: 1 | An Nguyen | an@example.com
+  rows: 1
+sent: SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id with $1 = x' OR '1'='1
+  rows: 0
+sent: SELECT id, name, email FROM customer WHERE email = $1 ORDER BY id with $1 = ' UNION SELECT id, cash_balance::text, '-' FROM account WHERE 'a'='a
+  rows: 0
+```
+</TerminalOutput>
+
+Lý do nằm ở chỗ mỗi phần đi tới. Với câu có chỗ giữ chỗ, PostgreSQL parse câu chữ trước và chốt hình dạng của nó: một bảng, một điều kiện, một giá trị chưa biết. Giá trị được gắn vào hình dạng đó sau, nên không bao giờ bị parse. `x' OR '1'='1` chỉ là một chuỗi mà không email nào bằng.
+
+<Db05Bind />
+
+PostgreSQL cho thấy điều này mà không cần chương trình nào. `PREPARE` lưu một câu dưới một cái tên, và `EXECUTE` chạy nó với một giá trị:
+
+```sql
+PREPARE find_customer (text) AS
+    SELECT id, name, email FROM customer WHERE email = $1;
+
+EXECUTE find_customer('an@example.com');
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Một giá trị bình thường tìm ra một khách hàng.">
+```text
+ id |   name    |     email      
+----+-----------+----------------
+  1 | An Nguyen | an@example.com
+(1 row)
+```
+</TerminalOutput>
+
+Chuỗi injection đưa cho cùng câu lệnh đó lại chỉ là một giá trị:
+
+```sql
+EXECUTE find_customer('x'' OR ''1''=''1');
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Không email nào bằng chuỗi đó, nên không có dòng trả về.">
+```text
+ id | name | email 
+----+------+-------
+(0 rows)
+```
+</TerminalOutput>
+
+Parse một lần là lợi ích thứ hai. Một chương trình gửi cùng một lần tra cả nghìn lần dưới dạng prepared statement khiến server parse câu chữ một lần rồi chỉ gắn giá trị. Trong Go đó là `Prepare` rồi các lời gọi dùng cái tên. Một `Query` thường có đối số, như trong `safeLookup`, đi cùng đường đó, vì pgx mặc định chuẩn bị và cache câu lệnh trên kết nối.
+
+```go
+	fmt.Println("== prepared once, executed many times ==")
+	if _, err := conn.Prepare(ctx, "find_customer",
+		"SELECT id, name FROM customer WHERE email = $1"); err != nil {
+		log.Fatal(err)
+	}
+	for _, email := range []string{"an@example.com", "binh@example.com", "chi@example.com"} {
+		var id int
+		var name string
+		if err := conn.QueryRow(ctx, "find_customer", email).Scan(&id, &name); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("  %s -> %d %s\n", email, id, name)
+	}
+```
+
+<TerminalOutput command="go run ." label="Go + pgx · demo-db/go" caption="Một prepared statement, ba giá trị.">
+```text
+  an@example.com -> 1 An Nguyen
+  binh@example.com -> 2 Binh Tran
+  chi@example.com -> 3 Chi Le
+```
+</TerminalOutput>
+
+Planning là bước tách khỏi parsing. Với prepared statement, PostgreSQL lập plan cho mỗi lần trong năm lần thực thi đầu với giá trị thật (custom plan), rồi so với một plan bỏ qua giá trị (generic plan) và dùng lại generic nếu nó không đắt hơn nhiều. Sau tám lần thực thi trong demo, `pg_prepared_statements` cho thấy năm custom plan và ba generic plan.
+
+<Db05Plans />
+
+```sql
+SELECT name, custom_plans, generic_plans FROM pg_prepared_statements ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Năm custom plan, rồi generic plan được dùng lại ba lần.">
+```text
+     name      | custom_plans | generic_plans 
+---------------+--------------+---------------
+ find_customer |            5 |             3
+(1 row)
+```
+</TerminalOutput>
+
+Một prepared statement nằm trên một kết nối, nên pool mười kết nối cuối cùng có mười bản, mỗi bản được chuẩn bị lần đầu kết nối đó cần. Khi các giá trị chênh nhau nhiều, một plan dùng lại có thể hợp với vài giá trị mà tệ với số khác, và bài 11 cho thấy planner chọn thế nào. Và một chỗ giữ chỗ chỉ đứng thay cho một giá trị: tên bảng, tên cột hay chiều của ORDER BY không thể là tham số. Khi chương trình phải chọn một trong những thứ đó, nó chọn từ một danh sách cố định ngắn trong code của mình và không bao giờ dán chữ của người dùng.
+
+> **Nói khi phỏng vấn:** Prepared statement được parse một lần với chỗ giữ chỗ rồi chạy nhiều lần với giá trị gắn vào; vì giá trị không bao giờ bị parse như SQL nên không thể injection, và đỡ phải parse lặp lại.
+
+## 4. Stored function và procedure
+
+Công ty môi giới thu phí 0,15 phần trăm giá trị mỗi lệnh (giả định cho ví dụ này). App web hiện phí đó, app di động hiện phí đó, và báo cáo hằng đêm cộng nó lại. Mỗi chương trình giữ bản sao riêng của luật, và một hôm một nơi làm tròn khác đi rồi tổng không còn khớp.
+
+Một **stored function** chuyển luật vào database: một đoạn code có tên, giữ ngay trong đó, nhận giá trị và trả về một giá trị. Mọi chương trình đều gọi nó, nên chỉ có một bản.
+
+<Db05Where />
+
+```sql
+CREATE FUNCTION brokerage_fee(qty integer, price numeric) RETURNS numeric
+LANGUAGE sql IMMUTABLE
+RETURN round(qty * price * 0.0015, 2);
+```
+
+```sql
+SELECT id, qty, price, brokerage_fee(qty, price) AS fee
+FROM orders
+WHERE id <= 4
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Phí của bốn lệnh, tính ngay trong database.">
+```text
+ id | qty | price  |  fee  
+----+-----+--------+-------
+  1 | 100 | 120.50 | 18.08
+  2 | 200 |  95.20 | 28.56
+  3 | 500 |  27.10 | 20.33
+  4 | 300 |  68.00 | 30.60
+(4 rows)
+```
+</TerminalOutput>
+
+Thân hàm được lưu trong system catalog (`pg_proc`) và chạy bên trong server, cạnh dữ liệu. **Stored procedure** là người anh em để làm việc thay vì trả về giá trị. Nó được chạy bằng `CALL`, và có thể kiểm đầu vào, sửa dòng và từ chối. Hàm đứng được bên trong SELECT, như trên; procedure thì được gọi riêng. Procedure này từ chối khoản nạp không dương:
+
+```sql
+CREATE PROCEDURE deposit(acct integer, amount numeric)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF amount <= 0 THEN
+        RAISE EXCEPTION 'deposit must be positive, got %', amount;
+    END IF;
+    UPDATE account SET cash_balance = cash_balance + amount WHERE id = acct;
+END;
+$$;
+```
+
+```sql
+CALL deposit(101, -50.00);
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Luật nằm trong database, nên mọi bên gọi đều gặp nó.">
+```text
+ERROR:  deposit must be positive, got -50.00
+CONTEXT:  PL/pgSQL function deposit(integer,numeric) line 4 at RAISE
+```
+</TerminalOutput>
+
+Logic bên trong database có những cái giá đến từ chỗ nó nằm. Nó là một codebase thứ hai bằng ngôn ngữ khác, ở đây là PL/pgSQL, phải được quản lý phiên bản, triển khai và kiểm thử cạnh codebase của chương trình. Nó chạy trên server database, chiếc máy duy nhất mọi chương trình dùng chung, nên việc tính toán nặng ở đó không rải ra được bằng cách thêm server ứng dụng. Và một chương trình vẫn có thể bỏ qua lời gọi mà ghi thẳng vào bảng, trừ khi quyền của database cấm.
+
+Cái nó trả lại là một bản duy nhất của luật, và một việc nhiều bước nằm cạnh dữ liệu chỉ cần một vòng đi về thay vì nhiều. Hãy đặt các luật về dữ liệu và các bước ngắn bám sát dữ liệu vào database. Quy trình nghiệp vụ, lời gọi tới dịch vụ khác và tính toán nặng thì giữ trong chương trình.
+
+> **Nói khi phỏng vấn:** Stored function hay procedure giữ một luật ở một chỗ trong database và đỡ vòng đi về, đổi lại là codebase thứ hai trên server dùng chung; dùng cho luật dữ liệu, không dùng cho logic nghiệp vụ nặng.
+
+## 5. Trigger
+
+Bộ phận tuân thủ muốn có bản ghi mọi thay đổi số dư của một tài khoản: tài khoản nào, giá trị cũ, giá trị mới. Chương trình đổi số dư ở ba nơi, và một người có console SQL cũng đổi được. Nếu mỗi bên ghi phải nhớ thêm dòng audit, sẽ có hôm một bên quên.
+
+Một **trigger** chuyển nhiệm vụ đó vào database. Nó là một hàm mà database tự chạy khi một dòng được insert, update hay delete. Bảng audit này nhận một dòng từ hàm dưới đây:
+
+```sql
+CREATE TABLE account_audit (
+    id          serial PRIMARY KEY,
+    account_id  integer NOT NULL,
+    old_balance numeric(14,2) NOT NULL,
+    new_balance numeric(14,2) NOT NULL,
+    changed_at  timestamp NOT NULL DEFAULT now()
+);
+```
+
+```sql
+CREATE FUNCTION audit_balance() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO account_audit (account_id, old_balance, new_balance)
+    VALUES (OLD.id, OLD.cash_balance, NEW.cash_balance);
+    RETURN NEW;
+END;
+$$;
+```
+
+Bên trong hàm, `OLD` là dòng trước thay đổi và `NEW` là dòng sau đó. Trigger gắn hàm vào bảng `account`:
+
+```sql
+CREATE TRIGGER account_balance_audit
+AFTER UPDATE OF cash_balance ON account
+FOR EACH ROW
+WHEN (OLD.cash_balance IS DISTINCT FROM NEW.cash_balance)
+EXECUTE FUNCTION audit_balance();
+```
+
+`AFTER UPDATE OF cash_balance` chạy hàm sau khi số dư bị đổi, một lần cho mỗi dòng đã đổi, và mệnh đề `WHEN` bỏ qua các update để số dư nguyên như cũ. Trigger `BEFORE` thì chạy sớm hơn và có thể sửa hoặc từ chối dòng mới.
+
+<Db05Trigger />
+
+Giờ hai bên ghi đổi số dư bằng hai đường khác nhau, procedure ở mục 4 và một UPDATE thường:
+
+```sql
+CALL deposit(101, 2500.00);
+
+UPDATE account SET cash_balance = cash_balance - 1000.00 WHERE id = 104;
+
+SELECT account_id, old_balance, new_balance FROM account_audit ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Cả hai đường đều để lại dòng audit; không câu nào nhắc tới account_audit.">
+```text
+ account_id | old_balance | new_balance 
+------------+-------------+-------------
+        101 |    50000.00 |    52500.00
+        104 |     5000.00 |     4000.00
+(2 rows)
+```
+</TerminalOutput>
+
+Trigger thuộc về bảng. `\d account` liệt kê nó dưới `Triggers`, và catalog đứng sau dòng đó là `pg_trigger`:
+
+```sql
+\d account
+```
+
+<TerminalOutput command="psql -d demo_05" label="PostgreSQL 17 · psql" caption="Các dòng cuối nêu tên trigger và lúc nó chạy.">
+```text
+                    Table "public.account"
+    Column    |     Type      | Collation | Nullable | Default 
+--------------+---------------+-----------+----------+---------
+ id           | integer       |           | not null | 
+ customer_id  | integer       |           | not null | 
+ cash_balance | numeric(14,2) |           | not null | 
+Indexes:
+    "account_pkey" PRIMARY KEY, btree (id)
+Check constraints:
+    "account_cash_balance_check" CHECK (cash_balance >= 0::numeric)
+Foreign-key constraints:
+    "account_customer_id_fkey" FOREIGN KEY (customer_id) REFERENCES customer(id)
+Referenced by:
+    TABLE "orders" CONSTRAINT "orders_account_id_fkey" FOREIGN KEY (account_id) REFERENCES account(id)
+Triggers:
+    account_balance_audit AFTER UPDATE OF cash_balance ON account FOR EACH ROW WHEN (old.cash_balance IS DISTINCT FROM new.cash_balance) EXECUTE FUNCTION audit_balance()
+
+```
+</TerminalOutput>
+
+Đó cũng là rủi ro: câu lệnh không cho thấy nó. Người đọc `UPDATE account ...` thấy một thay đổi, còn database làm nhiều hơn. Một trigger thêm về sau có thể chèn một bước nữa, như tổng theo ngày, mỗi cái cộng thêm thời gian cho mọi lần ghi, và một UPDATE hàng loạt một triệu dòng kích hoạt trigger một triệu lần. Trigger bị lỗi khiến lần ghi đã kích hoạt nó cũng lỗi theo; bài 12 giải thích vì sao hai việc đó cùng thành hoặc cùng bại.
+
+<Db05Hidden />
+
+Dùng trigger cho thứ nhỏ mà phải đúng với mọi bên ghi: một dòng audit, một bản sao giữ đồng bộ. Đừng đưa vào quy trình nghiệp vụ, việc chậm và lời gọi ra hệ thống ngoài. Khi một constraint (bài 4) hay một lời gọi hàm trong chương trình nói rõ luật ở chỗ người đọc thấy được, hãy ưu tiên cái đó. Và khi một lần ghi làm điều không ai ngờ, hãy liệt kê các trigger của bảng trước tiên.
+
+> **Nói khi phỏng vấn:** Trigger chạy một hàm tự động khi có ghi, nên một luật như audit đúng với mọi bên ghi; cái giá là logic bị giấu và cộng thêm việc cho mỗi lần ghi, nên giữ trigger nhỏ và dùng `\d` để thấy chúng.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Connection (kết nối)** | Một kênh tới một phiên trên server; mở nó tốn một lần bắt tay, một lần đăng nhập và một tiến trình server. |
+| **Connection pool** | Một nhóm nhỏ kết nối đang mở, cho yêu cầu mượn rồi trả lại. |
+| **SQL injection** | Dữ liệu người dùng bị nối vào câu SQL, nên parser đọc nó như code. |
+| **Tham số (placeholder)** | Một `$1` trong câu SQL; giá trị đi riêng và không bao giờ bị parse. |
+| **Prepared statement** | SQL được parse một lần với chỗ giữ chỗ, rồi chạy nhiều lần với giá trị gắn vào. |
+| **Stored function** | Code có tên trong database, nhận giá trị và trả về một giá trị; dùng được trong SELECT. |
+| **Stored procedure** | Code có tên trong database, làm việc và được chạy bằng `CALL`. |
+| **Trigger** | Hàm mà database tự chạy khi một dòng được insert, update hay delete. |
+
+1. Dùng pool, giữ nó nhỏ, và giữ nó dưới `max_connections` của server.
+2. Không bao giờ dựng SQL bằng cách nối chữ người dùng vào; gửi giá trị dưới dạng tham số.
+3. Chỗ giữ chỗ chỉ đứng thay một giá trị; chọn tên bảng, tên cột và chiều sắp xếp từ một danh sách cố định trong code.
+4. Đặt luật vào stored function khi nhiều chương trình cần cùng luật cạnh dữ liệu; logic nặng giữ trong chương trình.
+5. Giữ trigger nhỏ và ít, và xem `\d table` khi một lần ghi làm điều bất ngờ.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao ứng dụng dùng connection pool, và pool quá lớn thì hỏng ở đâu?" label="Gợi ý trả lời">
+- Mở một kết nối tốn một lần bắt tay, một lần đăng nhập và một tiến trình server, nên pool trả giá đó một lần rồi cho mượn.
+- Pool quá lớn làm server chật chội và có thể chạm `max_connections`.
+- Pool quá nhỏ khiến yêu cầu phải chờ kết nối.
+</InterviewQ>
+
+<InterviewQ q="SQL injection hoạt động thế nào, và phòng chống ra sao?" label="Gợi ý trả lời">
+- Dữ liệu người dùng bị nối vào câu SQL, nên parser đọc một phần của nó như SQL.
+- Cách sửa là gửi giá trị dưới dạng tham số, tách khỏi câu chữ.
+- Một tài khoản chỉ được làm đúng những gì chương trình cần sẽ chặn bớt thiệt hại.
+</InterviewQ>
+
+<InterviewQ q="Vì sao prepared statement chặn được injection, và nó còn cho bạn điều gì nữa?" label="Gợi ý trả lời">
+- Câu có chỗ giữ chỗ được parse trước và hình dạng được chốt; giá trị gắn vào sau và không bao giờ bị parse.
+- Câu lệnh được parse một lần và chạy nhiều lần.
+- Chỗ giữ chỗ không đứng thay tên bảng hay tên cột, nên những thứ đó lấy từ một danh sách cố định.
+</InterviewQ>
+
+<InterviewQ q="Stored function và stored procedure khác nhau thế nào, và khi nào bạn đặt logic vào database?" label="Gợi ý trả lời">
+- Function trả về một giá trị và dùng được trong SELECT; procedure chạy bằng `CALL` và làm việc.
+- Logic trong database cho một bản duy nhất của luật với mọi chương trình và đỡ vòng đi về cho các bước chạm vào dữ liệu.
+- Nó thêm codebase thứ hai trên server dùng chung, nên logic nghiệp vụ nặng giữ trong chương trình.
+</InterviewQ>
+
+<InterviewQ q="Trigger là gì, và rủi ro của nó là gì?" label="Gợi ý trả lời">
+- Một hàm database tự chạy khi một dòng được insert, update hay delete, ví dụ để ghi một dòng audit.
+- Nó đúng với mọi bên ghi, dù lần ghi đến bằng đường nào.
+- Logic bị giấu khỏi câu lệnh, cộng thêm việc cho mỗi lần ghi và chạy một lần cho mỗi dòng trong update hàng loạt.
+</InterviewQ>
+
+</Vi>
