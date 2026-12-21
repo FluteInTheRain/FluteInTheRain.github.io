@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-21 — DSA bài 6–14: hoàn tất series (nhánh `feat/dsa-posts-6-14`)
+
+- **Đã làm:** viết nốt 9 bài còn lại (đệ quy, quy hoạch động, quicksort/quickselect, linked list, BST, heap, trie, đồ thị, space complexity + tối ưu), mỗi bài có quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ), demo Python và test trong `demo-dsa/`. Bài 14 có thêm bảng tóm tắt cả series (Big O của bài 1–13 + "cấu trúc nào cho việc nào"). Bài 10–14 do 5 agent Sonnet làm song song (bài 13 nối tiếp phần dở của lần trước); lead tự xem hình và sửa 3 chỗ chữ đè (nhãn heap, chỉ số trong hình heap-list, giá `$40` trong hình Dijkstra).
+- **Cổng:** `codecheck`, `ladder`, `check:quiz-mix` đạt cả 5 bài; 800 test pass; build sạch.
+- **Ai quyết:** Khang bảo "làm tiếp toàn bộ"; AI viết.
+- **Chưa chốt:** bài 14 dài 3.537 từ, vượt trần 2.600 vì bảng tóm tắt (~1.100 từ), phần còn lại ~2.450; Khang quyết giữ hay tách bảng ra trang riêng. Chế độ tối và tiếng Việt của hình mới chỉ kiểm qua code (không có hex), chưa xem bằng mắt; lead chỉ xem hình sáng/EN của bài. Hình quiz (bộ 3–5) chưa ai xem bằng mắt. Khang chưa đọc bài 6–14.
+
 ## 2026-12-18 — Series mới: Cấu trúc dữ liệu và giải thuật (DSA), bài 1–5 (nhánh `feat/dsa-series`)
 
 - **Đã làm:** series `dsa` 14 bài, dựa trên sách "A Common-Sense Guide to Data Structures and Algorithms" (bản 2, Jay Wengrow), code Python. Bài 1–5 đã đăng: mảng/set/tìm nhị phân, Big O, sắp xếp đơn giản, hash table, stack và queue. Mỗi bài 5 mục theo khuôn bốn câu hỏi nối nhân quả (vì sao có nó → vậy cần → muốn vậy → vì vậy nên dùng/không dùng), mỗi mục có hình, cuối bài `Remember this` + 5 `<InterviewQ>`, quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ). Thêm mục series `dsa` vào `src/data/series.ts` (bài 6–14 hiện "soon"). Kiểm bằng `scripts/dsa/ladder.ts` và `scripts/dsa/codecheck.ts` (code trong bài phải là trích đoạn của `demo-dsa/*.py`). Spec: `docs/superpowers/specs/2026-12-18-dsa-series-design.md`.

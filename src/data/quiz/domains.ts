@@ -130,6 +130,15 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'dsa-simple-sorts': 'interview',
   'dsa-hash-tables': 'interview',
   'dsa-stacks-queues': 'interview',
+  'dsa-recursion': 'interview',
+  'dsa-dynamic-programming': 'interview',
+  'dsa-quicksort-quickselect': 'interview',
+  'dsa-linked-lists': 'interview',
+  'dsa-binary-search-trees': 'interview',
+  'dsa-heaps': 'interview',
+  'dsa-tries': 'interview',
+  'dsa-graphs': 'interview',
+  'dsa-space-and-optimization': 'interview',
   'net-http-1-1': 'interview',
   'net-tls-and-https': 'interview',
   'net-http-2-http-3-quic': 'interview',
@@ -240,6 +249,15 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'dsa-simple-sorts': 'v2', // 25 questions
   'dsa-hash-tables': 'v2', // 25 questions
   'dsa-stacks-queues': 'v2', // 25 questions
+  'dsa-recursion': 'v2', // 25 questions
+  'dsa-dynamic-programming': 'v2', // 25 questions
+  'dsa-quicksort-quickselect': 'v2', // 25 questions
+  'dsa-linked-lists': 'v2', // 25 questions
+  'dsa-binary-search-trees': 'v2', // 25 questions
+  'dsa-heaps': 'v2', // 25 questions
+  'dsa-tries': 'v2', // 25 questions
+  'dsa-graphs': 'v2', // 25 questions
+  'dsa-space-and-optimization': 'v2', // 25 questions
   'net-http-1-1': 'v2', // 25 questions
   'net-tls-and-https': 'v2', // 25 questions
   'net-http-2-http-3-quic': 'v2', // 25 questions
@@ -336,6 +354,15 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'dsa-simple-sorts': 2,
   'dsa-hash-tables': 2,
   'dsa-stacks-queues': 2,
+  'dsa-recursion': 2,
+  'dsa-dynamic-programming': 2,
+  'dsa-quicksort-quickselect': 2,
+  'dsa-linked-lists': 2,
+  'dsa-binary-search-trees': 2,
+  'dsa-heaps': 2,
+  'dsa-tries': 2,
+  'dsa-graphs': 2,
+  'dsa-space-and-optimization': 2,
   'net-http-1-1': 2,
   'net-tls-and-https': 2,
   'net-http-2-http-3-quic': 2,
