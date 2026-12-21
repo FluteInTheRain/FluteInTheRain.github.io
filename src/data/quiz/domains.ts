@@ -149,6 +149,10 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'net-debugging-and-mock-interview': 'interview',
   // db: Database series (2026-12-21)
   'db-relational-model': 'interview',
+  'db-sql-basics': 'interview',
+  'db-joins-aggregates': 'interview',
+  'db-constraints-views': 'interview',
+  'db-sql-from-code': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -270,6 +274,10 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'net-debugging-and-mock-interview': 'v2', // 25 questions
   // db: Database series (2026-12-21)
   'db-relational-model': 'v2', // 25 questions
+  'db-sql-basics': 'v2', // 25 questions
+  'db-joins-aggregates': 'v2', // 25 questions
+  'db-constraints-views': 'v2', // 25 questions
+  'db-sql-from-code': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
