@@ -7,7 +7,7 @@ Run (needs Docker):
 
     bash demo-db/capture.sh 01
 
-This starts the container (port 55432, no volume), resets schema `public`, loads `schema.sql`,
+This starts the container (host port 127.0.0.1:55432, no volume), resets schema `public`, loads `schema.sql`,
 runs `demo-db/01-*.sql` and writes `demo-db/out/01.txt` (stdout + stderr). Safe to repeat;
 output is reproducible (fixed timestamps, every SELECT has ORDER BY).
 
