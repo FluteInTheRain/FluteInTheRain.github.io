@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-21 — Database đợt A: bài 2–5 (nhánh `feat/db-wave-a`, xếp chồng trên `feat/db-series`)
+
+- **Đã làm:** 4 bài, mỗi bài có quiz 25 câu: 2 `db-sql-basics` (DDL/DML, thứ tự logic của câu lệnh, NULL và logic ba giá trị; case The Register "Who, Me?" UPDATE quên WHERE), 3 `db-joins-aggregates` (inner/left join, GROUP BY/HAVING, window function, subquery/EXISTS; case Cloudflare 18/11/2025 truy vấn metadata không lọc theo database làm mỗi cột trả về hai lần), 4 `db-constraints-views` (ràng buộc, ON DELETE, kiểu cho tiền/thời gian, view/materialized view, GRANT; case chỉ số Vancouver Stock Exchange 1982–83), 5 `db-sql-from-code` (kết nối và pool, SQL injection, prepared statement, function, trigger; demo Go + pgx; case TalkTalk 2015). `capture.sh` giờ dùng một database riêng cho mỗi bài để chạy song song.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 4 bài; 822 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài và một bộ quiz mỗi bài, gửi sửa chữ đè, chữ tràn, câu VI chưa tự nhiên.
+- **Ai quyết:** Khang duyệt bài 1 và bảo làm tiếp, không dùng agent review. 4 agent Sonnet viết song song, lead tự kiểm.
+- **Chưa chốt:** Khang chưa đọc bài 2–5. Số liệu TalkTalk đối chiếu qua Wikipedia (trang ICO trả 403). Một số khẳng định ở bài 4 lấy từ tài liệu PostgreSQL, không có demo (RESTRICT vs NO ACTION, REFRESH CONCURRENTLY).
+
 ## 2026-12-21 — Series mới: Cơ sở dữ liệu (Database), công cụ + bài 1 (nhánh `feat/db-series`)
 
 - **Đã làm:** series `db` 14 bài dựa trên sách "Database System Concepts" (bản 7, Silberschatz, Korth, Sudarshan): phần lõi ch. 2–7 (SQL, thiết kế) và 12–19 (lưu trữ, index, truy vấn, transaction, đồng thời, khôi phục), chỉ trên một máy; phân tán để cho series DDIA. Thêm `scripts/db/ladder.ts`, `scripts/db/codecheck.ts` (SQL/Go trong bài phải trùng byte với `demo-db/`), thư mục `demo-db/` (PostgreSQL 17 trong Docker, `capture.sh` chụp kết quả chạy lại giống hệt; cổng chỉ mở ở 127.0.0.1), mục series `db` (ảnh bìa ngăn tủ thẻ thư viện, public domain). Bài 1 `db-relational-model` (vì sao dùng database thay file với case Public Health England 10/2020 mất 15.841 ca vì giới hạn dòng của `.xls`, bảng/dòng/cột, schema vs instance, các loại khóa, foreign key, sơ đồ bộ phận của database) + quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ). Spec: `docs/superpowers/specs/2026-12-21-db-series-design.md`, plan: `docs/superpowers/plans/2026-12-21-db-series.md`.
