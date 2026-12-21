@@ -397,6 +397,10 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'db-joins-aggregates': 2,
   'db-constraints-views': 2,
   'db-sql-from-code': 2,
+  'db-er-design': 2,
+  'db-normalization': 2,
+  'db-storage-pages': 2,
+  'db-indexes': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
