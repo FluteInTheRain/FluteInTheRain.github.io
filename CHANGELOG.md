@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-21 — Series mới: Cơ sở dữ liệu (Database), công cụ + bài 1 (nhánh `feat/db-series`)
+
+- **Đã làm:** series `db` 14 bài dựa trên sách "Database System Concepts" (bản 7, Silberschatz, Korth, Sudarshan): phần lõi ch. 2–7 (SQL, thiết kế) và 12–19 (lưu trữ, index, truy vấn, transaction, đồng thời, khôi phục), chỉ trên một máy; phân tán để cho series DDIA. Thêm `scripts/db/ladder.ts`, `scripts/db/codecheck.ts` (SQL/Go trong bài phải trùng byte với `demo-db/`), thư mục `demo-db/` (PostgreSQL 17 trong Docker, `capture.sh` chụp kết quả chạy lại giống hệt; cổng chỉ mở ở 127.0.0.1), mục series `db` (ảnh bìa ngăn tủ thẻ thư viện, public domain). Bài 1 `db-relational-model` (vì sao dùng database thay file với case Public Health England 10/2020 mất 15.841 ca vì giới hạn dòng của `.xls`, bảng/dòng/cột, schema vs instance, các loại khóa, foreign key, sơ đồ bộ phận của database) + quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ). Spec: `docs/superpowers/specs/2026-12-21-db-series-design.md`, plan: `docs/superpowers/plans/2026-12-21-db-series.md`.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt; 814 test pass; build sạch; lead tự xem hình sáng/tối, EN/VI.
+- **Ai quyết:** Khang: mục tiêu (cốt lõi, áp dụng thực tế, phỏng vấn middle), cách A (cả hai nửa, góc thực hành), bốn câu hỏi chỉ là khung ngầm (không nhãn, không hỏi đáp), bỏ mục "tra ở đâu", không giới hạn số từ, không dùng agent review, duyệt bài 1. AI: ví dụ xuyên suốt là công ty môi giới nhỏ, bài 5 dùng Go + pgx, dời window function sang bài 3, bỏ recursive CTE.
+- **Chưa chốt:** bài 1 chưa xem ở màn hình 360px. Bài 2–14 làm theo 3 đợt (2–5, 6–9, 10–14).
+
 ## 2026-12-21 — DSA bài 6–14: hoàn tất series (nhánh `feat/dsa-posts-6-14`)
 
 - **Đã làm:** viết nốt 9 bài còn lại (đệ quy, quy hoạch động, quicksort/quickselect, linked list, BST, heap, trie, đồ thị, space complexity + tối ưu), mỗi bài có quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ), demo Python và test trong `demo-dsa/`. Bài 14 có thêm bảng tóm tắt cả series (Big O của bài 1–13 + "cấu trúc nào cho việc nào"). Bài 10–14 do 5 agent Sonnet làm song song (bài 13 nối tiếp phần dở của lần trước); lead tự xem hình và sửa 3 chỗ chữ đè (nhãn heap, chỉ số trong hình heap-list, giá `$40` trong hình Dijkstra).
