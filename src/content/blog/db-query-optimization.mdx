@@ -1,0 +1,1389 @@
+---
+title: "Query optimization: how the planner chooses, and why it sometimes chooses badly"
+title_vi: "Tối ưu truy vấn: planner chọn thế nào, và vì sao đôi khi chọn sai"
+description: "How the cost-based planner picks a plan from statistics, what happens when its row estimate is wrong, why it skips an index, and how to fix N+1 queries and slow pagination."
+description_vi: "Planner dựa trên chi phí chọn plan từ thống kê ra sao, chuyện gì xảy ra khi ước lượng số dòng sai, vì sao nó bỏ qua index, và cách sửa truy vấn N+1 và phân trang chậm."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "query-optimization", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Neon incident report: delayed start of compute operations (30 May 2025)", author: "Neon", url: "https://neon.com/blog/delayed-start-compute-operations-triggering-event" }
+  - { title: "PostgreSQL 17 documentation: Statistics used by the planner", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/planner-stats.html" }
+  - { title: "PostgreSQL 17 documentation: Row estimation examples", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/row-estimation-examples.html" }
+  - { title: "PostgreSQL 17 documentation: Using EXPLAIN", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/using-explain.html" }
+  - { title: "PostgreSQL 17 documentation: Planner cost constants", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/runtime-config-query.html" }
+  - { title: "PostgreSQL 17 documentation: Indexes on expressions", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/indexes-expressional.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db11Choice from '../../components/mdx/Db11Choice.astro';
+import Db11Corr from '../../components/mdx/Db11Corr.astro';
+import Db11Cost from '../../components/mdx/Db11Cost.astro';
+import Db11Ignore from '../../components/mdx/Db11Ignore.astro';
+import Db11Keyset from '../../components/mdx/Db11Keyset.astro';
+import Db11Order from '../../components/mdx/Db11Order.astro';
+import Db11Stale from '../../components/mdx/Db11Stale.astro';
+import Db11Stats from '../../components/mdx/Db11Stats.astro';
+import Db11Trips from '../../components/mdx/Db11Trips.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+
+Yesterday the query ran in milliseconds. Today it runs for minutes, and nobody changed the code. The cause is usually the planner: the part of the engine that picks how to run the query. This post shows how it chooses, what it knows about the data, and the handful of ways its choice goes wrong.
+
+| Idea | The problem it removes |
+|---|---|
+| **Cost-based optimizer** | Many ways to answer one query, and no way to tell which is cheapest. |
+| **Statistics** | A planner that guesses about the data instead of knowing its shape. |
+| **Cardinality estimate** | A plan built on a wrong row count. |
+| **Join order** | A join that starts from a million rows when it could start from one. |
+| **Why the planner skips an index** | An index that exists and is never used. |
+| **N+1 queries** | One screen that sends a thousand queries. |
+| **Slow-query fixes** | Not knowing what to try first. |
+
+<Db01Engine highlight="planner" />
+
+## 1. The planner picks the cheapest plan
+
+The orders of one account can be found by reading all 9,355 pages of the table, or by following an index to a few of them. Post 10 showed that a query plan is a tree of steps, and that one SQL statement can be run by many different plans that all return the same rows. Someone has to choose, and the application does not: the planner does, every time a statement arrives.
+
+It is a **cost-based optimizer** (query optimizer). For each candidate plan it computes a number, the cost, and it runs the cheapest. Cost is an estimate of the work: how many pages the plan reads and how many rows it handles, each multiplied by a weight. It is measured in made-up units, not milliseconds. The units only have to be comparable between plans of the same query.
+
+<Db11Choice />
+
+With no index on `account_id`, there is only one way to run this query, and `EXPLAIN` prints its price.
+
+```sql
+EXPLAIN SELECT * FROM orders WHERE account_id = 10042;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With no index on account_id, the only plan is a Seq Scan, priced at 21,855.">
+```text
+                         QUERY PLAN                          
+-------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=996 width=41)
+   Filter: (account_id = 10042)
+(2 rows)
+```
+</TerminalOutput>
+
+The Seq Scan costs 21,855.38. That number is not a measurement. It is built from the table's size: 9,355 pages at 1.0 each, 1,000,030 rows at 0.01 each, and one filter check per row at 0.0025.
+
+<Db11Cost />
+
+Add the index from post 9 and the planner has more candidates. It prices them all and the bitmap scan wins at 2,906.
+
+```sql
+CREATE INDEX orders_account_idx ON orders (account_id);
+EXPLAIN SELECT * FROM orders WHERE account_id = 10042;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With the index in place the planner prices new plans and picks the Bitmap Heap Scan at 2,906.">
+```text
+                                     QUERY PLAN                                     
+------------------------------------------------------------------------------------
+ Bitmap Heap Scan on orders  (cost=12.14..2906.12 rows=996 width=41)
+   Recheck Cond: (account_id = 10042)
+   ->  Bitmap Index Scan on orders_account_idx  (cost=0.00..11.89 rows=996 width=0)
+         Index Cond: (account_id = 10042)
+(4 rows)
+```
+</TerminalOutput>
+
+Switching the bitmap scan off shows the runner-up. A plain Index Scan costs 3,806, because it fetches the table page of every row it finds, one at a time. The planner is not told which plan to use. It compares prices.
+
+```sql
+SET enable_bitmapscan = off;
+EXPLAIN SELECT * FROM orders WHERE account_id = 10042;
+RESET enable_bitmapscan;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The runner-up, a plain Index Scan, costs 3,806: more than the winner, far less than the Seq Scan.">
+```text
+                                      QUERY PLAN                                       
+---------------------------------------------------------------------------------------
+ Index Scan using orders_account_idx on orders  (cost=0.42..3805.85 rows=996 width=41)
+   Index Cond: (account_id = 10042)
+(2 rows)
+```
+</TerminalOutput>
+
+For a query that joins many tables, the number of candidate plans grows so fast that the planner cannot price them all. From 12 tables in one query it switches to a heuristic search (`geqo_threshold`). Either way the loop is the same: generate plans, price them from estimates, run the cheapest. That makes the planner exactly as good as its estimates, which come from statistics.
+
+> **Say it in an interview:** The planner is a cost-based optimizer: it prices every candidate plan from estimated pages and rows and runs the cheapest, so a plan is only as good as the estimates under it.
+
+## 2. Statistics: what the planner knows
+
+To price a plan the planner needs the size of the table and, for each filter, how many rows will pass. It cannot read the table to find out, because reading the table is the work it is trying to avoid. So it keeps a summary. `ANALYZE` reads a sample of each table and stores, per column, how many distinct values there are, which values are the most common and how often, and a **histogram** that cuts the remaining values into ranges holding equal numbers of rows. Autovacuum re-runs `ANALYZE` in the background after roughly a tenth of a table has changed.
+
+The summary is visible in the catalog view `pg_stats`. Here are the two columns of `orders` that a brokerage filters on all the time:
+
+```sql
+SELECT attname, n_distinct, most_common_vals, most_common_freqs
+FROM pg_stats
+WHERE tablename = 'orders' AND attname IN ('status', 'symbol')
+ORDER BY attname;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The planner's knowledge of status and symbol: distinct counts, the common values and how often each occurs.">
+```text
+ attname | n_distinct |     most_common_vals      |                        most_common_freqs                         
+---------+------------+---------------------------+------------------------------------------------------------------
+ status  |          3 | {filled,cancelled,open}   | {0.89946,0.070534885,0.0300051}
+ symbol  |          6 | {PVS,FPT,VNM,HPG,VCB,SHB} | {0.16723499,0.16688299,0.16674,0.16648501,0.16640201,0.16625501}
+(2 rows)
+```
+</TerminalOutput>
+
+`status` has 3 values and `filled` takes 89.9% of the rows. `symbol` has 6 values, each close to one sixth. By default `ANALYZE` reads a sample of 30,000 rows, so on a big table these numbers are close but not exact. The demo file raises `default_statistics_target` so that `ANALYZE` reads every row, which makes each number here repeat on every run.
+
+<Db11Stats />
+
+The estimate is then plain arithmetic: stored frequency times the row count. For `status = 'open'` it is 0.0300051 × 1,000,030. The plan shows it as `rows=` next to what really happened:
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF) SELECT * FROM orders WHERE status = 'open';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="estimate rows=30006, actual rows=30006: the stored frequency predicted the count exactly.">
+```text
+                                        QUERY PLAN                                         
+-------------------------------------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=30006 width=41) (actual rows=30006 loops=1)
+   Filter: (status = 'open'::text)
+   Rows Removed by Filter: 970024
+(3 rows)
+```
+</TerminalOutput>
+
+A range filter uses the histogram instead. Roughly 71,500 orders cost less than 20, and the planner says so without reading a row:
+
+```sql
+SELECT count(*) AS under_20 FROM orders WHERE price < 20;
+EXPLAIN SELECT * FROM orders WHERE price < 20;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A range predicate is estimated from the histogram: 71,490 estimated against 71,499 real.">
+```text
+ under_20 
+----------
+    71499
+(1 row)
+
+                          QUERY PLAN                           
+---------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=71490 width=41)
+   Filter: (price < '20'::numeric)
+(2 rows)
+```
+</TerminalOutput>
+
+Statistics are a snapshot. They describe the table as it was at the last `ANALYZE`, and the cost of keeping them is a pass over a sample of the table, which is why it is not done on every write.
+
+> **Say it in an interview:** The planner estimates from statistics gathered by ANALYZE (row count, distinct values, most common values, histograms), not from the data itself, so the statistics must be fresh enough to describe the table.
+
+## 3. When the estimate is wrong
+
+On 16 May 2025, Neon's control plane lost the ability to suspend idle databases in its us-east-1 region. A scheduled job ran a query with several joins against the `computes` table. The query's execution plan changed: the planner picked a poor index and scanned millions of pages to return a couple of thousand rows, and the query went from a few hundred milliseconds to more than 100 seconds. Neon's report says that running `ANALYZE computes` refreshed the statistics and brought the plan back to normal. The slow queries saturated the database CPU, so the job could not suspend idle machines, and more stayed running than planned. Refreshing the statistics was enough to bring the old plan back.
+
+The number every plan choice rests on is the **cardinality estimate**: how many rows the planner expects each step to produce. A wrong estimate makes a plan that is the cheapest on paper and the slowest in practice. The most common cause is stale statistics after a big change. Here a batch of 500,000 new orders arrives with a status that did not exist at the last `ANALYZE`. The demo wraps the experiment in `BEGIN` and `ROLLBACK` so the rows disappear again.
+
+```sql
+BEGIN;
+INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at)
+SELECT 2000000 + g, 10001 + (g % 1000), 'FPT', 'buy', 100, 100.00, 'pending', timestamp '2026-06-01' + g * interval '1 second'
+FROM generate_series(1, 500000) AS g;
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF)
+SELECT a.id, o.id FROM orders o JOIN account a ON a.id = o.account_id WHERE o.status = 'pending';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Statistics say status = 'pending' matches 1 row, so the planner chooses a Nested Loop. The real count is 500,000.">
+```text
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=0.70..14.10 rows=1 width=8) (actual rows=500000 loops=1)
+   ->  Index Scan using orders_status_idx on orders o  (cost=0.43..5.79 rows=1 width=8) (actual rows=500000 loops=1)
+         Index Cond: (status = 'pending'::text)
+   ->  Index Only Scan using account_pkey on account a  (cost=0.28..8.29 rows=1 width=4) (actual rows=1 loops=500000)
+         Index Cond: (id = o.account_id)
+         Heap Fetches: 500000
+(6 rows)
+```
+</TerminalOutput>
+
+The planner has never heard of `pending`, so it estimates one row. For one row, a Nested Loop that looks up the account by key is the cheapest plan. It runs 500,000 times. Refresh the statistics and the same query gets a different plan:
+
+```sql
+ANALYZE orders;
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF)
+SELECT a.id, o.id FROM orders o JOIN account a ON a.id = o.account_id WHERE o.status = 'pending';
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="After ANALYZE the estimate is 500,000 and the plan becomes a Hash Join that reads account once.">
+```text
+                                                          QUERY PLAN                                                          
+------------------------------------------------------------------------------------------------------------------------------
+ Hash Join  (cost=30.06..21926.61 rows=500000 width=8) (actual rows=500000 loops=1)
+   Hash Cond: (o.account_id = a.id)
+   ->  Index Scan using orders_status_idx on orders o  (cost=0.43..20578.95 rows=500000 width=8) (actual rows=500000 loops=1)
+         Index Cond: (status = 'pending'::text)
+   ->  Hash  (cost=17.06..17.06 rows=1006 width=4) (actual rows=1006 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 44kB
+         ->  Seq Scan on account a  (cost=0.00..17.06 rows=1006 width=4) (actual rows=1006 loops=1)
+(7 rows)
+```
+</TerminalOutput>
+
+<Db11Stale />
+
+The second cause is columns that are not independent. The planner multiplies the fraction of rows each condition keeps, as if the conditions had nothing to do with each other. In `order_venue`, a table made by joining each order to its instrument's exchange, the symbol decides the exchange: every `SHB` order is on `HNX`.
+
+```sql
+CREATE TABLE order_venue AS
+SELECT o.id, o.symbol, i.exchange FROM orders o JOIN instrument i USING (symbol);
+ANALYZE order_venue;
+SELECT count(*) AS shb_on_hnx FROM order_venue WHERE symbol = 'SHB' AND exchange = 'HNX';
+EXPLAIN SELECT * FROM order_venue WHERE symbol = 'SHB' AND exchange = 'HNX';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Independent-column estimate: 55,446 rows, against 166,260 real.">
+```text
+ shb_on_hnx 
+------------
+     166260
+(1 row)
+
+                             QUERY PLAN                             
+--------------------------------------------------------------------
+ Seq Scan on order_venue  (cost=0.00..20440.45 rows=55446 width=12)
+   Filter: ((symbol = 'SHB'::text) AND (exchange = 'HNX'::text))
+(2 rows)
+```
+</TerminalOutput>
+
+One sixth times one third is one eighteenth, so the estimate is a third of the truth. The fix is to tell the planner about the dependency, so it stops multiplying:
+
+```sql
+CREATE STATISTICS venue_dep (dependencies) ON symbol, exchange FROM order_venue;
+ANALYZE order_venue;
+EXPLAIN SELECT * FROM order_venue WHERE symbol = 'SHB' AND exchange = 'HNX';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With dependency statistics the estimate matches the real count.">
+```text
+                             QUERY PLAN                              
+---------------------------------------------------------------------
+ Seq Scan on order_venue  (cost=0.00..20440.45 rows=166260 width=12)
+   Filter: ((symbol = 'SHB'::text) AND (exchange = 'HNX'::text))
+(2 rows)
+```
+</TerminalOutput>
+
+<Db11Corr />
+
+You find these by reading the plan the way post 10 taught: `EXPLAIN ANALYZE` prints the estimate and the actual count side by side, and a step where they differ by a factor of ten or more is where the plan went wrong. The remedies follow the cause: `ANALYZE` after a bulk load, a higher statistics target for a skewed column, and `CREATE STATISTICS` for columns that depend on each other.
+
+> **Say it in an interview:** A bad plan usually comes from a bad row estimate, caused by stale statistics or correlated columns; compare estimated and actual rows in EXPLAIN ANALYZE and fix the statistics, not the query.
+
+## 4. Join order
+
+A join takes two inputs and produces one output, and that output is the input of the next join. If the first join produces a million rows, every join after it works on a million rows. So the order in which three tables are joined can change the cost by orders of magnitude while the answer stays the same.
+
+Take the orders of one customer, found by email. The filter leaves one customer, who has one account, which has about a thousand orders. The planner starts where the filter is. It first needs an index on `account.customer_id`, the foreign key from post 1, which PostgreSQL does not create by itself.
+
+```sql
+CREATE INDEX account_customer_idx ON account (customer_id);
+ANALYZE account;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, o.symbol, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE c.email = 'c42@example.com';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The planner starts at customer, where the filter leaves one row, and ends with 996 order rows.">
+```text
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Nested Loop (actual rows=996 loops=1)
+   ->  Nested Loop (actual rows=1 loops=1)
+         ->  Index Scan using customer_email_key on customer c (actual rows=1 loops=1)
+               Index Cond: (email = 'c42@example.com'::text)
+         ->  Index Scan using account_customer_idx on account a (actual rows=1 loops=1)
+               Index Cond: (customer_id = c.id)
+   ->  Index Scan using orders_account_idx on orders o (actual rows=996 loops=1)
+         Index Cond: (account_id = a.id)
+(8 rows)
+```
+</TerminalOutput>
+
+The query names `orders` first, but the plan starts at `customer`: one row, then one account, then the 996 orders through `orders_account_idx`. The planner is free to reorder joins, because the result of an inner join does not depend on the order. It searches the possible orders and prices each one. You do not choose the order, and you should not try to.
+
+To see what the search saves, `join_collapse_limit = 1` tells the planner to keep the order as written. Now the million orders are joined to their accounts first and the filter on the customer comes last:
+
+```sql
+SET join_collapse_limit = 1;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, o.symbol, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE c.email = 'c42@example.com';
+RESET join_collapse_limit;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The same query with the written order forced: one million order rows flow through the first join.">
+```text
+                                      QUERY PLAN                                       
+---------------------------------------------------------------------------------------
+ Hash Join (actual rows=996 loops=1)
+   Hash Cond: (a.customer_id = c.id)
+   ->  Hash Join (actual rows=1000030 loops=1)
+         Hash Cond: (o.account_id = a.id)
+         ->  Seq Scan on orders o (actual rows=1000030 loops=1)
+         ->  Hash (actual rows=1006 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 48kB
+               ->  Seq Scan on account a (actual rows=1006 loops=1)
+   ->  Hash (actual rows=1 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 9kB
+         ->  Index Scan using customer_email_key on customer c (actual rows=1 loops=1)
+               Index Cond: (email = 'c42@example.com'::text)
+(12 rows)
+```
+</TerminalOutput>
+
+<Db11Order />
+
+Same answer, 996 rows. The estimated cost goes from 84 to 24,666 (the demo file prints both). What you control is what the search works from: statistics that are right, and indexes on the columns the joins use. With those, the planner finds the cheap order by itself. A join order is only wrong when an estimate under it is wrong.
+
+> **Say it in an interview:** The planner searches join orders and picks the one where intermediate results stay small; you help it with accurate statistics and indexes on join columns, not by reordering the SQL.
+
+## 5. Why the planner skips an index
+
+A common complaint is "I added an index and the query still does a Seq Scan". The planner did not forget the index. It priced the plan with the index, found it dearer, or could not use the index for the way the query was written. Four causes cover most of what you will meet.
+
+The first is low selectivity: the value matches most of the table. An index lookup costs a random page read per row, and when 90% of the rows qualify, reading every page in order is cheaper. Here the planner is right and there is nothing to fix.
+
+```sql
+CREATE INDEX orders_status_idx ON orders (status);
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE status = 'filled';
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE status = 'open';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A value matching 90% of rows gets a Seq Scan; a value matching 3% uses the index.">
+```text
+             QUERY PLAN              
+-------------------------------------
+ Seq Scan on orders
+   Filter: (status = 'filled'::text)
+(2 rows)
+
+                  QUERY PLAN                  
+----------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (status = 'open'::text)
+   ->  Bitmap Index Scan on orders_status_idx
+         Index Cond: (status = 'open'::text)
+(4 rows)
+```
+</TerminalOutput>
+
+The second is a function on the column. An index holds the values of `created_at`, sorted. It cannot answer a question about `date(created_at)`, because the planner has no way to know where those values sit in the sorted order. The fix is either to ask for the same days as a range on the bare column, or to build an index on the expression itself.
+
+```sql
+CREATE INDEX orders_created_idx ON orders (created_at);
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE date(created_at) = '2026-03-01';
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE created_at >= '2026-03-01' AND created_at < '2026-03-02';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The same day asked two ways: the function hides created_at from the index, the range does not.">
+```text
+                    QUERY PLAN                     
+---------------------------------------------------
+ Seq Scan on orders
+   Filter: (date(created_at) = '2026-03-01'::date)
+(2 rows)
+
+                                                                        QUERY PLAN                                                                        
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using orders_created_idx on orders
+   Index Cond: ((created_at >= '2026-03-01 00:00:00'::timestamp without time zone) AND (created_at < '2026-03-02 00:00:00'::timestamp without time zone))
+(2 rows)
+```
+</TerminalOutput>
+
+```sql
+CREATE INDEX orders_day_idx ON orders (date(created_at));
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE date(created_at) = '2026-03-01';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="An index on the expression date(created_at) serves the original predicate.">
+```text
+                         QUERY PLAN                          
+-------------------------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (date(created_at) = '2026-03-01'::date)
+   ->  Bitmap Index Scan on orders_day_idx
+         Index Cond: (date(created_at) = '2026-03-01'::date)
+(4 rows)
+```
+</TerminalOutput>
+
+The third is a type mismatch. `account_id` is an integer. Compared with `10042.0`, a numeric literal, PostgreSQL casts the column to numeric for every row, and an integer index cannot answer a numeric question. This usually comes from application code that sends a decimal or a differently typed parameter.
+
+```sql
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE account_id = 10042.0;
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE account_id = 10042;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A decimal literal casts the column to numeric and the integer index is skipped; an integer literal uses it.">
+```text
+                 QUERY PLAN                  
+---------------------------------------------
+ Seq Scan on orders
+   Filter: ((account_id)::numeric = 10042.0)
+(2 rows)
+
+                  QUERY PLAN                   
+-----------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (account_id = 10042)
+   ->  Bitmap Index Scan on orders_account_idx
+         Index Cond: (account_id = 10042)
+(4 rows)
+```
+</TerminalOutput>
+
+The last is the small table. A table of 6 rows fits on one page, so reading it whole is cheaper than any lookup, whatever indexes it has. The function case also comes back with `lower(email)`: a query on it cannot use the index on `email`, the same way `date(created_at)` could not use the index on `created_at`.
+
+```sql
+EXPLAIN (COSTS OFF) SELECT * FROM instrument WHERE symbol = 'FPT';
+EXPLAIN (COSTS OFF) SELECT * FROM customer WHERE lower(email) = 'c42@example.com';
+CREATE INDEX customer_lower_idx ON customer (lower(email));
+EXPLAIN (COSTS OFF) SELECT * FROM customer WHERE lower(email) = 'c42@example.com';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A 6-row table is scanned even though it has a primary key; lower(email) is scanned until an index on lower(email) exists.">
+```text
+            QUERY PLAN            
+----------------------------------
+ Seq Scan on instrument
+   Filter: (symbol = 'FPT'::text)
+(2 rows)
+
+                     QUERY PLAN                     
+----------------------------------------------------
+ Seq Scan on customer
+   Filter: (lower(email) = 'c42@example.com'::text)
+(2 rows)
+
+                          QUERY PLAN                          
+--------------------------------------------------------------
+ Bitmap Heap Scan on customer
+   Recheck Cond: (lower(email) = 'c42@example.com'::text)
+   ->  Bitmap Index Scan on customer_lower_idx
+         Index Cond: (lower(email) = 'c42@example.com'::text)
+(4 rows)
+```
+</TerminalOutput>
+
+<Db11Ignore />
+
+The index on an expression costs the same as any index: extra work on every write. Use it when the query shape is fixed and frequent, and prefer rewriting the predicate when you can.
+
+> **Say it in an interview:** The planner skips an index when the filter matches most rows, when a function or a cast hides the column, or when the table is tiny; rewrite the predicate or index the expression, and leave the plan alone when a scan really is cheaper.
+
+## 6. The N+1 query problem
+
+A page lists 1,000 accounts with their order counts. The code runs one query for the list, then loops over the rows and runs one more query per account. That is **N+1**: one query plus N more, where N is the number of rows. Each query is fast. The cost is the trips: every query is a round trip, the time for the request to reach the database and the answer to come back.
+
+```sql
+SELECT id FROM account WHERE id > 10000 ORDER BY id LIMIT 5;
+SELECT format('SELECT %s AS account_id, count(*) AS orders FROM orders WHERE account_id = %s;', id, id)
+FROM (SELECT id FROM account WHERE id > 10000 ORDER BY id LIMIT 5) AS a
+\gexec
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The list query, then the first of five per-account queries: each one is its own round trip.">
+```text
+  id   
+-------
+ 10001
+ 10002
+ 10003
+ 10004
+ 10005
+(5 rows)
+
+ account_id | orders 
+------------+--------
+      10001 |    981
+(1 row)
+
+…
+```
+</TerminalOutput>
+
+The `\gexec` line sends each generated statement as a separate query, as an application's loop would. With 5 accounts the cost is invisible. With 1,000 it is 1,001 round trips. Assume half a millisecond per round trip: that is half a second spent only waiting, before the database does any work. The planner cannot help, because each query on its own is perfectly planned. It never sees that a thousand of them belong together.
+
+<Db11Trips />
+
+The fix is to ask for all the rows at once and let the database match them. If the application already has the ids, one query with `ANY` does it:
+
+```sql
+SELECT account_id, count(*) AS orders
+FROM orders
+WHERE account_id = ANY (ARRAY[10001, 10002, 10003, 10004, 10005])
+GROUP BY account_id
+ORDER BY account_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One query with ANY returns the same five counts in a single round trip.">
+```text
+ account_id | orders 
+------------+--------
+      10001 |    981
+      10002 |   1047
+      10003 |   1006
+      10004 |    965
+      10005 |   1016
+(5 rows)
+```
+</TerminalOutput>
+
+If the screen also needs data from another table, such as the customer's name, a single JOIN returns everything in one round trip, and the planner chooses the join algorithm from post 10.
+
+```sql
+SELECT a.id, c.name, count(o.id) AS orders
+FROM account a
+JOIN customer c ON c.id = a.customer_id
+LEFT JOIN orders o ON o.account_id = a.id
+WHERE a.id IN (10001, 10002, 10003, 10004, 10005)
+GROUP BY a.id, c.name
+ORDER BY a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One JOIN adds the customer name and still takes a single round trip.">
+```text
+  id   |    name    | orders 
+-------+------------+--------
+ 10001 | Customer 1 |    981
+ 10002 | Customer 2 |   1047
+ 10003 | Customer 3 |   1006
+ 10004 | Customer 4 |    965
+ 10005 | Customer 5 |   1016
+(5 rows)
+```
+</TerminalOutput>
+
+N+1 hides in ORM code: reading a field of a related object in a loop sends a query behind your back. The sign is in the logs, one statement repeated with a different id, hundreds of times per request. Counting the statements per request is the quickest test.
+
+> **Say it in an interview:** N+1 is one query for a list plus one per row; it costs a round trip each, so fetch the rows in one query with a JOIN or an ANY on the ids.
+
+## 7. A checklist for a slow query
+
+When a query is slow, read its plan before changing anything. Find the step that produces the most rows or takes the longest, and compare its estimated rows with the actual ones. Then match what you see to this list.
+
+| What the plan shows | Likely cause | Fix |
+|---|---|---|
+| Seq Scan with most rows removed by a filter | No index on the filtered column, often a foreign key | Add the index (post 9) |
+| Index used, but many rows fetched and filtered after | Composite index with columns in the wrong order | Put the equality column first, the range column after |
+| Estimated rows far from actual rows | Stale or missing statistics | `ANALYZE`, `CREATE STATISTICS`, a higher target |
+| Seq Scan on an indexed column | A function, a cast or low selectivity | Rewrite the predicate or index the expression |
+| Huge row width, no index-only scan | `SELECT *` reads and ships columns nobody uses | Name the columns; a covering index can then answer alone |
+| Same statement repeated hundreds of times | N+1 | One query with a JOIN or `ANY` |
+| Slow only on deep pages | `OFFSET` pagination | Keyset pagination |
+
+The last row deserves its plan. `OFFSET 900000 LIMIT 20` means "skip 900,000 rows, return the next 20". The database cannot skip without reading, so it produces 900,020 rows and throws 900,000 away. Every page deeper costs more than the one before.
+
+The `created_at` index from section 5 is replaced by one on `(created_at, id)`, which serves the same date ranges and also the sort below.
+
+```sql
+DROP INDEX orders_created_idx;
+CREATE INDEX orders_page_idx ON orders (created_at, id);
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT * FROM orders ORDER BY created_at, id OFFSET 900000 LIMIT 20;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="OFFSET 900000: the Index Scan produced 900,020 entries so that the Limit could keep 20.">
+```text
+                                  QUERY PLAN                                   
+-------------------------------------------------------------------------------
+ Limit (actual rows=20 loops=1)
+   ->  Index Scan using orders_page_idx on orders (actual rows=900020 loops=1)
+(2 rows)
+```
+</TerminalOutput>
+
+With **keyset pagination** the client asks for "the 20 rows after the last one I showed", which gives the index a starting point. The client keeps the sort key of the last row on the page, here `(created_at, id)`, and sends it back. The `id` is in the key so rows with the same `created_at` still have a fixed order.
+
+```sql
+SELECT created_at, id FROM orders ORDER BY created_at, id OFFSET 899999 LIMIT 1;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT * FROM orders
+WHERE (created_at, id) > ('2026-05-17 18:53:30', 900970)
+ORDER BY created_at, id LIMIT 20;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Keyset pagination: the last row of the previous page is the starting key, and the Index Scan produced 20 entries.">
+```text
+     created_at      |   id   
+---------------------+--------
+ 2026-05-17 18:53:30 | 900970
+(1 row)
+
+                                                 QUERY PLAN                                                  
+-------------------------------------------------------------------------------------------------------------
+ Limit (actual rows=20 loops=1)
+   ->  Index Scan using orders_page_idx on orders (actual rows=20 loops=1)
+         Index Cond: (ROW(created_at, id) > ROW('2026-05-17 18:53:30'::timestamp without time zone, 900970))
+(3 rows)
+```
+</TerminalOutput>
+
+<Db11Keyset />
+
+The first query only finds the last row of the previous page. The second does the work: the Index Scan produces 20 entries. The price is that a keyset can go to the next or previous page, but cannot jump to page 5,000 by number. For feeds, order histories and exports that is what is needed.
+
+> **Say it in an interview:** Read the plan and compare estimated with actual rows, then fix the cause: missing index, wrong column order, stale statistics, SELECT *, N+1, or OFFSET pagination.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Cost-based optimizer** | The planner prices each candidate plan from estimates and runs the cheapest. |
+| **Cost** | Estimated pages read plus rows processed, each weighted, in made-up units. |
+| **Statistics (`pg_stats`)** | Per-column summary kept by `ANALYZE`: distinct values, most common values, histogram. |
+| **Cardinality estimate** | How many rows the planner expects a step to produce. |
+| **Join order** | The order tables are joined in; the planner searches it, and keeping intermediate results small is the goal. |
+| **Expression index** | An index on a computed value, such as `lower(email)`, so a predicate on that value can use it. |
+| **N+1** | One query for a list plus one query per row. |
+| **Keyset pagination** | Page by "rows after the last key seen" instead of by `OFFSET`. |
+
+1. A slow query is usually a bad estimate: compare estimated and actual rows in `EXPLAIN ANALYZE`.
+2. Run `ANALYZE` after a bulk load, and give columns that depend on each other `CREATE STATISTICS`.
+3. Do not wrap an indexed column in a function or a cast; compare it with a value of its own type.
+4. Index the foreign key and the columns your joins and filters use, and let the planner choose the join order.
+5. Count statements per request; one repeated statement means N+1.
+6. Paginate deep lists by key, not by `OFFSET`.
+
+## Asked in interviews
+
+<InterviewQ q="What does a cost-based optimizer do, and where does the cost come from?">
+- It generates candidate plans for a query, estimates a cost for each, and runs the cheapest.
+- Cost is estimated pages read plus rows processed, weighted, from table size and statistics.
+- It is in made-up units: comparable between plans, not a time.
+</InterviewQ>
+
+<InterviewQ q="A query that was fast last week is now slow and the code did not change. What do you check?">
+- Compare estimated and actual rows in EXPLAIN ANALYZE; a large gap means the plan rests on a bad estimate.
+- Look for stale statistics after a big insert or delete and run ANALYZE.
+- Check for a changed data distribution, such as a new value or a column that now correlates with another.
+</InterviewQ>
+
+<InterviewQ q="There is an index on the column and the planner still does a Seq Scan. Give three reasons.">
+- The filter matches most rows, so reading all pages in order is cheaper than random lookups.
+- A function or cast on the column hides it from the index: rewrite the predicate or index the expression.
+- The table is small enough to read whole, or the statistics are stale and say the filter keeps many rows.
+</InterviewQ>
+
+<InterviewQ q="What is the N+1 query problem and how do you fix it?">
+- One query loads a list, then one more per row loads related data.
+- Each query is cheap but every one is a round trip, so latency grows with N.
+- Fetch it all at once with a JOIN, or one query with ANY over the ids.
+</InterviewQ>
+
+<InterviewQ q="Why is OFFSET 100000 LIMIT 20 slow, and what do you use instead?">
+- The database must produce the skipped rows before discarding them, so each deeper page costs more.
+- Keyset pagination filters on the last seen sort key and reads only the next page.
+- It needs an index on the sort key plus a unique tie-breaker, and it cannot jump to an arbitrary page.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+
+Hôm qua truy vấn chạy trong vài mili giây. Hôm nay nó chạy vài phút, và không ai đổi code. Nguyên nhân thường là planner: phần của engine chọn cách chạy truy vấn. Bài này cho thấy nó chọn thế nào, nó biết gì về dữ liệu, và vài cách để lựa chọn của nó đi sai.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Cost-based optimizer** | Có nhiều cách trả lời một truy vấn mà không biết cách nào rẻ nhất. |
+| **Thống kê** | Một planner đoán mò về dữ liệu thay vì biết hình dạng của nó. |
+| **Cardinality estimate** | Một plan dựng trên số dòng sai. |
+| **Thứ tự join** | Một phép join bắt đầu từ một triệu dòng trong khi có thể bắt đầu từ một dòng. |
+| **Vì sao planner bỏ qua index** | Một index có đó mà không bao giờ được dùng. |
+| **Truy vấn N+1** | Một màn hình gửi một nghìn truy vấn. |
+| **Cách sửa truy vấn chậm** | Không biết nên thử gì trước. |
+
+<Db01Engine highlight="planner" />
+
+## 1. Planner chọn plan rẻ nhất
+
+Các order của một account có thể tìm bằng cách đọc cả 9.355 trang của bảng, hoặc đi theo index tới vài trang trong đó. Bài 10 đã cho thấy query plan là một cây các bước, và một câu SQL có thể chạy bằng nhiều plan khác nhau cùng trả về đúng các dòng đó. Phải có ai đó chọn, và không phải ứng dụng: chính planner chọn, mỗi lần một câu lệnh tới.
+
+Nó là một **cost-based optimizer** (query optimizer). Với mỗi plan ứng viên nó tính một con số, gọi là chi phí, và chạy plan rẻ nhất. Chi phí là ước lượng công việc: plan đọc bao nhiêu trang và xử lý bao nhiêu dòng, mỗi thứ nhân với một trọng số. Đơn vị là đơn vị quy ước, không phải mili giây. Các đơn vị chỉ cần so sánh được giữa các plan của cùng một truy vấn.
+
+<Db11Choice />
+
+Khi chưa có index trên `account_id`, truy vấn này chỉ có một cách chạy, và `EXPLAIN` in giá của nó.
+
+```sql
+EXPLAIN SELECT * FROM orders WHERE account_id = 10042;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Chưa có index trên account_id, plan duy nhất là Seq Scan, giá 21.855.">
+```text
+                         QUERY PLAN                          
+-------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=996 width=41)
+   Filter: (account_id = 10042)
+(2 rows)
+```
+</TerminalOutput>
+
+Seq Scan có chi phí 21.855,38. Con số đó không phải số đo. Nó được dựng từ kích thước bảng: 9.355 trang, mỗi trang 1,0; 1.000.030 dòng, mỗi dòng 0,01; và một lần kiểm điều kiện cho mỗi dòng, 0,0025.
+
+<Db11Cost />
+
+Thêm index ở bài 9 thì planner có thêm ứng viên. Nó định giá tất cả và bitmap scan thắng với 2.906.
+
+```sql
+CREATE INDEX orders_account_idx ON orders (account_id);
+EXPLAIN SELECT * FROM orders WHERE account_id = 10042;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Có index rồi, planner định giá các plan mới và chọn Bitmap Heap Scan giá 2.906.">
+```text
+                                     QUERY PLAN                                     
+------------------------------------------------------------------------------------
+ Bitmap Heap Scan on orders  (cost=12.14..2906.12 rows=996 width=41)
+   Recheck Cond: (account_id = 10042)
+   ->  Bitmap Index Scan on orders_account_idx  (cost=0.00..11.89 rows=996 width=0)
+         Index Cond: (account_id = 10042)
+(4 rows)
+```
+</TerminalOutput>
+
+Tắt bitmap scan đi thì thấy phương án đứng thứ hai. Index Scan thường có chi phí 3.806, vì nó lấy trang bảng của từng dòng tìm được, từng cái một. Không ai bảo planner dùng plan nào. Nó so giá.
+
+```sql
+SET enable_bitmapscan = off;
+EXPLAIN SELECT * FROM orders WHERE account_id = 10042;
+RESET enable_bitmapscan;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Phương án thua sát nút, Index Scan thường, giá 3.806: cao hơn bản thắng, thấp hơn nhiều so với Seq Scan.">
+```text
+                                      QUERY PLAN                                       
+---------------------------------------------------------------------------------------
+ Index Scan using orders_account_idx on orders  (cost=0.42..3805.85 rows=996 width=41)
+   Index Cond: (account_id = 10042)
+(2 rows)
+```
+</TerminalOutput>
+
+Với truy vấn join nhiều bảng, số plan ứng viên tăng nhanh đến mức planner không thể định giá hết. Từ 12 bảng trong một truy vấn, nó chuyển sang tìm kiếm theo heuristic (`geqo_threshold`). Dù thế nào vòng lặp vẫn như nhau: sinh plan, định giá bằng ước lượng, chạy plan rẻ nhất. Vì vậy planner chỉ giỏi bằng các ước lượng của nó, và các ước lượng đó đến từ thống kê.
+
+> **Nói khi phỏng vấn:** Planner là một cost-based optimizer: nó định giá mọi plan ứng viên từ số trang và số dòng ước lượng rồi chạy plan rẻ nhất, nên một plan chỉ tốt bằng các ước lượng bên dưới nó.
+
+## 2. Thống kê: planner biết gì
+
+Để định giá một plan, planner cần kích thước bảng và, với mỗi điều kiện lọc, bao nhiêu dòng sẽ lọt qua. Nó không thể đọc bảng để biết, vì đọc bảng chính là việc nó đang cố tránh. Nên nó giữ một bản tóm tắt. `ANALYZE` đọc một mẫu của mỗi bảng và lưu, theo từng cột, có bao nhiêu giá trị khác nhau, giá trị nào phổ biến nhất và xuất hiện bao nhiêu lần, cùng một **histogram** chia các giá trị còn lại thành những khoảng chứa số dòng bằng nhau. Autovacuum chạy lại `ANALYZE` ở nền sau khi khoảng một phần mười bảng đã thay đổi.
+
+Bản tóm tắt này xem được qua view catalog `pg_stats`. Đây là hai cột của `orders` mà một công ty môi giới lọc suốt ngày:
+
+```sql
+SELECT attname, n_distinct, most_common_vals, most_common_freqs
+FROM pg_stats
+WHERE tablename = 'orders' AND attname IN ('status', 'symbol')
+ORDER BY attname;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Những gì planner biết về status và symbol: số giá trị khác nhau, các giá trị phổ biến và tần suất của chúng.">
+```text
+ attname | n_distinct |     most_common_vals      |                        most_common_freqs                         
+---------+------------+---------------------------+------------------------------------------------------------------
+ status  |          3 | {filled,cancelled,open}   | {0.89946,0.070534885,0.0300051}
+ symbol  |          6 | {PVS,FPT,VNM,HPG,VCB,SHB} | {0.16723499,0.16688299,0.16674,0.16648501,0.16640201,0.16625501}
+(2 rows)
+```
+</TerminalOutput>
+
+`status` có 3 giá trị và `filled` chiếm 89,9% số dòng. `symbol` có 6 giá trị, mỗi giá trị gần một phần sáu. Mặc định `ANALYZE` đọc một mẫu 30.000 dòng, nên trên bảng lớn các số này gần đúng chứ không chính xác. File demo tăng `default_statistics_target` để `ANALYZE` đọc mọi dòng, nhờ đó mỗi số ở đây lặp lại ở mọi lần chạy.
+
+<Db11Stats />
+
+Khi đó ước lượng chỉ là phép tính: tần suất đã lưu nhân số dòng. Với `status = 'open'` là 0,0300051 × 1.000.030. Plan hiện nó ở `rows=` cạnh những gì thực sự xảy ra:
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF) SELECT * FROM orders WHERE status = 'open';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="ước lượng rows=30006, thực tế rows=30006: tần suất đã lưu đoán đúng chính xác số dòng.">
+```text
+                                        QUERY PLAN                                         
+-------------------------------------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=30006 width=41) (actual rows=30006 loops=1)
+   Filter: (status = 'open'::text)
+   Rows Removed by Filter: 970024
+(3 rows)
+```
+</TerminalOutput>
+
+Điều kiện khoảng thì dùng histogram. Khoảng 71.500 order có giá dưới 20, và planner nói ra điều đó mà không đọc dòng nào:
+
+```sql
+SELECT count(*) AS under_20 FROM orders WHERE price < 20;
+EXPLAIN SELECT * FROM orders WHERE price < 20;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Điều kiện khoảng được ước lượng từ histogram: ước lượng 71.490, thật là 71.499.">
+```text
+ under_20 
+----------
+    71499
+(1 row)
+
+                          QUERY PLAN                           
+---------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=71490 width=41)
+   Filter: (price < '20'::numeric)
+(2 rows)
+```
+</TerminalOutput>
+
+Thống kê là một bức ảnh chụp. Chúng mô tả bảng như lúc `ANALYZE` gần nhất, và cái giá của việc giữ chúng là một lượt đọc mẫu của bảng, vì thế không làm ở mỗi lần ghi.
+
+> **Nói khi phỏng vấn:** Planner ước lượng từ thống kê do ANALYZE thu thập (số dòng, số giá trị khác nhau, giá trị phổ biến nhất, histogram), không phải từ chính dữ liệu, nên thống kê phải đủ mới để mô tả đúng bảng.
+
+## 3. Khi ước lượng sai
+
+Ngày 16/5/2025, control plane của Neon mất khả năng tạm dừng các database nhàn rỗi ở region us-east-1. Một job theo lịch chạy một truy vấn join nhiều bảng với bảng `computes`. Execution plan của truy vấn đó đổi: planner chọn một index kém và quét hàng triệu trang để trả về vài nghìn dòng, và truy vấn từ vài trăm mili giây thành hơn 100 giây. Báo cáo của Neon nói chạy `ANALYZE computes` đã làm mới thống kê và đưa plan về lại bình thường. Các truy vấn chậm làm CPU database bão hòa, nên job không tạm dừng được các máy nhàn rỗi, và số máy còn chạy nhiều hơn dự kiến. Làm mới thống kê là đủ để plan cũ quay lại.
+
+Con số mà mọi lựa chọn plan dựa vào là **cardinality estimate**: số dòng planner mong đợi mỗi bước tạo ra. Ước lượng sai tạo ra một plan rẻ nhất trên giấy và chậm nhất trong thực tế. Nguyên nhân phổ biến nhất là thống kê cũ sau một thay đổi lớn. Ở đây một lô 500.000 order mới tới với một status chưa tồn tại ở lần `ANALYZE` gần nhất. Demo bọc thử nghiệm trong `BEGIN` và `ROLLBACK` để các dòng biến mất trở lại.
+
+```sql
+BEGIN;
+INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at)
+SELECT 2000000 + g, 10001 + (g % 1000), 'FPT', 'buy', 100, 100.00, 'pending', timestamp '2026-06-01' + g * interval '1 second'
+FROM generate_series(1, 500000) AS g;
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF)
+SELECT a.id, o.id FROM orders o JOIN account a ON a.id = o.account_id WHERE o.status = 'pending';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Thống kê nói status = 'pending' khớp 1 dòng, nên planner chọn Nested Loop. Số thật là 500.000.">
+```text
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=0.70..14.10 rows=1 width=8) (actual rows=500000 loops=1)
+   ->  Index Scan using orders_status_idx on orders o  (cost=0.43..5.79 rows=1 width=8) (actual rows=500000 loops=1)
+         Index Cond: (status = 'pending'::text)
+   ->  Index Only Scan using account_pkey on account a  (cost=0.28..8.29 rows=1 width=4) (actual rows=1 loops=500000)
+         Index Cond: (id = o.account_id)
+         Heap Fetches: 500000
+(6 rows)
+```
+</TerminalOutput>
+
+Planner chưa từng nghe tới `pending`, nên ước lượng một dòng. Với một dòng, Nested Loop tra account theo khóa là plan rẻ nhất. Nó chạy 500.000 lần. Làm mới thống kê và cùng truy vấn đó có plan khác:
+
+```sql
+ANALYZE orders;
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF)
+SELECT a.id, o.id FROM orders o JOIN account a ON a.id = o.account_id WHERE o.status = 'pending';
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Sau ANALYZE ước lượng là 500.000 và plan thành Hash Join đọc account một lần.">
+```text
+                                                          QUERY PLAN                                                          
+------------------------------------------------------------------------------------------------------------------------------
+ Hash Join  (cost=30.06..21926.61 rows=500000 width=8) (actual rows=500000 loops=1)
+   Hash Cond: (o.account_id = a.id)
+   ->  Index Scan using orders_status_idx on orders o  (cost=0.43..20578.95 rows=500000 width=8) (actual rows=500000 loops=1)
+         Index Cond: (status = 'pending'::text)
+   ->  Hash  (cost=17.06..17.06 rows=1006 width=4) (actual rows=1006 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 44kB
+         ->  Seq Scan on account a  (cost=0.00..17.06 rows=1006 width=4) (actual rows=1006 loops=1)
+(7 rows)
+```
+</TerminalOutput>
+
+<Db11Stale />
+
+Nguyên nhân thứ hai là các cột không độc lập. Planner nhân tỉ lệ dòng được giữ lại của từng điều kiện, như thể các điều kiện chẳng liên quan gì nhau. Trong `order_venue`, bảng tạo bằng cách ghép mỗi order với sàn của mã đó, symbol quyết định sàn: mọi order `SHB` đều ở `HNX`.
+
+```sql
+CREATE TABLE order_venue AS
+SELECT o.id, o.symbol, i.exchange FROM orders o JOIN instrument i USING (symbol);
+ANALYZE order_venue;
+SELECT count(*) AS shb_on_hnx FROM order_venue WHERE symbol = 'SHB' AND exchange = 'HNX';
+EXPLAIN SELECT * FROM order_venue WHERE symbol = 'SHB' AND exchange = 'HNX';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ước lượng khi coi hai cột độc lập: 55.446 dòng, thật là 166.260.">
+```text
+ shb_on_hnx 
+------------
+     166260
+(1 row)
+
+                             QUERY PLAN                             
+--------------------------------------------------------------------
+ Seq Scan on order_venue  (cost=0.00..20440.45 rows=55446 width=12)
+   Filter: ((symbol = 'SHB'::text) AND (exchange = 'HNX'::text))
+(2 rows)
+```
+</TerminalOutput>
+
+Một phần sáu nhân một phần ba là một phần mười tám, nên ước lượng chỉ bằng một phần ba sự thật. Cách sửa là báo cho planner biết sự phụ thuộc, để nó thôi nhân:
+
+```sql
+CREATE STATISTICS venue_dep (dependencies) ON symbol, exchange FROM order_venue;
+ANALYZE order_venue;
+EXPLAIN SELECT * FROM order_venue WHERE symbol = 'SHB' AND exchange = 'HNX';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Với thống kê phụ thuộc, ước lượng khớp số thật.">
+```text
+                             QUERY PLAN                              
+---------------------------------------------------------------------
+ Seq Scan on order_venue  (cost=0.00..20440.45 rows=166260 width=12)
+   Filter: ((symbol = 'SHB'::text) AND (exchange = 'HNX'::text))
+(2 rows)
+```
+</TerminalOutput>
+
+<Db11Corr />
+
+Bạn tìm ra những lỗi này bằng cách đọc plan như bài 10 đã dạy: `EXPLAIN ANALYZE` in ước lượng và số thực cạnh nhau, và bước nào hai số lệch nhau từ mười lần trở lên là chỗ plan đi sai. Cách chữa theo nguyên nhân: `ANALYZE` sau khi nạp hàng loạt, tăng statistics target cho cột phân bố lệch, và `CREATE STATISTICS` cho các cột phụ thuộc nhau.
+
+> **Nói khi phỏng vấn:** Plan tệ thường đến từ ước lượng số dòng tệ, do thống kê cũ hoặc các cột tương quan; so sánh số dòng ước lượng và thực tế trong EXPLAIN ANALYZE rồi sửa thống kê, không sửa truy vấn.
+
+## 4. Thứ tự join
+
+Một phép join nhận hai đầu vào và tạo một đầu ra, và đầu ra đó là đầu vào của phép join kế tiếp. Nếu phép join đầu tạo ra một triệu dòng thì mọi phép join sau cũng làm việc trên một triệu dòng. Vì vậy thứ tự join ba bảng có thể làm chi phí chênh nhau hàng chục nghìn lần trong khi đáp án không đổi.
+
+Lấy các order của một khách hàng, tìm theo email. Bộ lọc chỉ còn một khách hàng, người đó có một account, account có khoảng một nghìn order. Planner bắt đầu nơi bộ lọc ở. Trước hết nó cần một index trên `account.customer_id`, khóa ngoại ở bài 1, thứ mà PostgreSQL không tự tạo.
+
+```sql
+CREATE INDEX account_customer_idx ON account (customer_id);
+ANALYZE account;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, o.symbol, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE c.email = 'c42@example.com';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Planner bắt đầu từ customer, nơi bộ lọc chỉ còn một dòng, và kết thúc với 996 dòng order.">
+```text
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Nested Loop (actual rows=996 loops=1)
+   ->  Nested Loop (actual rows=1 loops=1)
+         ->  Index Scan using customer_email_key on customer c (actual rows=1 loops=1)
+               Index Cond: (email = 'c42@example.com'::text)
+         ->  Index Scan using account_customer_idx on account a (actual rows=1 loops=1)
+               Index Cond: (customer_id = c.id)
+   ->  Index Scan using orders_account_idx on orders o (actual rows=996 loops=1)
+         Index Cond: (account_id = a.id)
+(8 rows)
+```
+</TerminalOutput>
+
+Truy vấn nêu `orders` trước, nhưng plan bắt đầu từ `customer`: một dòng, rồi một account, rồi 996 order qua `orders_account_idx`. Planner được tự do đổi thứ tự join, vì kết quả của inner join không phụ thuộc thứ tự. Nó tìm các thứ tự khả dĩ và định giá từng cái. Bạn không chọn thứ tự, và không nên cố.
+
+Để thấy việc tìm kiếm tiết kiệm được gì, `join_collapse_limit = 1` bảo planner giữ nguyên thứ tự đã viết. Lúc này một triệu order được join với account trước, và bộ lọc trên customer đến sau cùng:
+
+```sql
+SET join_collapse_limit = 1;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, o.symbol, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE c.email = 'c42@example.com';
+RESET join_collapse_limit;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cùng truy vấn nhưng ép thứ tự viết: một triệu dòng order chảy qua phép join đầu tiên.">
+```text
+                                      QUERY PLAN                                       
+---------------------------------------------------------------------------------------
+ Hash Join (actual rows=996 loops=1)
+   Hash Cond: (a.customer_id = c.id)
+   ->  Hash Join (actual rows=1000030 loops=1)
+         Hash Cond: (o.account_id = a.id)
+         ->  Seq Scan on orders o (actual rows=1000030 loops=1)
+         ->  Hash (actual rows=1006 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 48kB
+               ->  Seq Scan on account a (actual rows=1006 loops=1)
+   ->  Hash (actual rows=1 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 9kB
+         ->  Index Scan using customer_email_key on customer c (actual rows=1 loops=1)
+               Index Cond: (email = 'c42@example.com'::text)
+(12 rows)
+```
+</TerminalOutput>
+
+<Db11Order />
+
+Cùng đáp án, 996 dòng. Chi phí ước lượng đi từ 84 lên 24.666 (file demo in cả hai). Thứ bạn điều khiển được là cái mà việc tìm kiếm dựa vào: thống kê đúng, và index trên các cột mà join dùng. Có đủ hai thứ đó, planner tự tìm ra thứ tự rẻ. Thứ tự join chỉ sai khi một ước lượng bên dưới nó sai.
+
+> **Nói khi phỏng vấn:** Planner tìm trong các thứ tự join và chọn thứ tự giữ kết quả trung gian nhỏ; bạn giúp nó bằng thống kê chính xác và index trên cột join, không phải bằng cách đổi thứ tự câu SQL.
+
+## 5. Vì sao planner bỏ qua index
+
+Lời than quen thuộc là "tôi thêm index rồi mà truy vấn vẫn Seq Scan". Planner không quên index. Nó đã định giá plan có index và thấy đắt hơn, hoặc không dùng được index với cách truy vấn được viết. Bốn nguyên nhân bao phủ phần lớn những gì bạn sẽ gặp.
+
+Một là selectivity thấp: giá trị khớp phần lớn bảng. Tra index tốn một lần đọc trang ngẫu nhiên cho mỗi dòng, và khi 90% dòng đạt điều kiện thì đọc mọi trang theo thứ tự rẻ hơn. Ở đây planner đúng và không có gì để sửa.
+
+```sql
+CREATE INDEX orders_status_idx ON orders (status);
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE status = 'filled';
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE status = 'open';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Giá trị khớp 90% số dòng ra Seq Scan; giá trị khớp 3% dùng index.">
+```text
+             QUERY PLAN              
+-------------------------------------
+ Seq Scan on orders
+   Filter: (status = 'filled'::text)
+(2 rows)
+
+                  QUERY PLAN                  
+----------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (status = 'open'::text)
+   ->  Bitmap Index Scan on orders_status_idx
+         Index Cond: (status = 'open'::text)
+(4 rows)
+```
+</TerminalOutput>
+
+Hai là hàm bọc quanh cột. Index giữ các giá trị `created_at` đã sắp. Nó không trả lời được câu hỏi về `date(created_at)`, vì planner không có cách biết các giá trị đó nằm ở đâu trong thứ tự đã sắp. Cách sửa là hỏi cùng những ngày đó dưới dạng khoảng trên cột trần, hoặc dựng một index trên chính biểu thức.
+
+```sql
+CREATE INDEX orders_created_idx ON orders (created_at);
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE date(created_at) = '2026-03-01';
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE created_at >= '2026-03-01' AND created_at < '2026-03-02';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cùng một ngày, hỏi hai cách: hàm che created_at khỏi index, còn khoảng thì không.">
+```text
+                    QUERY PLAN                     
+---------------------------------------------------
+ Seq Scan on orders
+   Filter: (date(created_at) = '2026-03-01'::date)
+(2 rows)
+
+                                                                        QUERY PLAN                                                                        
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using orders_created_idx on orders
+   Index Cond: ((created_at >= '2026-03-01 00:00:00'::timestamp without time zone) AND (created_at < '2026-03-02 00:00:00'::timestamp without time zone))
+(2 rows)
+```
+</TerminalOutput>
+
+```sql
+CREATE INDEX orders_day_idx ON orders (date(created_at));
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE date(created_at) = '2026-03-01';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Index trên biểu thức date(created_at) phục vụ đúng điều kiện ban đầu.">
+```text
+                         QUERY PLAN                          
+-------------------------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (date(created_at) = '2026-03-01'::date)
+   ->  Bitmap Index Scan on orders_day_idx
+         Index Cond: (date(created_at) = '2026-03-01'::date)
+(4 rows)
+```
+</TerminalOutput>
+
+Ba là kiểu dữ liệu lệch. `account_id` là số nguyên. So với `10042.0`, một hằng số numeric, PostgreSQL ép cột sang numeric ở mọi dòng, và index số nguyên không trả lời được câu hỏi numeric. Lỗi này thường đến từ code ứng dụng gửi số thập phân hoặc một tham số khác kiểu.
+
+```sql
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE account_id = 10042.0;
+EXPLAIN (COSTS OFF) SELECT * FROM orders WHERE account_id = 10042;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hằng số thập phân ép cột sang numeric và index số nguyên bị bỏ qua; hằng số nguyên thì dùng được.">
+```text
+                 QUERY PLAN                  
+---------------------------------------------
+ Seq Scan on orders
+   Filter: ((account_id)::numeric = 10042.0)
+(2 rows)
+
+                  QUERY PLAN                   
+-----------------------------------------------
+ Bitmap Heap Scan on orders
+   Recheck Cond: (account_id = 10042)
+   ->  Bitmap Index Scan on orders_account_idx
+         Index Cond: (account_id = 10042)
+(4 rows)
+```
+</TerminalOutput>
+
+Cuối cùng là bảng nhỏ. Một bảng 6 dòng nằm gọn trên một trang, nên đọc cả bảng rẻ hơn mọi phép tra, bảng có index nào cũng vậy. Trường hợp hàm cũng quay lại với `lower(email)`: truy vấn trên nó không dùng được index trên `email`, giống như `date(created_at)` không dùng được index trên `created_at`.
+
+```sql
+EXPLAIN (COSTS OFF) SELECT * FROM instrument WHERE symbol = 'FPT';
+EXPLAIN (COSTS OFF) SELECT * FROM customer WHERE lower(email) = 'c42@example.com';
+CREATE INDEX customer_lower_idx ON customer (lower(email));
+EXPLAIN (COSTS OFF) SELECT * FROM customer WHERE lower(email) = 'c42@example.com';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Bảng 6 dòng vẫn bị quét dù có khóa chính; lower(email) bị quét cho tới khi có index trên lower(email).">
+```text
+            QUERY PLAN            
+----------------------------------
+ Seq Scan on instrument
+   Filter: (symbol = 'FPT'::text)
+(2 rows)
+
+                     QUERY PLAN                     
+----------------------------------------------------
+ Seq Scan on customer
+   Filter: (lower(email) = 'c42@example.com'::text)
+(2 rows)
+
+                          QUERY PLAN                          
+--------------------------------------------------------------
+ Bitmap Heap Scan on customer
+   Recheck Cond: (lower(email) = 'c42@example.com'::text)
+   ->  Bitmap Index Scan on customer_lower_idx
+         Index Cond: (lower(email) = 'c42@example.com'::text)
+(4 rows)
+```
+</TerminalOutput>
+
+<Db11Ignore />
+
+Index trên biểu thức tốn như mọi index: thêm việc ở mỗi lần ghi. Dùng nó khi dạng truy vấn cố định và thường xuyên, và ưu tiên viết lại điều kiện khi có thể.
+
+> **Nói khi phỏng vấn:** Planner bỏ qua index khi điều kiện khớp phần lớn dòng, khi một hàm hoặc phép ép kiểu che mất cột, hoặc khi bảng nhỏ; hãy viết lại điều kiện hoặc index biểu thức, và để yên plan khi quét thật sự rẻ hơn.
+
+## 6. Vấn đề truy vấn N+1
+
+Một trang liệt kê 1.000 account kèm số order. Code chạy một truy vấn cho danh sách, rồi lặp qua các dòng và chạy thêm một truy vấn cho mỗi account. Đó là **N+1**: một truy vấn cộng thêm N truy vấn, N là số dòng. Mỗi truy vấn đều nhanh. Cái giá nằm ở các chuyến đi: mỗi truy vấn là một vòng đi về, thời gian để yêu cầu tới database và câu trả lời quay lại.
+
+```sql
+SELECT id FROM account WHERE id > 10000 ORDER BY id LIMIT 5;
+SELECT format('SELECT %s AS account_id, count(*) AS orders FROM orders WHERE account_id = %s;', id, id)
+FROM (SELECT id FROM account WHERE id > 10000 ORDER BY id LIMIT 5) AS a
+\gexec
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Truy vấn danh sách, rồi truy vấn đầu tiên trong năm truy vấn theo từng account: mỗi cái là một vòng đi về riêng.">
+```text
+  id   
+-------
+ 10001
+ 10002
+ 10003
+ 10004
+ 10005
+(5 rows)
+
+ account_id | orders 
+------------+--------
+      10001 |    981
+(1 row)
+
+…
+```
+</TerminalOutput>
+
+Dòng `\gexec` gửi mỗi câu lệnh sinh ra như một truy vấn riêng, như vòng lặp của ứng dụng. Với 5 account thì chi phí không thấy. Với 1.000 là 1.001 vòng đi về. Giả sử mỗi vòng nửa mili giây: mất nửa giây chỉ để chờ, trước khi database làm bất kỳ việc gì. Planner không giúp được, vì từng truy vấn riêng lẻ đều được lập plan hoàn hảo. Nó không bao giờ thấy rằng một nghìn truy vấn đó thuộc về nhau.
+
+<Db11Trips />
+
+Cách sửa là xin tất cả các dòng cùng lúc và để database ghép. Nếu ứng dụng đã có các id, một truy vấn dùng `ANY` là đủ:
+
+```sql
+SELECT account_id, count(*) AS orders
+FROM orders
+WHERE account_id = ANY (ARRAY[10001, 10002, 10003, 10004, 10005])
+GROUP BY account_id
+ORDER BY account_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một truy vấn dùng ANY trả cùng năm số đếm trong một vòng.">
+```text
+ account_id | orders 
+------------+--------
+      10001 |    981
+      10002 |   1047
+      10003 |   1006
+      10004 |    965
+      10005 |   1016
+(5 rows)
+```
+</TerminalOutput>
+
+Nếu màn hình còn cần dữ liệu từ bảng khác, như tên khách hàng, một JOIN duy nhất trả về mọi thứ trong một vòng đi về, và planner chọn thuật toán join như ở bài 10.
+
+```sql
+SELECT a.id, c.name, count(o.id) AS orders
+FROM account a
+JOIN customer c ON c.id = a.customer_id
+LEFT JOIN orders o ON o.account_id = a.id
+WHERE a.id IN (10001, 10002, 10003, 10004, 10005)
+GROUP BY a.id, c.name
+ORDER BY a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một JOIN thêm tên khách hàng mà vẫn chỉ một vòng.">
+```text
+  id   |    name    | orders 
+-------+------------+--------
+ 10001 | Customer 1 |    981
+ 10002 | Customer 2 |   1047
+ 10003 | Customer 3 |   1006
+ 10004 | Customer 4 |    965
+ 10005 | Customer 5 |   1016
+(5 rows)
+```
+</TerminalOutput>
+
+N+1 ẩn trong code ORM: đọc một trường của đối tượng liên quan trong vòng lặp sẽ gửi một truy vấn sau lưng bạn. Dấu hiệu nằm trong log: một câu lệnh lặp lại với id khác nhau, hàng trăm lần mỗi request. Đếm số câu lệnh mỗi request là phép thử nhanh nhất.
+
+> **Nói khi phỏng vấn:** N+1 là một truy vấn cho danh sách cộng một truy vấn cho mỗi dòng; mỗi cái tốn một vòng đi về, nên hãy lấy các dòng trong một truy vấn bằng JOIN hoặc ANY trên các id.
+
+## 7. Danh sách kiểm tra cho truy vấn chậm
+
+Khi một truy vấn chậm, hãy đọc plan của nó trước khi đổi bất cứ thứ gì. Tìm bước tạo ra nhiều dòng nhất hoặc mất nhiều thời gian nhất, và so số dòng ước lượng của nó với số thực. Rồi đối chiếu những gì bạn thấy với danh sách này.
+
+| Plan cho thấy | Nguyên nhân có thể | Cách sửa |
+|---|---|---|
+| Seq Scan và phần lớn dòng bị bộ lọc loại | Thiếu index trên cột lọc, thường là khóa ngoại | Thêm index (bài 9) |
+| Có dùng index nhưng nhiều dòng được lấy rồi mới lọc | Index composite sai thứ tự cột | Cột so bằng đứng trước, cột khoảng đứng sau |
+| Số dòng ước lượng lệch xa số thực | Thống kê cũ hoặc thiếu | `ANALYZE`, `CREATE STATISTICS`, tăng target |
+| Seq Scan trên cột đã có index | Hàm, phép ép kiểu hoặc selectivity thấp | Viết lại điều kiện hoặc index biểu thức |
+| Dòng rất rộng, không có index-only scan | `SELECT *` đọc và gửi các cột không ai dùng | Nêu tên cột; khi đó covering index có thể tự trả lời |
+| Cùng một câu lệnh lặp hàng trăm lần | N+1 | Một truy vấn với JOIN hoặc `ANY` |
+| Chỉ chậm ở các trang sâu | Phân trang `OFFSET` | Phân trang keyset |
+
+Hàng cuối đáng có plan của nó. `OFFSET 900000 LIMIT 20` nghĩa là "bỏ 900.000 dòng, trả 20 dòng kế". Database không bỏ qua mà không đọc, nên nó tạo ra 900.020 dòng và vứt 900.000 dòng. Mỗi trang sâu hơn tốn hơn trang trước.
+
+Index trên `created_at` ở mục 5 được thay bằng một index trên `(created_at, id)`, nó phục vụ cùng các khoảng ngày và cả việc sắp xếp bên dưới.
+
+```sql
+DROP INDEX orders_created_idx;
+CREATE INDEX orders_page_idx ON orders (created_at, id);
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT * FROM orders ORDER BY created_at, id OFFSET 900000 LIMIT 20;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="OFFSET 900000: Index Scan tạo ra 900.020 mục để Limit chỉ giữ 20.">
+```text
+                                  QUERY PLAN                                   
+-------------------------------------------------------------------------------
+ Limit (actual rows=20 loops=1)
+   ->  Index Scan using orders_page_idx on orders (actual rows=900020 loops=1)
+(2 rows)
+```
+</TerminalOutput>
+
+Với **phân trang keyset**, client hỏi "20 dòng sau dòng cuối tôi vừa hiện", nhờ đó index có một điểm bắt đầu. Client giữ khóa sắp xếp của dòng cuối trên trang, ở đây là `(created_at, id)`, và gửi lại. `id` nằm trong khóa để các dòng có cùng `created_at` vẫn có thứ tự cố định.
+
+```sql
+SELECT created_at, id FROM orders ORDER BY created_at, id OFFSET 899999 LIMIT 1;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT * FROM orders
+WHERE (created_at, id) > ('2026-05-17 18:53:30', 900970)
+ORDER BY created_at, id LIMIT 20;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Phân trang keyset: dòng cuối của trang trước là khóa bắt đầu, và Index Scan chỉ tạo ra 20 mục.">
+```text
+     created_at      |   id   
+---------------------+--------
+ 2026-05-17 18:53:30 | 900970
+(1 row)
+
+                                                 QUERY PLAN                                                  
+-------------------------------------------------------------------------------------------------------------
+ Limit (actual rows=20 loops=1)
+   ->  Index Scan using orders_page_idx on orders (actual rows=20 loops=1)
+         Index Cond: (ROW(created_at, id) > ROW('2026-05-17 18:53:30'::timestamp without time zone, 900970))
+(3 rows)
+```
+</TerminalOutput>
+
+<Db11Keyset />
+
+Truy vấn đầu chỉ tìm dòng cuối của trang trước. Truy vấn thứ hai làm việc thật: Index Scan tạo ra 20 mục. Cái giá là keyset đi được tới trang kế hoặc trang trước, nhưng không nhảy tới trang 5.000 theo số được. Với feed, lịch sử order và export, đó đúng là thứ cần.
+
+> **Nói khi phỏng vấn:** Đọc plan và so số dòng ước lượng với thực tế, rồi sửa đúng nguyên nhân: thiếu index, sai thứ tự cột, thống kê cũ, SELECT *, N+1 hoặc phân trang OFFSET.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Cost-based optimizer** | Planner định giá mỗi plan ứng viên từ ước lượng và chạy plan rẻ nhất. |
+| **Chi phí (cost)** | Số trang ước lượng phải đọc cộng số dòng phải xử lý, mỗi thứ có trọng số, theo đơn vị quy ước. |
+| **Thống kê (`pg_stats`)** | Bản tóm tắt theo cột do `ANALYZE` giữ: số giá trị khác nhau, giá trị phổ biến, histogram. |
+| **Cardinality estimate** | Số dòng planner mong đợi một bước tạo ra. |
+| **Thứ tự join** | Thứ tự các bảng được join; planner tự tìm nó, và mục tiêu là giữ kết quả trung gian nhỏ. |
+| **Index trên biểu thức** | Index trên một giá trị tính ra, như `lower(email)`, để điều kiện trên giá trị đó dùng được nó. |
+| **N+1** | Một truy vấn cho danh sách cộng một truy vấn cho mỗi dòng. |
+| **Phân trang keyset** | Phân trang theo "các dòng sau khóa cuối đã thấy" thay vì `OFFSET`. |
+
+1. Truy vấn chậm thường là ước lượng tệ: so số dòng ước lượng và thực tế trong `EXPLAIN ANALYZE`.
+2. Chạy `ANALYZE` sau khi nạp hàng loạt, và cho các cột phụ thuộc nhau một `CREATE STATISTICS`.
+3. Đừng bọc cột có index trong hàm hay phép ép kiểu; so sánh nó với giá trị cùng kiểu.
+4. Đánh index cho khóa ngoại và các cột mà join, lọc dùng, rồi để planner chọn thứ tự join.
+5. Đếm số câu lệnh mỗi request; một câu lệnh lặp lại nghĩa là N+1.
+6. Phân trang danh sách sâu theo khóa, không theo `OFFSET`.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Cost-based optimizer làm gì, và chi phí đến từ đâu?" label="Gợi ý trả lời">
+- Nó sinh các plan ứng viên cho một truy vấn, ước lượng chi phí cho mỗi plan và chạy plan rẻ nhất.
+- Chi phí là số trang ước lượng phải đọc cộng số dòng phải xử lý, có trọng số, tính từ kích thước bảng và thống kê.
+- Đơn vị là đơn vị quy ước: so sánh được giữa các plan, không phải thời gian.
+</InterviewQ>
+
+<InterviewQ q="Một truy vấn tuần trước còn nhanh nay chậm và code không đổi. Bạn kiểm tra gì?" label="Gợi ý trả lời">
+- So số dòng ước lượng và thực tế trong EXPLAIN ANALYZE; chênh lệch lớn nghĩa là plan dựa trên ước lượng sai.
+- Tìm thống kê cũ sau một lần insert hoặc delete lớn và chạy ANALYZE.
+- Kiểm tra phân bố dữ liệu có đổi không, như một giá trị mới hoặc một cột nay tương quan với cột khác.
+</InterviewQ>
+
+<InterviewQ q="Cột có index mà planner vẫn Seq Scan. Nêu ba lý do." label="Gợi ý trả lời">
+- Điều kiện khớp phần lớn dòng, nên đọc mọi trang theo thứ tự rẻ hơn tra ngẫu nhiên.
+- Một hàm hoặc phép ép kiểu trên cột che nó khỏi index: viết lại điều kiện hoặc index biểu thức.
+- Bảng đủ nhỏ để đọc cả bảng, hoặc thống kê cũ nói rằng điều kiện giữ lại nhiều dòng.
+</InterviewQ>
+
+<InterviewQ q="Vấn đề truy vấn N+1 là gì và sửa thế nào?" label="Gợi ý trả lời">
+- Một truy vấn tải danh sách, rồi mỗi dòng thêm một truy vấn tải dữ liệu liên quan.
+- Mỗi truy vấn rẻ nhưng mỗi cái là một vòng đi về, nên độ trễ tăng theo N.
+- Lấy tất cả một lần bằng JOIN, hoặc một truy vấn với ANY trên các id.
+</InterviewQ>
+
+<InterviewQ q="Vì sao OFFSET 100000 LIMIT 20 chậm, và dùng gì thay thế?" label="Gợi ý trả lời">
+- Database phải tạo ra các dòng bị bỏ rồi mới vứt, nên mỗi trang sâu hơn tốn hơn.
+- Phân trang keyset lọc theo khóa sắp xếp cuối đã thấy và chỉ đọc trang kế.
+- Nó cần index trên khóa sắp xếp cộng một cột duy nhất để phá hòa, và không nhảy tới trang tùy ý được.
+</InterviewQ>
+
+</Vi>
