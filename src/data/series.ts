@@ -2608,7 +2608,7 @@ const db: Series = {
   kicker: { en: 'A 14-part series', vi: 'Series 14 bài' },
   tagline: {
     en: 'Use a database well, then open it up: what happens to a query, a write and a crash on a single machine.',
-    vi: 'Dùng database cho tốt, rồi mở nó ra: chuyện gì xảy ra với một câu truy vấn, một lần ghi và một lần sập máy trên một máy.',
+    vi: 'Dùng database cho tốt, rồi mở nó ra: chuyện gì xảy ra với một câu truy vấn, một lần ghi và một lần sập máy, trên một máy duy nhất.',
   },
   pitch: [
     {
@@ -2629,7 +2629,7 @@ const db: Series = {
     tagline: 'From the query down to the disk',
     hue: 330,
     image: coverDb,
-    alt: 'Drawers of a library card catalogue pulled out, packed with index cards.',
+    alt: 'A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right.',
     position: '50% 50%',
     credit: {
       title: 'Copyright Card Catalog Drawer',
@@ -2715,8 +2715,8 @@ const db: Series = {
       slug: DB.code,
       topic: { en: 'SQL from code', vi: 'SQL từ code' },
       hook: {
-        en: 'Connections, parameters and injection, and the N+1 trap when an application talks to a database.',
-        vi: 'Kết nối, tham số và injection, cùng cái bẫy N+1 khi ứng dụng nói chuyện với database.',
+        en: 'Connections, parameters and injection, prepared statements and triggers: how an application talks to a database.',
+        vi: 'Kết nối, tham số và injection, prepared statement và trigger: cách ứng dụng nói chuyện với database.',
       },
       act: 'using',
       builds: [DB.constraints],
@@ -2749,7 +2749,7 @@ const db: Series = {
         vi: 'Hàng trở thành trang trên đĩa thế nào, và vì sao buffer pool quyết định phần lớn tốc độ.',
       },
       act: 'engine',
-      builds: [DB.normal],
+      builds: [DB.model],
     },
     {
       slug: DB.indexes,
@@ -2789,7 +2789,7 @@ const db: Series = {
         vi: 'Gom các bước thành đơn vị được ăn cả ngã về không: ACID, và mỗi chữ cái chống lại điều gì.',
       },
       act: 'engine',
-      builds: [DB.constraints],
+      builds: [DB.code],
     },
     {
       slug: DB.concurrency,
