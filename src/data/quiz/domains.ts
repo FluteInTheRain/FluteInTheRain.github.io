@@ -147,6 +147,8 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'net-server-io-epoll': 'interview',
   'net-reliable-systems-on-unreliable-networks': 'interview',
   'net-debugging-and-mock-interview': 'interview',
+  // db: Database series (2026-12-21)
+  'db-relational-model': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -266,6 +268,8 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'net-server-io-epoll': 'v2', // 25 questions
   'net-reliable-systems-on-unreliable-networks': 'v2', // 25 questions
   'net-debugging-and-mock-interview': 'v2', // 25 questions
+  // db: Database series (2026-12-21)
+  'db-relational-model': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
@@ -371,6 +375,8 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'net-server-io-epoll': 2,
   'net-reliable-systems-on-unreliable-networks': 2,
   'net-debugging-and-mock-interview': 2,
+  // db: Database series (2026-12-21)
+  'db-relational-model': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
