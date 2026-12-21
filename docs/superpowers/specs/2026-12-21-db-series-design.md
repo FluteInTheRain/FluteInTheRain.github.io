@@ -123,7 +123,7 @@ Ledger rule: a post may use a term only if its own row or an earlier row teaches
 
 1. Tooling + `demo-db/` skeleton + **post 1 as the pilot** on branch `feat/db-series`. Khang reviews the section
    shape on the pilot before anything else is written.
-2. After approval: posts 2-14 in waves (one Sonnet agent per post), one PR per wave.
+2. After approval: posts 2-14 in waves (one Sonnet agent per post, no reviewer agents — Khang reviews himself, 2026-12-21), one PR per wave.
 
 ## Left to the builder
 
