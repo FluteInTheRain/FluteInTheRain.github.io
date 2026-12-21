@@ -101,8 +101,9 @@ Ledger rule: a post may use a term only if its own row or an earlier row teaches
 - Every SQL block in a post is byte-identical to a slice of `demo-db/` (`scripts/db/codecheck.ts`, same pattern as
   `scripts/dsa/codecheck.ts`). Every printed result (`<TerminalOutput>`) is a real `psql` capture; concurrency demos use
   two sessions and show both.
-- Paraphrase the book; never copy its text, figures or tables. Book examples (university schema) may inspire, not be
-  reproduced.
+- Paraphrase the book; never copy its text, figures or tables. Khang owns the book (2026-12-21), but the blog is public,
+  so ownership does not cover republishing. The book's example scenarios (e.g. its university schema) may be reused as
+  ideas, rewritten in our words, and redrawn as our own figures.
 
 ## Quiz
 
@@ -133,8 +134,8 @@ Ledger rule: a post may use a term only if its own row or an earlier row teaches
 - **Post 5 was overloaded:** window functions moved to post 3 (they read best next to GROUP BY); recursive CTE cut
   (rarely asked at middle level, the book covers it).
 - **Ladder ledger:** `scripts/db/ladder.ts` holds a hard-coded term list per post, built from the table above, like
-  `scripts/dsa/ladder.ts`. A later term used early must sit in a sentence that links the later post; the script flags
-  every other early use.
+  `scripts/dsa/ladder.ts`. Same rule as DSA: one plain mention of a later term per half (EN, VI) is allowed as a
+  forward pointer; a second mention fails.
 - **Captures are scripted:** `demo-db/compose.yml` (PostgreSQL 17) + `demo-db/capture.sh <post>` re-runs a post's SQL and
   rewrites its captured output, so outputs are reproducible. Two-session demos (posts 12-13) use two `psql` processes
   driven by the script with explicit step order. Recovery (post 14) shows WAL via `pg_current_wal_lsn()` /
