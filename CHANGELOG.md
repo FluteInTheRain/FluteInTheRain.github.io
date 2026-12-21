@@ -3,6 +3,14 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-21 — Database đợt C: bài 10–14, đủ 14 bài (nhánh `feat/db-wave-c`, xếp chồng trên `feat/db-wave-b`)
+
+- **Đã làm:** 5 bài cuối, mỗi bài quiz 25 câu: 10 `db-query-processing` (cây plan, đọc EXPLAIN ANALYZE, nested loop / hash / merge join, sort tràn đĩa, aggregate), 11 `db-query-optimization` (cost, pg_stats, ước lượng sai, thứ tự join, vì sao planner bỏ qua index, N+1, phân trang keyset; case Neon 16/5/2025), 12 `db-transactions` (ACID, schedule, serializable, các lỗi đọc sai, mức isolation, thử lại khi lỗi serialize; case Flexcoin 2014), 13 `db-concurrency` (lock shared/exclusive, 2PL, deadlock, FOR UPDATE, MVCC xmin/xmax, VACUUM, write skew, lạc quan/bi quan; case GoCardless migration chờ lock), 14 `db-recovery` (WAL, redo/undo, checkpoint, fsync/synchronous_commit, PITR, replica không phải backup; case GitLab 31/1/2017).
+- **Demo:** thêm `demo-db/capture2.sh` chạy hai phiên A/B đan xen từ file `.steps` (bài 12–13), kết quả lặp lại y hệt; bài 14 có `demo-db/capture-14.sh` dựng container riêng, `docker kill` giữa chừng rồi khởi động lại để thấy redo, không đụng container chung.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 5 bài; 840 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài và sơ đồ quiz, gửi sửa (số kiểu Anh trong bản VI, chữ trong plan bị đổi định dạng, nhãn đè đường kẻ).
+- **Ai quyết:** Khang bảo làm tiếp; AI viết bằng 5 agent Sonnet song song, không agent review.
+- **Chưa chốt:** Khang chưa đọc bài 2–14, chưa soát ở 360px. Bài 14: cấu hình PITR chỉ là đoạn trích tài liệu, không chạy thật. Bài 13: `SKIP LOCKED` chỉ nhắc, không có demo. Cả 14 bài vẫn `draft: true`.
+
 ## 2026-12-21 — Database đợt B: bài 6–9 (nhánh `feat/db-wave-b`, xếp chồng trên `feat/db-wave-a`)
 
 - **Đã làm:** 4 bài, mỗi bài quiz 25 câu: 6 `db-er-design` (thực thể, thuộc tính, quan hệ 1-1/1-N/N-M, bảng trung gian, thực thể yếu; case số an sinh xã hội 078-05-1120 in trên ví mẫu năm 1938), 7 `db-normalization` (ba bất thường, phụ thuộc hàm, 1NF→BCNF, tách không mất dữ liệu, khi nào phá chuẩn; không có case thật vì không tìm được nguồn chắc), 8 `db-storage-pages` (độ trễ đĩa/RAM, page 8 kB, heap, ctid, buffer pool, lưu theo dòng/cột; case Foursquare 10/2010), 9 `db-indexes` (B+tree, range scan, hash, index nhiều cột, index phủ, cái giá khi ghi, selectivity; case GitHub 12/3/2021). Thêm `demo-db/bulk.sql`: 1 triệu order sinh cố định (seed), bài nào cần thì ghi `-- needs: bulk` ở dòng đầu.
