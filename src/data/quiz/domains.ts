@@ -385,6 +385,10 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'net-debugging-and-mock-interview': 2,
   // db: Database series (2026-12-21)
   'db-relational-model': 2,
+  'db-sql-basics': 2,
+  'db-joins-aggregates': 2,
+  'db-constraints-views': 2,
+  'db-sql-from-code': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
