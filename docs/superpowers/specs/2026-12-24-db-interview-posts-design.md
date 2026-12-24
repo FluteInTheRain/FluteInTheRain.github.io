@@ -22,6 +22,8 @@ This section overrides "Shape" and the quiz lines below; topics, slugs, Vietname
   table or one case, asks for a little hands-on work, then follows it into theory: warm-up → problem → why → inside the
   database → on a live system. About 15 turns on the main line. This also applies to rounds 16-20.
 - Round 15 is `db-interview-duplicate-signups` (was `db-interview-sql-problems` with five problems).
+- **Teach how to answer** (Khang, 2026-12-24): every turn has a `tip`, shown as "How to answer / Cách trả lời" under the sample:
+  interview technique for that kind of question, not database facts. Round 20 sets `timed: true` for a clock per part.
 - Pilot is round 15 alone; the rest wait for Khang's review.
 
 ## Intent
