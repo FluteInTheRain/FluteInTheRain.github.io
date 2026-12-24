@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-24 — Database: đọc mượt lại tiếng Việt 14 bài đầu, sửa số phút bài phỏng vấn (nhánh `content/db-vi-polish`)
+
+- **Đã làm:** viết lại toàn bộ phần tiếng Việt của bài 1–14 (văn, bảng, chú thích, gợi ý phỏng vấn) và các chú thích, nhãn còn sượng trong hình; bản tiếng Anh giữ nguyên. Thống nhất dùng "page" thay "trang" khi nói về page của database, "quy tắc" thay "luật". Bài phỏng vấn (Database và DSA) hiện độ dài buổi, ví dụ "45 phút", thay vì "2 phút đọc".
+- **Cổng:** test, build, link, codecheck, ladder 20/20 bài; đo chữ tràn/đè trong hình tiếng Việt của 14 bài; không tràn ngang ở 360px.
+- **Ai quyết:** Khang bảo viết lại cho mượt và sửa số phút.
+- **Chưa chốt:** tiếng Việt trong quiz của 14 bài chưa đọc lại.
+
 ## 2026-12-24 — Database: đăng công khai cả 20 bài (nhánh `content/db-publish`)
 - **Đã làm:** bỏ `draft: true` ở 14 bài kiến thức và 6 bài phỏng vấn; sửa chú thích một hình index có chữ "minh họa". Chuyển 20 bài sang mục Database (trước để System Design); cột "Cũng mới" ở trang Blog hiện tên tình huống thay vì chỉ "Phỏng vấn thử".
 - **Ai quyết:** Khang cho đăng.

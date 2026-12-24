@@ -1,5 +1,5 @@
 import { SERIES, seriesOfPost, seriesUrl, type Series, type SeriesPart } from '../data/series';
-import { getPublishedPosts, readingTime } from './blog';
+import { getPublishedPosts, readingTime, minutesLabel } from './blog';
 
 export interface PartView {
   part: SeriesPart;
@@ -36,6 +36,7 @@ export async function getSeriesView(id: string): Promise<SeriesView> {
       title: post?.data.title ?? part.topic.en,
       titleVi: post ? post.data.title_vi : part.topic.vi,
       mins: post ? readingTime(post.body) : null,
+      minsLabel: minutesLabel(post?.body),
     };
   });
   return {
