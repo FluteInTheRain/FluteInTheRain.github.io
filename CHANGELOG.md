@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-24 — DSA: buổi phỏng vấn thử đầu tiên, bài 15 (nhánh `feat/dsa-interview`, bản chơi thử)
+
+- **Đã làm:** bài `dsa-interview-arrays-strings`: người phỏng vấn hỏi, người đọc trả lời rồi mới xem câu mẫu, tự chọn mức, câu tiếp theo rẽ theo mức đó. 4 đề (two pointers, sliding window, prefix sum, binary search trên đáp án), 24 lượt hỏi, 4 hình, phần giảng lại sau mỗi đề. Code Python có test trong `demo-dsa/p15_arrays_strings.py`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON lời thoại. Series thêm phần "5. Luyện phỏng vấn". Trình chạy buổi phỏng vấn lấy từ nhánh `feat/interview-player`, dùng chung với series Database. Spec: `docs/superpowers/specs/2026-12-24-dsa-interview-rounds-design.md`, plan: `docs/superpowers/plans/2026-12-24-dsa-interview-round-15.md`.
+- **Cổng:** test, build, ladder, codecheck sạch; chơi thử tự động trong Chrome đủ 3 kiểu trả lời × EN/VI × 1000 và 360px, tải lại giữa chừng, làm lại từ đầu, tắt JavaScript.
+- **Ai quyết:** Khang chọn kiểu người phỏng vấn đóng vai, kịch bản viết sẵn trên blog, duyệt thiết kế và 4 đề. AI: không có quiz 25 câu cho các bài này; phần giảng lại chỉ trích đoạn code chính.
+- **Chưa chốt:** Khang chơi thử rồi mới làm bài 16–20. Ở 360px code Python bị xuống dòng, chờ sửa ở `feat/interview-player`. Chưa thử với trình đọc màn hình. Bài đang `draft: true`.
+
 ## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)
 
 - **Đã làm:** đo chữ đè/tràn cho toàn bộ 70 hình bài (EN/VI, rộng 1000 và 360px) và 42 sơ đồ quiz (EN/VI), xem bằng mắt bản tối/VI. Sửa: nhãn "có trong memo" đè nhau (`Dsa07Memo`), ô "2" dính hàng trên (`Dsa03Insert`), dòng lỗi lệch hàng (`Dsa05Brackets`), chữ và số kiểu Anh trong bản VI (`Dsa04Load`, `Dsa13Dfs`, `Dsa14Sheet`, bài `dsa-tries` kèm chú thích chưa dịch). Quiz bài đệ quy bộ 03: "báo cáo viên" (dịch sai *direct reports*) thành "cấp dưới".
