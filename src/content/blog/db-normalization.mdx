@@ -1,0 +1,1083 @@
+---
+title: "Normalization: why one fact lives in one place"
+title_vi: "Chuẩn hóa: vì sao mỗi thông tin chỉ nằm ở một chỗ"
+description: "The three anomalies of a flat table, functional dependencies, 1NF, 2NF, 3NF and BCNF, how to split a table without losing rows, and when to copy data back on purpose."
+description_vi: "Ba lỗi của bảng phẳng, phụ thuộc hàm, 1NF, 2NF, 3NF và BCNF, cách tách bảng mà không mất dòng, và khi nào nên chép dữ liệu ngược lại có chủ đích."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "normalization", "schema-design", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "PostgreSQL 17 documentation: Materialized Views", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/rules-materializedviews.html" }
+  - { title: "PostgreSQL 17 documentation: Constraints", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/ddl-constraints.html" }
+  - { title: "PostgreSQL 17 documentation: Set operations (UNION, INTERSECT, EXCEPT)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/queries-union.html" }
+draft: true
+---
+
+import Db07Anomalies from '../../components/mdx/Db07Anomalies.astro';
+import Db07Bcnf from '../../components/mdx/Db07Bcnf.astro';
+import Db07Chain from '../../components/mdx/Db07Chain.astro';
+import Db07Copy from '../../components/mdx/Db07Copy.astro';
+import Db07Fd from '../../components/mdx/Db07Fd.astro';
+import Db07Flat from '../../components/mdx/Db07Flat.astro';
+import Db07Ladder from '../../components/mdx/Db07Ladder.astro';
+import Db07List from '../../components/mdx/Db07List.astro';
+import Db07Lossless from '../../components/mdx/Db07Lossless.astro';
+import Db07Lossy from '../../components/mdx/Db07Lossy.astro';
+import Db07Partial from '../../components/mdx/Db07Partial.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A report table that stores the customer's name and email on every order looks handy: one table, no joins. This post shows what the copies cost (rows that disagree, a customer who cannot be stored, a customer who vanishes), the rules that tell you where a table must be split, how to split it without losing rows, and when to copy data back together on purpose.
+
+| Idea | The problem it removes |
+|---|---|
+| **Anomaly** | The three ways a copied fact breaks: update, insert, delete. |
+| **Functional dependency** | Telling which columns are copies of one fact. |
+| **1NF, 2NF, 3NF, BCNF** | One rule per kind of copy, from lists in a cell up to a fact hanging off a non-key. |
+| **Lossless decomposition** | A split that gives the original rows back, and invents none. |
+| **Denormalization** | Reads too slow to join, paid for with copies to keep in sync. |
+
+<Db07Flat />
+
+## 1. Copies and the three anomalies
+
+A brokerage reporting screen wants one line per order with the customer's name and email beside it. The quickest table for that is flat: one row per order, with the customer's columns typed into every row. The table below holds five orders of three customers. An Nguyen has three of them, so their name and email are stored three times.
+
+```sql
+CREATE TABLE order_report (
+    order_id       integer PRIMARY KEY,
+    customer_id    integer NOT NULL,
+    customer_name  text NOT NULL,
+    customer_email text NOT NULL,
+    symbol         text NOT NULL,
+    qty            integer NOT NULL,
+    price          numeric(10,2) NOT NULL
+);
+
+INSERT INTO order_report
+SELECT o.id, c.id, c.name, c.email, o.symbol, o.qty, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE o.id IN (1, 2, 3, 7, 11);
+```
+
+Each copy is a place where the fact can go wrong, and a table that repeats a fact breaks in three ways. The first is an **update anomaly**. An Nguyen changes their email and the program updates the row it happened to be looking at. The other rows still hold the old one, and the table now says customer 1 has two emails. Nothing in the database objects, because each row is valid on its own.
+
+```sql
+UPDATE order_report SET customer_email = 'an.new@example.com' WHERE order_id = 1;
+
+SELECT order_id, customer_id, customer_email FROM order_report ORDER BY order_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Order 1 has the new email; orders 2 and 7 of the same customer still have the old one.">
+```text
+ order_id | customer_id |   customer_email   
+----------+-------------+--------------------
+        1 |           1 | an.new@example.com
+        2 |           1 | an@example.com
+        3 |           2 | binh@example.com
+        7 |           1 | an@example.com
+       11 |           5 | em@example.com
+(5 rows)
+```
+</TerminalOutput>
+
+The second is an **insert anomaly**. A new customer, Giang Do, has signed up but not traded. There is no order to put on the row, and the row's key is the order, so the database refuses the customer. The third is a **delete anomaly**. Binh Tran's only order is deleted (say it was entered by mistake), and with that row the table forgets Binh Tran existed.
+
+```sql
+INSERT INTO order_report (customer_id, customer_name, customer_email)
+VALUES (6, 'Giang Do', 'giang@example.com');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The customer has no order, so there is no order_id to put on the row.">
+```text
+ERROR:  null value in column "order_id" of relation "order_report" violates not-null constraint
+DETAIL:  Failing row contains (null, 6, Giang Do, giang@example.com, null, null, null).
+```
+</TerminalOutput>
+
+```sql
+DELETE FROM order_report WHERE order_id = 3;
+
+SELECT DISTINCT customer_id, customer_name FROM order_report ORDER BY customer_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 2 is gone from the report along with their only order.">
+```text
+ customer_id | customer_name 
+-------------+---------------
+           1 | An Nguyen
+           5 | Em Vo
+(2 rows)
+```
+</TerminalOutput>
+
+<Db07Anomalies />
+
+All three have one cause: a row of this table states facts about two kinds of thing, the order and the customer, and the customer's facts ride inside order rows. A fact stored once cannot disagree with itself, and it exists whether or not an order does. The rest of this post is the method for finding which columns to move out, which post 6 did from the other side by drawing entities first. Section 5 shows the cure working on this very table. The cost of the cure is a join whenever the two kinds of fact are read together, which section 6 returns to.
+
+> **Say it in an interview:** A table that repeats a fact lets copies disagree (update anomaly), cannot store a fact that has no row to ride on (insert anomaly), and loses a fact when its last row goes (delete anomaly).
+
+## 2. Functional dependencies: knowing X fixes Y
+
+To split a table in the right place, we need a way to say that some columns are only copies of one fact. A **functional dependency** (FD) written `X → Y` says that every value of X goes with exactly one value of Y: knowing X fixes Y. Here `customer_id → customer_name, customer_email`, because a customer has one name and one email. But `customer_id` does not fix `symbol`, since a customer trades many symbols. A query can count the distinct Y values for each X to look for the difference: the email column shows one per customer, the symbol column shows two for customer 1.
+
+```sql
+SELECT customer_id,
+       count(DISTINCT customer_email) AS emails,
+       count(DISTINCT symbol) AS symbols
+FROM order_report
+GROUP BY customer_id
+ORDER BY customer_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One email per customer, but customer 1 traded two symbols.">
+```text
+ customer_id | emails | symbols 
+-------------+--------+---------
+           1 |      1 |       2
+           2 |      1 |       1
+           5 |      1 |       1
+(3 rows)
+```
+</TerminalOutput>
+
+The data can only disprove a dependency, never prove one: three customers agreeing today says nothing about the fourth tomorrow. A dependency is a rule of the business ("a customer has one email"), and you take it from people who know the business. It also explains keys. A candidate key is a set of columns that fixes every other column of its table: `order_id` fixes the customer, the symbol, the quantity and the price. When a dependency has a left side that is not a key, as `customer_id` is not a key of `order_report`, the right side is repeated once for every row that shares the left side. That repetition is the redundancy behind the three anomalies.
+
+<Db07Fd />
+
+Where this lives in the engine: nowhere you can declare it. SQL has no statement for "X determines Y". The database can enforce a dependency only when its left side is a key, through `PRIMARY KEY` or `UNIQUE`, and `\d` on a table lists the keys it knows. Every other dependency exists only in your head and in the shape of the tables, which is why normalization is a design step done in `CREATE TABLE`, before the first row.
+
+> **Say it in an interview:** X determines Y when each X value goes with one Y value; a table repeats facts when some determinant is not a key, and only keys are something the database can enforce.
+
+## 3. First and second normal form: one value per cell, the whole key
+
+The **normal forms** are a ladder of rules, each a check on the dependencies of a table. The lowest rule, **first normal form (1NF)**, is about the cell: each cell holds one atomic value, not a list. A list in a cell looks like a saving. A watchlist table that keeps `FPT,VCB,FTP` in one text cell is easy to write.
+
+<Db07Ladder />
+
+The trouble is that the database sees one text and cannot look inside it. A typo in the list (FTP for FPT) is accepted, because no key or reference can be attached to a piece of a string. Finding who watches VCB means pattern matching on text, and removing one symbol means rewriting the whole string. Give each pair its own row and every tool from post 1 works again: a foreign key checks each symbol, and the question becomes an equality.
+
+```sql
+CREATE TABLE watch_flat (
+    customer_id integer PRIMARY KEY REFERENCES customer (id),
+    symbols     text NOT NULL
+);
+
+INSERT INTO watch_flat VALUES (1, 'FPT,VCB,FTP'), (2, 'HPG'), (3, 'VCB,VNM');
+```
+
+```sql
+CREATE TABLE watch (
+    customer_id integer REFERENCES customer (id),
+    symbol      text REFERENCES instrument (symbol),
+    PRIMARY KEY (customer_id, symbol)
+);
+
+INSERT INTO watch VALUES (1, 'FPT'), (1, 'VCB'), (2, 'HPG'), (3, 'VCB'), (3, 'VNM');
+
+\set ON_ERROR_STOP 0
+INSERT INTO watch VALUES (1, 'FTP');
+\set ON_ERROR_STOP 1
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The same typo that the list accepted is refused as a row.">
+```text
+ERROR:  insert or update on table "watch" violates foreign key constraint "watch_symbol_fkey"
+DETAIL:  Key (symbol)=(FTP) is not present in table "instrument".
+```
+</TerminalOutput>
+
+<Db07List />
+
+**Second normal form (2NF)** matters when a key has more than one column. Every column that is not part of the key must depend on the whole key, not on a piece of it. Take a table of holdings with the key `(account_id, symbol)`. The quantity depends on both: it is how much this account holds of this symbol. The instrument name depends on `symbol` alone, so it is typed again for every account that holds FPT, and renaming the company means finding every such row. A table whose key is a single column cannot break 2NF, because a piece of a one-column key does not exist.
+
+```sql
+CREATE TABLE holding_flat (
+    account_id      integer,
+    symbol          text,
+    qty             integer NOT NULL,
+    instrument_name text NOT NULL,
+    PRIMARY KEY (account_id, symbol)
+);
+
+INSERT INTO holding_flat VALUES
+    (101, 'FPT',  50, 'FPT Corporation'),
+    (101, 'VCB', 200, 'Vietcombank'),
+    (102, 'HPG', 300, 'Hoa Phat Group'),
+    (103, 'FPT', 100, 'FPT Corporation');
+```
+
+The fix is to move the name to where `symbol` is the whole key. That table already exists: it is `instrument` from post 1. Normalizing often just rediscovers the tables a good entity design (post 6) would have drawn.
+
+```sql
+CREATE TABLE holding (
+    account_id integer,
+    symbol     text REFERENCES instrument (symbol),
+    qty        integer NOT NULL,
+    PRIMARY KEY (account_id, symbol)
+);
+
+INSERT INTO holding SELECT account_id, symbol, qty FROM holding_flat;
+
+SELECT h.account_id, h.symbol, h.qty, i.name
+FROM holding h
+JOIN instrument i ON i.symbol = h.symbol
+ORDER BY h.account_id, h.symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A join brings the names back; each name is now stored once, in instrument.">
+```text
+ account_id | symbol | qty |      name       
+------------+--------+-----+-----------------
+        101 | FPT    |  50 | FPT Corporation
+        101 | VCB    | 200 | Vietcombank
+        102 | HPG    | 300 | Hoa Phat Group
+        103 | FPT    | 100 | FPT Corporation
+(4 rows)
+```
+</TerminalOutput>
+
+<Db07Partial />
+
+> **Say it in an interview:** 1NF means one atomic value per cell, so keys and constraints can see each value; 2NF means no column depends on only part of a composite key.
+
+## 4. Third normal form and BCNF: nothing but the key
+
+**Third normal form (3NF)** closes the next gap: no column may depend on another column that is not part of a key. `order_report` breaks it. `order_id` fixes `customer_id`, and `customer_id` fixes the email, so the email depends on the key only through a column that is not a key. That chain is the update anomaly of section 1. The cure is the same as for 2NF: move the dependent columns, with the column they hang from, into a table where it is the key. A common way to remember 1NF to 3NF: every column describes the key, the whole key, and nothing but the key.
+
+<Db07Chain />
+
+**Boyce-Codd normal form (BCNF)** is the strict version: for every dependency `X → Y`, X must be a candidate key. It differs from 3NF only in a rare case, where a determinant is not a key but the column it fixes is part of a key. Suppose each analyst covers exactly one symbol, and an account has at most one analyst per symbol. The table `coverage_flat(account_id, symbol, analyst)` has two candidate keys, `(account_id, symbol)` and `(account_id, analyst)`, so every column is part of a key and 3NF is satisfied. But `analyst → symbol`, and `analyst` is not a key. The fact "Ha covers FPT" is stored once for each account Ha serves, a new analyst cannot be recorded until an account exists, and moving Ha to another symbol means editing several rows.
+
+```sql
+CREATE TABLE coverage_flat (
+    account_id integer,
+    symbol     text,
+    analyst    text NOT NULL,
+    PRIMARY KEY (account_id, symbol),
+    UNIQUE (account_id, analyst)
+);
+
+INSERT INTO coverage_flat VALUES
+    (101, 'FPT', 'Ha'),
+    (101, 'VCB', 'Minh'),
+    (102, 'FPT', 'Ha'),
+    (103, 'VCB', 'Minh'),
+    (103, 'HPG', 'Lan');
+
+SELECT analyst, count(DISTINCT symbol) AS symbols
+FROM coverage_flat
+GROUP BY analyst
+ORDER BY analyst;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Each analyst covers one symbol, so analyst fixes symbol, yet analyst is not a key.">
+```text
+ analyst | symbols 
+---------+---------
+ Ha      |       1
+ Lan     |       1
+ Minh    |       1
+(3 rows)
+```
+</TerminalOutput>
+
+```sql
+CREATE TABLE analyst_symbol (
+    analyst text PRIMARY KEY,
+    symbol  text NOT NULL
+);
+
+CREATE TABLE account_analyst (
+    account_id integer,
+    analyst    text REFERENCES analyst_symbol (analyst),
+    PRIMARY KEY (account_id, analyst)
+);
+
+INSERT INTO analyst_symbol SELECT DISTINCT analyst, symbol FROM coverage_flat;
+
+INSERT INTO account_analyst SELECT account_id, analyst FROM coverage_flat;
+
+INSERT INTO analyst_symbol VALUES ('Quan', 'VNM');
+```
+
+<Db07Bcnf />
+
+The split gives each fact one home, and a new analyst, Quan, is stored at once. It also has a price. The old table's key `(account_id, symbol)` guaranteed one analyst per symbol per account. After the split no key says that, so a second analyst for FPT on account 101 goes in without complaint.
+
+```sql
+INSERT INTO analyst_symbol VALUES ('Tu', 'FPT');
+
+INSERT INTO account_analyst VALUES (101, 'Tu');
+
+SELECT aa.account_id, s.symbol, aa.analyst
+FROM account_analyst aa
+JOIN analyst_symbol s ON s.analyst = aa.analyst
+WHERE aa.account_id = 101
+ORDER BY s.symbol, aa.analyst;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Account 101 now has two analysts on FPT; the rule is no longer enforced by any key.">
+```text
+ account_id | symbol | analyst 
+------------+--------+---------
+        101 | FPT    | Ha
+        101 | FPT    | Tu
+        101 | VCB    | Minh
+(3 rows)
+```
+</TerminalOutput>
+
+A split into 3NF can always keep every dependency, but a split into BCNF sometimes cannot. So designs normally aim for 3NF, go to BCNF when a fact is duplicated in practice as above, and then either accept the lost rule or enforce it in another way. Beyond BCNF there are further forms (4NF, 5NF) for independent repeating facts; they are rare at work, and this post stops here.
+
+> **Say it in an interview:** 3NF says no column depends on a non-key column; BCNF says every determinant is a candidate key. BCNF can remove a duplicated fact that 3NF leaves, but may cost a rule that a key used to enforce.
+
+## 5. Splitting without losing anything: lossless decomposition
+
+Every cure so far cuts a table in two. A cut is safe only when joining the pieces back gives exactly the original rows, no fewer and no more. That property is **lossless decomposition**. In practice the test is short: the columns the two pieces share must be a key of at least one piece. Then each row of the other piece matches exactly one row, and the join adds nothing. Here is the cure for `order_report`, taken from its five rows before the three changes of section 1. The shared column `customer_id` is the key of `report_customer`.
+
+```sql
+CREATE TABLE report_customer (
+    id    integer PRIMARY KEY,
+    name  text NOT NULL,
+    email text NOT NULL UNIQUE
+);
+
+CREATE TABLE report_order (
+    order_id    integer PRIMARY KEY,
+    customer_id integer NOT NULL REFERENCES report_customer (id),
+    symbol      text NOT NULL,
+    qty         integer NOT NULL,
+    price       numeric(10,2) NOT NULL
+);
+
+INSERT INTO report_customer
+SELECT DISTINCT customer_id, customer_name, customer_email FROM order_report;
+
+INSERT INTO report_order
+SELECT order_id, customer_id, symbol, qty, price FROM order_report;
+```
+
+To test a split on real rows, subtract in both directions with `EXCEPT`. Rows in the join that are not in the original are invented ones; original rows missing from the join were lost. Two empty results mean the join and the original are the same set of rows.
+
+```sql
+SELECT o.order_id, o.customer_id, c.name, c.email, o.symbol, o.qty, o.price
+FROM report_order o
+JOIN report_customer c ON c.id = o.customer_id
+EXCEPT
+SELECT order_id, customer_id, customer_name, customer_email, symbol, qty, price
+FROM order_report;
+
+SELECT order_id, customer_id, customer_name, customer_email, symbol, qty, price
+FROM order_report
+EXCEPT
+SELECT o.order_id, o.customer_id, c.name, c.email, o.symbol, o.qty, o.price
+FROM report_order o
+JOIN report_customer c ON c.id = o.customer_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Both directions are empty: nothing invented, nothing lost.">
+```text
+ order_id | customer_id | name | email | symbol | qty | price 
+----------+-------------+------+-------+--------+-----+-------
+(0 rows)
+
+ order_id | customer_id | customer_name | customer_email | symbol | qty | price 
+----------+-------------+---------------+----------------+--------+-----+-------
+(0 rows)
+```
+</TerminalOutput>
+
+<Db07Lossless />
+
+Now cut the same table the wrong way: one piece holds `(customer_id, symbol)` and the other `(symbol, qty)`. They share `symbol`, which is a key of neither. Every FPT row on the left matches every FPT row on the right, so customer 5 is joined to the 100 and 50 shares that belong to customer 1, and customer 1 to the 80 that belongs to customer 5. The join returns 8 rows from an original of 5, and nothing in them says which are real. The query below lists the three that are not in the original.
+
+```sql
+SELECT a.customer_id, a.symbol, b.qty
+FROM (SELECT DISTINCT customer_id, symbol FROM order_report) a
+JOIN (SELECT DISTINCT symbol, qty FROM order_report) b ON b.symbol = a.symbol
+EXCEPT
+SELECT customer_id, symbol, qty FROM order_report
+ORDER BY customer_id, symbol, qty;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Three rows in the join that no order ever had.">
+```text
+ customer_id | symbol | qty 
+-------------+--------+-----
+           1 | FPT    |  80
+           5 | FPT    |  50
+           5 | FPT    | 100
+(3 rows)
+```
+</TerminalOutput>
+
+<Db07Lossy />
+
+The database does not check any of this. A split is only a pair of `CREATE TABLE` statements, and nothing tells you whether the pieces fit back together. The habit is to copy the key into both pieces when splitting, and to run the `EXCEPT` test on real rows before trusting a new design. With the cure in place, the three actions that broke the flat table are harmless: an email is one row, a customer without orders is a row of its own, and deleting an order leaves the customer.
+
+```sql
+UPDATE report_customer SET email = 'an.new@example.com' WHERE id = 1;
+
+INSERT INTO report_customer (id, name, email) VALUES (6, 'Giang Do', 'giang@example.com');
+
+DELETE FROM report_order WHERE order_id = 3;
+
+SELECT id, name, email FROM report_customer ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 1 changed once, customer 6 was added with no order, customer 2 survived the delete.">
+```text
+ id |   name    |       email        
+----+-----------+--------------------
+  1 | An Nguyen | an.new@example.com
+  2 | Binh Tran | binh@example.com
+  5 | Em Vo     | em@example.com
+  6 | Giang Do  | giang@example.com
+(4 rows)
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A split is lossless when joining the pieces returns exactly the original rows, which holds when the shared columns are a key of one piece; check it with EXCEPT in both directions.
+
+## 6. When to denormalize on purpose
+
+A normalized design answers every question with joins, and a join costs work each time it runs. For a screen read thousands of times a day from data that rarely changes, that work is paid again and again for the same answer. **Denormalization** means keeping a flat copy on purpose, the way `order_report` looked, to save the joins. Done carelessly it brings back the three anomalies. Done well, the normalized tables stay the source of truth and the flat copy is derived from them. A materialized view (post 4) is exactly that: a stored result of a join that the database can rebuild.
+
+```sql
+CREATE MATERIALIZED VIEW order_report_mv AS
+SELECT o.id AS order_id, c.id AS customer_id, c.name AS customer_name, c.email AS customer_email,
+       o.symbol, o.qty, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE o.id IN (1, 2, 3, 7, 11);
+```
+
+The price shows up the moment the source changes. The customer's email is updated in the one place it lives, and the copy still shows the old one until someone refreshes it.
+
+```sql
+UPDATE customer SET email = 'an.new@example.com' WHERE id = 1;
+
+SELECT order_id, customer_id, customer_email FROM order_report_mv ORDER BY order_id;
+
+REFRESH MATERIALIZED VIEW order_report_mv;
+
+SELECT order_id, customer_id, customer_email FROM order_report_mv ORDER BY order_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="First the copy lags behind customer; after REFRESH it matches again.">
+```text
+ order_id | customer_id |  customer_email  
+----------+-------------+------------------
+        1 |           1 | an@example.com
+        2 |           1 | an@example.com
+        3 |           2 | binh@example.com
+        7 |           1 | an@example.com
+       11 |           5 | em@example.com
+(5 rows)
+
+ order_id | customer_id |   customer_email   
+----------+-------------+--------------------
+        1 |           1 | an.new@example.com
+        2 |           1 | an.new@example.com
+        3 |           2 | binh@example.com
+        7 |           1 | an.new@example.com
+       11 |           5 | em@example.com
+(5 rows)
+```
+</TerminalOutput>
+
+<Db07Copy />
+
+So every copy needs an owner and a rule: who refreshes it, how often, and whether readers can live with the gap. Denormalize when the work is read-heavy, the source changes rarely or a short lag is acceptable, and a measured join is too slow (post 11 shows how to measure). Do not denormalize a table that is written all the time, or one whose values must be exact at once, such as a balance, or before anyone has measured a problem. The order to follow is: normalize first, then copy one measured report at a time, and keep the normalized tables as the only place a value is edited.
+
+> **Say it in an interview:** Denormalize on purpose only for a measured read bottleneck, keep the normalized tables as the source of truth, and state the cost: copies lag or drift unless something keeps them in sync.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Update, insert, delete anomaly** | A repeated fact disagrees with itself; cannot be stored alone; is lost with its last row. |
+| **Functional dependency X → Y** | Each X value goes with exactly one Y value. |
+| **Determinant** | The X on the left of a dependency. |
+| **1NF** | One atomic value per cell; no lists. |
+| **2NF** | No column depends on part of a composite key. |
+| **3NF** | No column depends on another non-key column. |
+| **BCNF** | Every determinant is a candidate key. |
+| **Lossless decomposition** | Joining the pieces returns exactly the original rows. |
+| **Denormalization** | A copy kept on purpose to avoid a join, with a sync cost. |
+
+1. Store each fact once, in the table whose key it depends on.
+2. Find dependencies from the business rules, not from today's rows; data can only disprove them.
+3. Aim for 3NF; look at BCNF when a fact is still repeated.
+4. When you split, copy the key into both pieces and test with `EXCEPT` both ways.
+5. Denormalize one measured report at a time, and keep the normalized tables as the only place to edit.
+
+## Asked in interviews
+
+<InterviewQ q="What are the update, insert and delete anomalies? Give an example.">
+- A table that repeats a fact can disagree with itself after an update that changes only some copies.
+- It cannot store a fact that has no row to hold it, such as a customer with no orders, and it loses the fact when its last row is deleted.
+- The fix is to store each fact once, in its own table.
+</InterviewQ>
+
+<InterviewQ q="What is a functional dependency, and how can you tell whether one holds?">
+- X → Y means each X value goes with exactly one Y value; a key determines every other column.
+- It comes from a business rule; the data can only disprove it.
+- A table repeats facts when a determinant is not a key.
+</InterviewQ>
+
+<InterviewQ q="Define 1NF, 2NF and 3NF in one sentence each. What does BCNF add?">
+- 1NF: one atomic value per cell. 2NF: no column depends on part of a composite key. 3NF: no column depends on another non-key column.
+- BCNF: every determinant is a candidate key.
+- BCNF can remove a duplicated fact that 3NF leaves, but may lose a rule a key used to enforce.
+</InterviewQ>
+
+<InterviewQ q="What does it mean for a decomposition to be lossless, and how do you check it?">
+- Joining the pieces gives back exactly the original rows, none invented and none missing.
+- It holds when the columns the pieces share are a key of at least one piece.
+- Check on real data by subtracting with EXCEPT in both directions.
+</InterviewQ>
+
+<InterviewQ q="When would you denormalize, and what does it cost?">
+- When a measured read path is too slow because of joins, the data changes rarely, or a lag is acceptable.
+- The normalized tables stay the source of truth; the copy is a materialized view or a summary table.
+- Cost: the copy can be stale or drift, so someone must own refreshing it. Avoid it for write-heavy data or values that must be exact at once.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một bảng báo cáo lưu tên và email khách hàng trên mỗi order trông rất tiện: một bảng, không cần join. Bài này cho thấy các bản sao phải trả giá gì (dòng mâu thuẫn nhau, một khách hàng không lưu được, một khách hàng biến mất), các luật cho biết phải tách bảng ở đâu, cách tách mà không mất dòng, và khi nào nên chép dữ liệu ngược lại có chủ đích.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Anomaly** | Ba cách một thông tin bị chép sinh lỗi: update, insert, delete. |
+| **Phụ thuộc hàm** | Nhận ra những cột nào chỉ là bản sao của một thông tin. |
+| **1NF, 2NF, 3NF, BCNF** | Mỗi loại bản sao một luật, từ danh sách trong một ô tới một thông tin bám vào cột không khóa. |
+| **Tách không mất mát (lossless)** | Một phép tách trả lại đúng các dòng gốc và không bịa thêm dòng nào. |
+| **Denormalization** | Đọc quá chậm vì join, trả giá bằng các bản sao phải giữ đồng bộ. |
+
+<Db07Flat />
+
+## 1. Bản sao và ba lỗi anomaly
+
+Một màn hình báo cáo của công ty môi giới muốn mỗi order một dòng, kèm tên và email khách hàng. Bảng nhanh nhất cho việc đó là bảng phẳng: mỗi order một dòng, các cột của khách hàng gõ vào mọi dòng. Bảng dưới có năm order của ba khách hàng. An Nguyen có ba order trong đó, nên tên và email của họ bị lưu ba lần.
+
+```sql
+CREATE TABLE order_report (
+    order_id       integer PRIMARY KEY,
+    customer_id    integer NOT NULL,
+    customer_name  text NOT NULL,
+    customer_email text NOT NULL,
+    symbol         text NOT NULL,
+    qty            integer NOT NULL,
+    price          numeric(10,2) NOT NULL
+);
+
+INSERT INTO order_report
+SELECT o.id, c.id, c.name, c.email, o.symbol, o.qty, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE o.id IN (1, 2, 3, 7, 11);
+```
+
+Mỗi bản sao là một chỗ thông tin có thể sai, và một bảng lặp lại thông tin sẽ hỏng theo ba kiểu. Kiểu thứ nhất là **update anomaly**. An Nguyen đổi email và chương trình cập nhật dòng mà nó tình cờ đang nhìn. Các dòng khác vẫn giữ email cũ, và bảng giờ nói customer 1 có hai email. Database không phản đối gì, vì từng dòng riêng lẻ vẫn hợp lệ.
+
+```sql
+UPDATE order_report SET customer_email = 'an.new@example.com' WHERE order_id = 1;
+
+SELECT order_id, customer_id, customer_email FROM order_report ORDER BY order_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Order 1 có email mới; order 2 và 7 của cùng khách hàng vẫn giữ email cũ.">
+```text
+ order_id | customer_id |   customer_email   
+----------+-------------+--------------------
+        1 |           1 | an.new@example.com
+        2 |           1 | an@example.com
+        3 |           2 | binh@example.com
+        7 |           1 | an@example.com
+       11 |           5 | em@example.com
+(5 rows)
+```
+</TerminalOutput>
+
+Kiểu thứ hai là **insert anomaly**. Một khách hàng mới, Giang Do, vừa đăng ký nhưng chưa giao dịch. Không có order nào để đặt lên dòng, mà khóa của dòng là order, nên database từ chối khách hàng đó. Kiểu thứ ba là **delete anomaly**. Order duy nhất của Binh Tran bị xóa (giả sử nhập nhầm), và cùng với dòng đó bảng quên luôn rằng Binh Tran từng tồn tại.
+
+```sql
+INSERT INTO order_report (customer_id, customer_name, customer_email)
+VALUES (6, 'Giang Do', 'giang@example.com');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Khách hàng chưa có order, nên không có order_id để đặt lên dòng.">
+```text
+ERROR:  null value in column "order_id" of relation "order_report" violates not-null constraint
+DETAIL:  Failing row contains (null, 6, Giang Do, giang@example.com, null, null, null).
+```
+</TerminalOutput>
+
+```sql
+DELETE FROM order_report WHERE order_id = 3;
+
+SELECT DISTINCT customer_id, customer_name FROM order_report ORDER BY customer_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 2 biến mất khỏi báo cáo cùng với order duy nhất của họ.">
+```text
+ customer_id | customer_name 
+-------------+---------------
+           1 | An Nguyen
+           5 | Em Vo
+(2 rows)
+```
+</TerminalOutput>
+
+<Db07Anomalies />
+
+Cả ba có chung một nguyên nhân: một dòng của bảng này nói về hai loại thứ, order và khách hàng, và thông tin của khách hàng đi nhờ trong các dòng order. Một thông tin chỉ lưu một lần thì không thể mâu thuẫn với chính nó, và nó tồn tại dù có order hay không. Phần còn lại của bài là phương pháp tìm ra cột nào cần chuyển đi, việc mà bài 6 làm từ phía bên kia bằng cách vẽ entity trước. Mục 5 cho thấy cách chữa chạy ngay trên bảng này. Cái giá của cách chữa là một lần join mỗi khi đọc hai loại thông tin cùng nhau, mục 6 sẽ quay lại.
+
+> **Nói khi phỏng vấn:** Bảng lặp lại thông tin thì các bản sao có thể mâu thuẫn (update anomaly), không lưu được thông tin chưa có dòng để bám (insert anomaly), và mất thông tin khi dòng cuối của nó bị xóa (delete anomaly).
+
+## 2. Phụ thuộc hàm: biết X là biết Y
+
+Để tách bảng đúng chỗ, ta cần cách nói rằng vài cột chỉ là bản sao của một thông tin. **Phụ thuộc hàm** (functional dependency, FD) viết `X → Y` nói rằng mỗi giá trị của X đi với đúng một giá trị của Y: biết X là biết Y. Ở đây `customer_id → customer_name, customer_email`, vì một khách hàng có một tên và một email. Nhưng `customer_id` không xác định `symbol`, vì một khách hàng giao dịch nhiều mã. Một câu truy vấn có thể đếm số giá trị Y khác nhau cho mỗi X để thấy sự khác biệt: cột email cho một giá trị mỗi khách hàng, cột symbol cho hai giá trị với customer 1.
+
+```sql
+SELECT customer_id,
+       count(DISTINCT customer_email) AS emails,
+       count(DISTINCT symbol) AS symbols
+FROM order_report
+GROUP BY customer_id
+ORDER BY customer_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mỗi khách hàng một email, nhưng customer 1 giao dịch hai mã.">
+```text
+ customer_id | emails | symbols 
+-------------+--------+---------
+           1 |      1 |       2
+           2 |      1 |       1
+           5 |      1 |       1
+(3 rows)
+```
+</TerminalOutput>
+
+Dữ liệu chỉ có thể bác bỏ một phụ thuộc, không bao giờ chứng minh được: ba khách hàng khớp hôm nay chẳng nói gì về khách hàng thứ tư ngày mai. Một phụ thuộc là luật của nghiệp vụ ("một khách hàng có một email"), và bạn lấy nó từ người hiểu nghiệp vụ. Nó cũng giải thích khóa. Candidate key là tập cột xác định mọi cột còn lại của bảng: `order_id` xác định khách hàng, mã, số lượng và giá. Khi một phụ thuộc có vế trái không phải khóa, như `customer_id` không phải khóa của `order_report`, vế phải bị lặp một lần cho mỗi dòng chung vế trái. Sự lặp đó là phần dư thừa đằng sau ba anomaly.
+
+<Db07Fd />
+
+Nó nằm ở đâu trong engine: không ở đâu bạn khai báo được. SQL không có câu lệnh nào cho "X xác định Y". Database chỉ ép được một phụ thuộc khi vế trái của nó là khóa, qua `PRIMARY KEY` hoặc `UNIQUE`, và `\d` trên một bảng liệt kê các khóa mà nó biết. Mọi phụ thuộc khác chỉ tồn tại trong đầu bạn và trong hình dạng các bảng, vì thế chuẩn hóa là một bước thiết kế làm ngay trong `CREATE TABLE`, trước dòng đầu tiên.
+
+> **Nói khi phỏng vấn:** X xác định Y khi mỗi giá trị X đi với một giá trị Y; bảng lặp thông tin khi có determinant không phải khóa, và chỉ khóa mới là thứ database ép được.
+
+## 3. Dạng chuẩn một và hai: mỗi ô một giá trị, phụ thuộc cả khóa
+
+**Dạng chuẩn** (normal form) là một chiếc thang các luật, mỗi luật là một phép kiểm các phụ thuộc của bảng. Luật thấp nhất, **dạng chuẩn một (1NF)**, nói về ô: mỗi ô chứa một giá trị nguyên tử, không phải một danh sách. Danh sách trong một ô trông như tiết kiệm. Một bảng watchlist giữ `FPT,VCB,FTP` trong một ô text thì dễ ghi.
+
+<Db07Ladder />
+
+Rắc rối là database thấy một đoạn text và không nhìn vào trong được. Một lỗi gõ trong danh sách (FTP thay cho FPT) vẫn được nhận, vì không khóa hay tham chiếu nào gắn được vào một mẩu của chuỗi. Tìm ai theo dõi VCB nghĩa là so khớp mẫu trên text, và bỏ một mã nghĩa là viết lại cả chuỗi. Cho mỗi cặp một dòng riêng thì mọi công cụ từ bài 1 hoạt động lại: khóa ngoại kiểm từng mã, và câu hỏi thành một phép so sánh bằng.
+
+```sql
+CREATE TABLE watch_flat (
+    customer_id integer PRIMARY KEY REFERENCES customer (id),
+    symbols     text NOT NULL
+);
+
+INSERT INTO watch_flat VALUES (1, 'FPT,VCB,FTP'), (2, 'HPG'), (3, 'VCB,VNM');
+```
+
+```sql
+CREATE TABLE watch (
+    customer_id integer REFERENCES customer (id),
+    symbol      text REFERENCES instrument (symbol),
+    PRIMARY KEY (customer_id, symbol)
+);
+
+INSERT INTO watch VALUES (1, 'FPT'), (1, 'VCB'), (2, 'HPG'), (3, 'VCB'), (3, 'VNM');
+
+\set ON_ERROR_STOP 0
+INSERT INTO watch VALUES (1, 'FTP');
+\set ON_ERROR_STOP 1
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lỗi gõ mà danh sách chấp nhận thì bị từ chối khi nó là một dòng.">
+```text
+ERROR:  insert or update on table "watch" violates foreign key constraint "watch_symbol_fkey"
+DETAIL:  Key (symbol)=(FTP) is not present in table "instrument".
+```
+</TerminalOutput>
+
+<Db07List />
+
+**Dạng chuẩn hai (2NF)** quan trọng khi khóa có nhiều hơn một cột. Mọi cột không thuộc khóa phải phụ thuộc cả khóa, không phải một phần của nó. Lấy một bảng holding với khóa `(account_id, symbol)`. Số lượng phụ thuộc cả hai: đó là account này nắm bao nhiêu mã này. Tên công cụ chỉ phụ thuộc `symbol`, nên nó bị gõ lại cho mỗi account nắm FPT, và đổi tên công ty nghĩa là phải tìm mọi dòng như vậy. Bảng có khóa một cột thì không thể phạm 2NF, vì không có "một phần" của khóa một cột.
+
+```sql
+CREATE TABLE holding_flat (
+    account_id      integer,
+    symbol          text,
+    qty             integer NOT NULL,
+    instrument_name text NOT NULL,
+    PRIMARY KEY (account_id, symbol)
+);
+
+INSERT INTO holding_flat VALUES
+    (101, 'FPT',  50, 'FPT Corporation'),
+    (101, 'VCB', 200, 'Vietcombank'),
+    (102, 'HPG', 300, 'Hoa Phat Group'),
+    (103, 'FPT', 100, 'FPT Corporation');
+```
+
+Cách sửa là chuyển tên tới nơi `symbol` là cả khóa. Bảng đó đã có sẵn: là `instrument` từ bài 1. Chuẩn hóa thường chỉ là tìm lại những bảng mà một thiết kế entity tốt (bài 6) đã vẽ ra.
+
+```sql
+CREATE TABLE holding (
+    account_id integer,
+    symbol     text REFERENCES instrument (symbol),
+    qty        integer NOT NULL,
+    PRIMARY KEY (account_id, symbol)
+);
+
+INSERT INTO holding SELECT account_id, symbol, qty FROM holding_flat;
+
+SELECT h.account_id, h.symbol, h.qty, i.name
+FROM holding h
+JOIN instrument i ON i.symbol = h.symbol
+ORDER BY h.account_id, h.symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một phép join đưa tên về; giờ mỗi tên chỉ lưu một lần, trong instrument.">
+```text
+ account_id | symbol | qty |      name       
+------------+--------+-----+-----------------
+        101 | FPT    |  50 | FPT Corporation
+        101 | VCB    | 200 | Vietcombank
+        102 | HPG    | 300 | Hoa Phat Group
+        103 | FPT    | 100 | FPT Corporation
+(4 rows)
+```
+</TerminalOutput>
+
+<Db07Partial />
+
+> **Nói khi phỏng vấn:** 1NF là mỗi ô một giá trị nguyên tử, để khóa và ràng buộc nhìn thấy từng giá trị; 2NF là không cột nào chỉ phụ thuộc một phần của khóa nhiều cột.
+
+## 4. Dạng chuẩn ba và BCNF: không gì ngoài khóa
+
+**Dạng chuẩn ba (3NF)** lấp khoảng trống kế tiếp: không cột nào được phụ thuộc vào một cột khác không thuộc khóa. `order_report` phạm luật này. `order_id` xác định `customer_id`, và `customer_id` xác định email, nên email phụ thuộc khóa chỉ qua một cột không phải khóa. Chuỗi đó chính là update anomaly ở mục 1. Cách chữa giống như với 2NF: chuyển các cột phụ thuộc, cùng với cột mà chúng bám vào, sang một bảng nơi nó là khóa. Một cách nhớ 1NF đến 3NF: mỗi cột mô tả khóa, cả khóa, và không gì ngoài khóa.
+
+<Db07Chain />
+
+**Boyce-Codd normal form (BCNF)** là phiên bản chặt hơn: với mọi phụ thuộc `X → Y`, X phải là candidate key. Nó chỉ khác 3NF trong một trường hợp hiếm, khi một determinant không phải khóa nhưng cột nó xác định lại là một phần của một khóa. Giả sử mỗi analyst phụ trách đúng một mã, và một account có nhiều nhất một analyst cho mỗi mã. Bảng `coverage_flat(account_id, symbol, analyst)` có hai candidate key, `(account_id, symbol)` và `(account_id, analyst)`, nên mọi cột đều thuộc một khóa nào đó và 3NF được thỏa. Nhưng `analyst → symbol`, và `analyst` không phải khóa. Thông tin "Ha phụ trách FPT" bị lưu một lần cho mỗi account mà Ha phục vụ, một analyst mới không ghi được cho đến khi có account, và chuyển Ha sang mã khác nghĩa là sửa nhiều dòng.
+
+```sql
+CREATE TABLE coverage_flat (
+    account_id integer,
+    symbol     text,
+    analyst    text NOT NULL,
+    PRIMARY KEY (account_id, symbol),
+    UNIQUE (account_id, analyst)
+);
+
+INSERT INTO coverage_flat VALUES
+    (101, 'FPT', 'Ha'),
+    (101, 'VCB', 'Minh'),
+    (102, 'FPT', 'Ha'),
+    (103, 'VCB', 'Minh'),
+    (103, 'HPG', 'Lan');
+
+SELECT analyst, count(DISTINCT symbol) AS symbols
+FROM coverage_flat
+GROUP BY analyst
+ORDER BY analyst;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mỗi analyst phụ trách một mã, nên analyst xác định symbol, nhưng analyst không phải khóa.">
+```text
+ analyst | symbols 
+---------+---------
+ Ha      |       1
+ Lan     |       1
+ Minh    |       1
+(3 rows)
+```
+</TerminalOutput>
+
+```sql
+CREATE TABLE analyst_symbol (
+    analyst text PRIMARY KEY,
+    symbol  text NOT NULL
+);
+
+CREATE TABLE account_analyst (
+    account_id integer,
+    analyst    text REFERENCES analyst_symbol (analyst),
+    PRIMARY KEY (account_id, analyst)
+);
+
+INSERT INTO analyst_symbol SELECT DISTINCT analyst, symbol FROM coverage_flat;
+
+INSERT INTO account_analyst SELECT account_id, analyst FROM coverage_flat;
+
+INSERT INTO analyst_symbol VALUES ('Quan', 'VNM');
+```
+
+<Db07Bcnf />
+
+Phép tách cho mỗi thông tin một chỗ ở, và analyst mới, Quan, được lưu ngay. Nó cũng có giá. Khóa `(account_id, symbol)` của bảng cũ bảo đảm mỗi mã trên mỗi account có một analyst. Sau khi tách không khóa nào nói điều đó nữa, nên analyst thứ hai cho FPT trên account 101 vào được mà không ai phàn nàn.
+
+```sql
+INSERT INTO analyst_symbol VALUES ('Tu', 'FPT');
+
+INSERT INTO account_analyst VALUES (101, 'Tu');
+
+SELECT aa.account_id, s.symbol, aa.analyst
+FROM account_analyst aa
+JOIN analyst_symbol s ON s.analyst = aa.analyst
+WHERE aa.account_id = 101
+ORDER BY s.symbol, aa.analyst;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Account 101 giờ có hai analyst trên FPT; luật này không còn khóa nào ép nữa.">
+```text
+ account_id | symbol | analyst 
+------------+--------+---------
+        101 | FPT    | Ha
+        101 | FPT    | Tu
+        101 | VCB    | Minh
+(3 rows)
+```
+</TerminalOutput>
+
+Phép tách ra 3NF luôn giữ được mọi phụ thuộc, nhưng phép tách ra BCNF đôi khi không. Vì vậy thiết kế thường nhắm tới 3NF, đi tới BCNF khi một thông tin thực sự bị lặp như trên, rồi hoặc chấp nhận mất luật, hoặc ép nó bằng cách khác. Ngoài BCNF còn các dạng khác (4NF, 5NF) cho các thông tin lặp độc lập; chúng hiếm gặp khi làm việc, và bài này dừng ở đây.
+
+> **Nói khi phỏng vấn:** 3NF nói không cột nào phụ thuộc một cột không khóa; BCNF nói mọi determinant là candidate key. BCNF có thể loại thông tin lặp mà 3NF còn để lại, nhưng có thể mất một luật mà khóa từng ép.
+
+## 5. Tách mà không mất gì: lossless decomposition
+
+Mọi cách chữa tới giờ đều cắt một bảng làm hai. Một nhát cắt chỉ an toàn khi join các mảnh lại cho đúng các dòng gốc, không ít hơn và không nhiều hơn. Tính chất đó là **lossless decomposition** (tách không mất mát). Trong thực tế phép thử rất ngắn: các cột mà hai mảnh chung phải là khóa của ít nhất một mảnh. Khi đó mỗi dòng của mảnh kia khớp đúng một dòng, và join không thêm gì. Đây là cách chữa cho `order_report`, lấy từ năm dòng của nó trước ba thay đổi ở mục 1. Cột chung `customer_id` là khóa của `report_customer`.
+
+```sql
+CREATE TABLE report_customer (
+    id    integer PRIMARY KEY,
+    name  text NOT NULL,
+    email text NOT NULL UNIQUE
+);
+
+CREATE TABLE report_order (
+    order_id    integer PRIMARY KEY,
+    customer_id integer NOT NULL REFERENCES report_customer (id),
+    symbol      text NOT NULL,
+    qty         integer NOT NULL,
+    price       numeric(10,2) NOT NULL
+);
+
+INSERT INTO report_customer
+SELECT DISTINCT customer_id, customer_name, customer_email FROM order_report;
+
+INSERT INTO report_order
+SELECT order_id, customer_id, symbol, qty, price FROM order_report;
+```
+
+Để thử một phép tách trên dòng thật, hãy trừ hai chiều bằng `EXCEPT`. Các dòng có trong join mà không có trong bản gốc là dòng bịa; dòng gốc thiếu trong join là dòng bị mất. Hai kết quả rỗng nghĩa là join và bản gốc là cùng một tập dòng.
+
+```sql
+SELECT o.order_id, o.customer_id, c.name, c.email, o.symbol, o.qty, o.price
+FROM report_order o
+JOIN report_customer c ON c.id = o.customer_id
+EXCEPT
+SELECT order_id, customer_id, customer_name, customer_email, symbol, qty, price
+FROM order_report;
+
+SELECT order_id, customer_id, customer_name, customer_email, symbol, qty, price
+FROM order_report
+EXCEPT
+SELECT o.order_id, o.customer_id, c.name, c.email, o.symbol, o.qty, o.price
+FROM report_order o
+JOIN report_customer c ON c.id = o.customer_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cả hai chiều đều rỗng: không bịa gì, không mất gì.">
+```text
+ order_id | customer_id | name | email | symbol | qty | price 
+----------+-------------+------+-------+--------+-----+-------
+(0 rows)
+
+ order_id | customer_id | customer_name | customer_email | symbol | qty | price 
+----------+-------------+---------------+----------------+--------+-----+-------
+(0 rows)
+```
+</TerminalOutput>
+
+<Db07Lossless />
+
+Giờ cắt cùng bảng đó theo cách sai: một mảnh giữ `(customer_id, symbol)` và mảnh kia giữ `(symbol, qty)`. Chúng chung `symbol`, vốn không phải khóa của mảnh nào. Mỗi dòng FPT bên trái khớp với mọi dòng FPT bên phải, nên customer 5 bị ghép với 100 và 50 cổ phiếu thuộc về customer 1, và customer 1 bị ghép với 80 cổ phiếu thuộc về customer 5. Join trả về 8 dòng từ bản gốc 5 dòng, và không gì trong đó cho biết dòng nào thật. Câu truy vấn dưới liệt kê ba dòng không có trong bản gốc.
+
+```sql
+SELECT a.customer_id, a.symbol, b.qty
+FROM (SELECT DISTINCT customer_id, symbol FROM order_report) a
+JOIN (SELECT DISTINCT symbol, qty FROM order_report) b ON b.symbol = a.symbol
+EXCEPT
+SELECT customer_id, symbol, qty FROM order_report
+ORDER BY customer_id, symbol, qty;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ba dòng trong join mà chưa order nào từng có.">
+```text
+ customer_id | symbol | qty 
+-------------+--------+-----
+           1 | FPT    |  80
+           5 | FPT    |  50
+           5 | FPT    | 100
+(3 rows)
+```
+</TerminalOutput>
+
+<Db07Lossy />
+
+Database không kiểm gì trong số này. Một phép tách chỉ là một cặp câu `CREATE TABLE`, và không gì cho bạn biết các mảnh có ghép lại được không. Thói quen là chép khóa vào cả hai mảnh khi tách, và chạy phép thử `EXCEPT` trên dòng thật trước khi tin một thiết kế mới. Với cách chữa đã có, ba thao tác từng làm hỏng bảng phẳng đều vô hại: một email là một dòng, khách hàng chưa có order là một dòng riêng, và xóa một order không làm mất khách hàng.
+
+```sql
+UPDATE report_customer SET email = 'an.new@example.com' WHERE id = 1;
+
+INSERT INTO report_customer (id, name, email) VALUES (6, 'Giang Do', 'giang@example.com');
+
+DELETE FROM report_order WHERE order_id = 3;
+
+SELECT id, name, email FROM report_customer ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 1 đổi một lần, customer 6 được thêm khi chưa có order, customer 2 còn nguyên sau khi xóa.">
+```text
+ id |   name    |       email        
+----+-----------+--------------------
+  1 | An Nguyen | an.new@example.com
+  2 | Binh Tran | binh@example.com
+  5 | Em Vo     | em@example.com
+  6 | Giang Do  | giang@example.com
+(4 rows)
+```
+</TerminalOutput>
+
+> **Nói khi phỏng vấn:** Một phép tách là lossless khi join các mảnh trả về đúng các dòng gốc, điều này đúng khi các cột chung là khóa của một mảnh; kiểm bằng EXCEPT cả hai chiều.
+
+## 6. Khi nào denormalize có chủ đích
+
+Một thiết kế đã chuẩn hóa trả lời mọi câu hỏi bằng join, và mỗi lần chạy một join tốn công. Với một màn hình được đọc hàng nghìn lần mỗi ngày từ dữ liệu hiếm khi đổi, công đó bị trả đi trả lại cho cùng một câu trả lời. **Denormalization** nghĩa là giữ một bản sao phẳng có chủ đích, như `order_report` đã trông, để đỡ các join. Làm cẩu thả thì ba anomaly quay lại. Làm tốt thì các bảng đã chuẩn hóa vẫn là nguồn sự thật và bản sao phẳng được dẫn xuất từ chúng. Materialized view (bài 4) chính là như vậy: một kết quả join được lưu mà database dựng lại được.
+
+```sql
+CREATE MATERIALIZED VIEW order_report_mv AS
+SELECT o.id AS order_id, c.id AS customer_id, c.name AS customer_name, c.email AS customer_email,
+       o.symbol, o.qty, o.price
+FROM orders o
+JOIN account a ON a.id = o.account_id
+JOIN customer c ON c.id = a.customer_id
+WHERE o.id IN (1, 2, 3, 7, 11);
+```
+
+Cái giá hiện ra ngay khi nguồn đổi. Email khách hàng được cập nhật ở nơi duy nhất nó sống, và bản sao vẫn hiện email cũ cho đến khi ai đó refresh nó.
+
+```sql
+UPDATE customer SET email = 'an.new@example.com' WHERE id = 1;
+
+SELECT order_id, customer_id, customer_email FROM order_report_mv ORDER BY order_id;
+
+REFRESH MATERIALIZED VIEW order_report_mv;
+
+SELECT order_id, customer_id, customer_email FROM order_report_mv ORDER BY order_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Đầu tiên bản sao chậm hơn customer; sau REFRESH nó khớp lại.">
+```text
+ order_id | customer_id |  customer_email  
+----------+-------------+------------------
+        1 |           1 | an@example.com
+        2 |           1 | an@example.com
+        3 |           2 | binh@example.com
+        7 |           1 | an@example.com
+       11 |           5 | em@example.com
+(5 rows)
+
+ order_id | customer_id |   customer_email   
+----------+-------------+--------------------
+        1 |           1 | an.new@example.com
+        2 |           1 | an.new@example.com
+        3 |           2 | binh@example.com
+        7 |           1 | an.new@example.com
+       11 |           5 | em@example.com
+(5 rows)
+```
+</TerminalOutput>
+
+<Db07Copy />
+
+Vì vậy mỗi bản sao cần một người chủ và một luật: ai refresh nó, bao lâu một lần, và người đọc có chịu được độ trễ không. Hãy denormalize khi việc nặng về đọc, nguồn hiếm khi đổi hoặc độ trễ ngắn chấp nhận được, và một phép join đã đo cho thấy quá chậm (bài 11 chỉ cách đo). Đừng denormalize bảng bị ghi liên tục, hoặc bảng có giá trị phải chính xác ngay, như số dư, hoặc khi chưa ai đo ra vấn đề. Thứ tự nên theo là: chuẩn hóa trước, rồi chép từng báo cáo đã đo một, và giữ các bảng chuẩn hóa làm nơi duy nhất để sửa một giá trị.
+
+> **Nói khi phỏng vấn:** Chỉ denormalize có chủ đích khi đã đo thấy nghẽn đọc, giữ các bảng chuẩn hóa làm nguồn sự thật, và nói rõ cái giá: bản sao chậm hoặc lệch nếu không có gì giữ chúng đồng bộ.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Update, insert, delete anomaly** | Một thông tin lặp mâu thuẫn với chính nó; không lưu được riêng lẻ; mất cùng dòng cuối của nó. |
+| **Phụ thuộc hàm X → Y** | Mỗi giá trị X đi với đúng một giá trị Y. |
+| **Determinant** | Vế X bên trái của một phụ thuộc. |
+| **1NF** | Mỗi ô một giá trị nguyên tử; không có danh sách. |
+| **2NF** | Không cột nào phụ thuộc một phần của khóa nhiều cột. |
+| **3NF** | Không cột nào phụ thuộc một cột không khóa khác. |
+| **BCNF** | Mọi determinant là candidate key. |
+| **Lossless decomposition** | Join các mảnh trả về đúng các dòng gốc. |
+| **Denormalization** | Một bản sao giữ có chủ đích để tránh join, với chi phí đồng bộ. |
+
+1. Lưu mỗi thông tin một lần, trong bảng có khóa mà nó phụ thuộc.
+2. Tìm phụ thuộc từ luật nghiệp vụ, không phải từ các dòng hôm nay; dữ liệu chỉ bác bỏ được chúng.
+3. Nhắm tới 3NF; nhìn BCNF khi một thông tin vẫn còn bị lặp.
+4. Khi tách, chép khóa vào cả hai mảnh và thử bằng `EXCEPT` hai chiều.
+5. Denormalize từng báo cáo đã đo một, và giữ các bảng chuẩn hóa làm nơi duy nhất để sửa.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Update, insert và delete anomaly là gì? Cho một ví dụ." label="Gợi ý trả lời">
+- Bảng lặp một thông tin có thể mâu thuẫn với chính nó sau một lần update chỉ đổi vài bản sao.
+- Nó không lưu được thông tin chưa có dòng để chứa, như khách hàng chưa có order, và mất thông tin khi dòng cuối của nó bị xóa.
+- Cách sửa là lưu mỗi thông tin một lần, trong bảng riêng.
+</InterviewQ>
+
+<InterviewQ q="Phụ thuộc hàm là gì, và làm sao biết một phụ thuộc có đúng không?" label="Gợi ý trả lời">
+- X → Y nghĩa là mỗi giá trị X đi với đúng một giá trị Y; một khóa xác định mọi cột còn lại.
+- Nó đến từ luật nghiệp vụ; dữ liệu chỉ bác bỏ được nó.
+- Bảng lặp thông tin khi có determinant không phải khóa.
+</InterviewQ>
+
+<InterviewQ q="Giải thích 1NF, 2NF và 3NF mỗi dạng một câu. BCNF thêm gì?" label="Gợi ý trả lời">
+- 1NF: mỗi ô một giá trị nguyên tử. 2NF: không cột nào phụ thuộc một phần của khóa nhiều cột. 3NF: không cột nào phụ thuộc cột không khóa khác.
+- BCNF: mọi determinant là candidate key.
+- BCNF có thể loại thông tin lặp mà 3NF còn để lại, nhưng có thể mất một luật mà khóa từng ép.
+</InterviewQ>
+
+<InterviewQ q="Một phép tách là lossless nghĩa là gì, và kiểm bằng cách nào?" label="Gợi ý trả lời">
+- Join các mảnh trả về đúng các dòng gốc, không bịa thêm và không thiếu.
+- Điều đó đúng khi các cột chung của các mảnh là khóa của ít nhất một mảnh.
+- Kiểm trên dữ liệu thật bằng cách trừ EXCEPT hai chiều.
+</InterviewQ>
+
+<InterviewQ q="Khi nào bạn denormalize, và nó tốn gì?" label="Gợi ý trả lời">
+- Khi một đường đọc đã đo thấy quá chậm vì join, dữ liệu hiếm khi đổi, hoặc chấp nhận được độ trễ.
+- Các bảng chuẩn hóa vẫn là nguồn sự thật; bản sao là một materialized view hoặc một bảng tổng hợp.
+- Cái giá: bản sao có thể cũ hoặc lệch, nên phải có người lo refresh. Tránh với dữ liệu ghi nhiều hoặc giá trị phải chính xác ngay.
+</InterviewQ>
+
+</Vi>

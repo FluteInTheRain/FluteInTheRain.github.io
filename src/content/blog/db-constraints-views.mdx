@@ -1,0 +1,1183 @@
+---
+title: "Constraints, data types, views and roles: rules the database enforces"
+title_vi: "Ràng buộc, kiểu dữ liệu, view và role: những luật database tự thực thi"
+description: "How constraints and ON DELETE keep bad rows out, how to pick types for money and time, what views and materialized views store, and how GRANT limits a role."
+description_vi: "Ràng buộc và ON DELETE chặn dòng sai thế nào, chọn kiểu cho tiền và thời gian ra sao, view và materialized view lưu gì, và GRANT giới hạn một role thế nào."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "constraints", "views", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Vancouver Stock Exchange (Wikipedia), citing K. Quinn, The Wall Street Journal, 8 Nov 1983, and W. Lilley, The Toronto Star, 29 Nov 1983", author: "Wikipedia", url: "https://en.wikipedia.org/wiki/Vancouver_Stock_Exchange" }
+  - { title: "PostgreSQL 17 documentation: Constraints", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/ddl-constraints.html" }
+  - { title: "PostgreSQL 17 documentation: Numeric types", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/datatype-numeric.html" }
+  - { title: "PostgreSQL 17 documentation: Date/time types", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/datatype-datetime.html" }
+  - { title: "PostgreSQL 17 documentation: Materialized views", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/rules-materializedviews.html" }
+  - { title: "PostgreSQL 17 documentation: Privileges", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/ddl-priv.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db01Schema from '../../components/mdx/Db01Schema.astro';
+import Db04Chain from '../../components/mdx/Db04Chain.astro';
+import Db04Drift from '../../components/mdx/Db04Drift.astro';
+import Db04Gate from '../../components/mdx/Db04Gate.astro';
+import Db04Matview from '../../components/mdx/Db04Matview.astro';
+import Db04OnDelete from '../../components/mdx/Db04OnDelete.astro';
+import Db04Roles from '../../components/mdx/Db04Roles.astro';
+import Db04Types from '../../components/mdx/Db04Types.astro';
+import Db04Tz from '../../components/mdx/Db04Tz.astro';
+import Db04ViewFlow from '../../components/mdx/Db04ViewFlow.astro';
+import Db04Where from '../../components/mdx/Db04Where.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Every program that touches the brokerage data brings its own idea of what a valid row is, and sooner or later one of them is wrong. This post is about the rules a database keeps itself, so that every program gets them for free: constraints on rows, the types that decide how values are stored, views that give a saved query a name, and roles that decide who may read what.
+
+<Db01Engine highlight="executor" />
+
+| Idea | The problem it removes |
+|---|---|
+| **Constraint** | A bad value written by any program. |
+| **ON DELETE rule** | Not knowing what happens to rows that pointed at a deleted row. |
+| **Data type** | Numbers and times stored in a form that quietly loses information. |
+| **View** | The same long query copied into many programs. |
+| **Materialized view** | A slow report recomputed on every read. |
+| **Role and GRANT** | An account that can do more than its job needs. |
+
+<Db01Schema />
+
+## 1. Constraints: rules that live in the database
+
+A rule kept inside a program is only as strong as the weakest program. The web app refuses a negative cash balance. The nightly import script was written later by someone who never heard of the rule. One bad row gets in, and every program that reads it afterwards has to cope with it.
+
+<Db04Where />
+
+An **integrity constraint** is a rule about the data that the database checks itself, on every write, whoever sends it. Post 1 showed two of them, the primary key and the unique column. Four kinds cover most needs. **NOT NULL** bans an empty cell. **UNIQUE** bans a repeated value. **CHECK** bans values that fail a condition written over the row's own columns. **Foreign key** bans a reference to a row that does not exist (the next section). The executor does the checking as it writes: for each new or changed row it runs every rule declared on the table, and if one fails the whole statement is refused and nothing is stored.
+
+<Db04Gate />
+
+Each error names the rule it broke and prints the failing row:
+
+```sql
+INSERT INTO customer (id, name, email) VALUES (6, NULL, 'f@example.com');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The name column is declared NOT NULL, so a row with no name is refused.">
+```text
+ERROR:  null value in column "name" of relation "customer" violates not-null constraint
+DETAIL:  Failing row contains (6, null, f@example.com).
+```
+</TerminalOutput>
+
+```sql
+INSERT INTO account (id, customer_id, cash_balance) VALUES (107, 1, -50.00);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The account table carries CHECK (cash_balance >= 0); the database names that rule.">
+```text
+ERROR:  new row for relation "account" violates check constraint "account_cash_balance_check"
+DETAIL:  Failing row contains (107, 1, -50.00).
+```
+</TerminalOutput>
+
+A rule can be added to a table that already has rows. The database then tests every existing row, because a rule that old rows break would be a rule that is not true. The rule `price < 100` is refused for that reason: the FPT orders were placed at 120.50 and more, and each of them breaks it. The status rule is true of all 30 rows, so it is accepted, and from then on a new order with an unknown status is refused.
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT orders_status_known
+    CHECK (status IN ('open', 'filled', 'cancelled'));
+```
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT orders_price_ceiling CHECK (price < 100);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Adding a rule scans the rows already in the table; a row that breaks it stops the change.">
+```text
+ERROR:  check constraint "orders_price_ceiling" of relation "orders" is violated by some row
+```
+</TerminalOutput>
+
+```sql
+INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at)
+VALUES (31, 101, 'FPT', 'buy', 10, 120.00, 'pending', '2026-03-09 09:00:00');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The status rule accepted at the first step now refuses 'pending'.">
+```text
+ERROR:  new row for relation "orders" violates check constraint "orders_status_known"
+DETAIL:  Failing row contains (31, 101, FPT, buy, 10, 120.00, pending, 2026-03-09 09:00:00).
+```
+</TerminalOutput>
+
+The price is work on every write (each rule runs per row), and a new rule on a big table must read the whole table once. In return no program can write a row that breaks the rule, so no reader needs to defend against one. A CHECK can only look at the row being written; a rule that compares rows, such as "no two customers share an email", is what UNIQUE is for. UNIQUE has one trap, from post 2: NULL means unknown, and two unknowns are not equal, so a unique column accepts any number of NULLs. If every row must have a value, declare the column NOT NULL as well.
+
+```sql
+CREATE TABLE promo (id integer PRIMARY KEY, code text UNIQUE);
+INSERT INTO promo (id, code) VALUES (1, NULL), (2, NULL);
+SELECT id, code FROM promo ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Two rows with an empty code pass UNIQUE.">
+```text
+ id | code 
+----+------
+  1 | 
+  2 | 
+(2 rows)
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A constraint is a rule the database checks on every write for every program, so one forgetful program cannot let bad data in; the cost is a check per write, and a CHECK sees only its own row.
+
+## 2. Foreign keys and what a delete does
+
+Post 1 showed that a foreign key refuses a row that points at nothing, and refuses a delete while rows still point at the old one. Refusing is one answer to the question "what should happen to the child rows when the parent goes?". Sometimes it is the wrong answer: a price alert on an account has no meaning once the account is closed, and nobody wants to delete the alerts by hand first.
+
+The foreign key can carry that answer, as an `ON DELETE` rule. **RESTRICT** refuses the delete while a child exists. (The default, NO ACTION, refuses too; the two differ only in when the check runs, which rarely matters.) **CASCADE** deletes the child rows together with the parent. **SET NULL** keeps the child and empties its reference, which only works if the column allows NULL.
+
+<Db04OnDelete />
+
+The demo uses all three. The first makes the refusal explicit on the account-to-customer key:
+
+```sql
+ALTER TABLE account DROP CONSTRAINT account_customer_id_fkey;
+ALTER TABLE account ADD CONSTRAINT account_customer_id_fkey
+    FOREIGN KEY (customer_id) REFERENCES customer (id) ON DELETE RESTRICT;
+```
+
+```sql
+DELETE FROM customer WHERE id = 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 1 still has accounts, so the delete is refused and the error names the rule.">
+```text
+ERROR:  update or delete on table "customer" violates foreign key constraint "account_customer_id_fkey" on table "account"
+DETAIL:  Key (id)=(1) is still referenced from table "account".
+```
+</TerminalOutput>
+
+The second gives `price_alert` a key with CASCADE, then closes account 107, which has two alerts:
+
+```sql
+CREATE TABLE price_alert (
+    id         integer PRIMARY KEY,
+    account_id integer NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    symbol     text NOT NULL REFERENCES instrument (symbol),
+    target     numeric(10,2) NOT NULL
+);
+```
+
+```sql
+SELECT id, account_id, symbol FROM price_alert ORDER BY id;
+DELETE FROM account WHERE id = 107;
+SELECT id, account_id, symbol FROM price_alert ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Before and after deleting account 107: its two alerts went with it, alert 3 belongs to another account.">
+```text
+ id | account_id | symbol 
+----+------------+--------
+  1 |        107 | FPT
+  2 |        107 | VNM
+  3 |        102 | HPG
+(3 rows)
+
+ id | account_id | symbol 
+----+------------+--------
+  3 |        102 | HPG
+(1 row)
+```
+</TerminalOutput>
+
+The third lets a customer record who referred them. If the referrer is deleted, the customer is still a customer, so the reference is emptied:
+
+```sql
+ALTER TABLE customer ADD COLUMN referred_by integer REFERENCES customer (id) ON DELETE SET NULL;
+```
+
+```sql
+SELECT id, name, referred_by FROM customer WHERE id >= 6 ORDER BY id;
+DELETE FROM customer WHERE id = 6;
+SELECT id, name, referred_by FROM customer WHERE id >= 6 ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 6 is deleted; customer 7 stays and referred_by becomes empty.">
+```text
+ id |  name   | referred_by 
+----+---------+-------------
+  6 | Phuc Do |           1
+  7 | Quy Ha  |           6
+(2 rows)
+
+ id |  name  | referred_by 
+----+--------+-------------
+  7 | Quy Ha |            
+(1 row)
+```
+</TerminalOutput>
+
+CASCADE is the dangerous one, because the delete spreads further than the statement says. The cascade follows every key that has the rule, level after level. Suppose every key in the brokerage schema said CASCADE: one `DELETE` of customer 1 would take its accounts, their orders and the trades of those orders with it. The query below counts what would go:
+
+<Db04Chain />
+
+```sql
+SELECT count(DISTINCT a.id) AS accounts, count(DISTINCT o.id) AS orders, count(t.id) AS trades
+FROM account a
+LEFT JOIN orders o ON o.account_id = a.id
+LEFT JOIN trade t ON t.order_id = o.id
+WHERE a.customer_id = 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One customer row would pull out 2 + 10 + 9 rows below it. The history that the brokerage must keep would be gone in one statement.">
+```text
+ accounts | orders | trades 
+----------+--------+--------
+        2 |     10 |      9
+(1 row)
+```
+</TerminalOutput>
+
+So the rule of choice follows what the child row means. CASCADE fits a child that has no meaning without its parent (alerts, a cart's lines). RESTRICT fits records that must outlive the parent (orders, trades). SET NULL fits an optional link. When unsure, refuse: a refused delete is an error someone sees, a cascaded one is data nobody sees going. The check itself costs a search in the child table for each deleted parent, which is cheap only if the referencing column has a lookup structure (post 9).
+
+> **Say it in an interview:** ON DELETE says what happens to child rows: RESTRICT refuses, CASCADE deletes them, SET NULL empties the reference. Cascade only what has no meaning alone, because one delete can spread through several tables.
+
+## 3. Data types: what a column can hold, exactly
+
+A type is also a rule: a column of type `integer` refuses 'abc'. But it also decides how a value is stored and calculated, and a wrong choice does not raise an error. It quietly changes the value. In January 1982 the Vancouver Stock Exchange started a stock index at 1000. It was recomputed after every trade, about 3,000 times a day, and each result was cut to three decimals instead of rounded. Every cut lost a sliver, the next calculation started from the lowered value, and the loss added up to about 25 points a month. On Friday 25 November 1983 the published value was 524.811. Recomputed correctly over the weekend, it was 1098.892.
+
+<Db04Drift />
+
+The money case has the same shape. A decimal fraction such as 0.1 has no exact form in binary, just as one third has no exact form in decimal. **float8** (a double-precision float) stores the nearest binary fraction. It is fast and fine for measurements, and every sum on it carries a tiny error. **numeric** stores decimal digits and calculates on them, so 0.1 stays 0.1. The demo adds the same numbers both ways:
+
+<Db04Types />
+
+```sql
+SELECT 0.1::float8 + 0.2::float8 AS float_sum, 0.1::numeric + 0.2::numeric AS numeric_sum;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="float8 gives the nearest binary sum, with its error showing; numeric gives 0.3.">
+```text
+      float_sum      | numeric_sum 
+---------------------+-------------
+ 0.30000000000000004 |         0.3
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+SELECT 0.1::float8 + 0.2::float8 = 0.3::float8 AS float_equal,
+       0.1::numeric + 0.2::numeric = 0.3::numeric AS numeric_equal;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With float8 the sum is not equal to 0.3, so a filter that compares money with = can miss rows.">
+```text
+ float_equal | numeric_equal 
+-------------+---------------
+ f           | t
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+SELECT sum(0.10::float8) AS float_total, sum(0.10::numeric) AS numeric_total
+FROM generate_series(1, 1000000);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A million additions of 0.10: the float8 total has drifted, the numeric total has not.">
+```text
+    float_total     | numeric_total 
+--------------------+---------------
+ 100000.00000133288 |     100000.00
+(1 row)
+```
+</TerminalOutput>
+
+For money, use `numeric(p, s)`, where p is the total number of digits and s the digits after the point (the brokerage schema uses `numeric(14,2)`). Rounding to s digits is a defined step, and it rounds, where the Vancouver code cut:
+
+```sql
+SELECT 124.8765::numeric(10,2) AS stored, trunc(124.8765, 2) AS truncated;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="numeric(10,2) rounds 124.8765 to 124.88; trunc cuts it to 124.87.">
+```text
+ stored | truncated 
+--------+-----------
+ 124.88 |    124.87
+(1 row)
+```
+</TerminalOutput>
+
+The price of numeric is speed and size: it computes in software and is larger than a float, which matters for a column of millions of measurements, not for balances. An integer count of the smallest unit (cents) is a third safe way, as long as every program agrees on the unit.
+
+Time has its own trap. `timestamp` stores the digits of a date and a clock reading and nothing else. `timestamptz` stores one instant, and shows it in the time zone of the session that reads it. Give the same text with an offset to both, then read in two sessions:
+
+```sql
+CREATE TABLE clock_demo (ts timestamp, tstz timestamptz);
+SET TimeZone = 'UTC';
+INSERT INTO clock_demo (ts, tstz) VALUES ('2026-03-02 09:15:00+07', '2026-03-02 09:15:00+07');
+SELECT ts, tstz FROM clock_demo;
+SET TimeZone = 'Asia/Ho_Chi_Minh';
+SELECT ts, tstz FROM clock_demo;
+```
+
+<Db04Tz />
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="First read in a UTC session, then in a Ho Chi Minh session. timestamp silently dropped the +07.">
+```text
+         ts          |          tstz          
+---------------------+------------------------
+ 2026-03-02 09:15:00 | 2026-03-02 02:15:00+00
+(1 row)
+
+         ts          |          tstz          
+---------------------+------------------------
+ 2026-03-02 09:15:00 | 2026-03-02 09:15:00+07
+(1 row)
+```
+</TerminalOutput>
+
+The `timestamp` column took the text and threw the offset away. Nobody knows afterwards whether 09:15 was Hanoi time or New York time. Use `timestamptz` for any moment that happened (an order's time, a login) and `timestamp` only for a wall-clock value that has no zone, such as "the market opens at 09:00 where it is". The demo schema uses `timestamp` for `created_at` to keep its output short; a real brokerage with clients in several zones would use `timestamptz`.
+
+For text, PostgreSQL stores `text` and `varchar(n)` the same way, so `varchar(n)` is not smaller or faster. It is only a length rule:
+
+```sql
+CREATE TABLE type_demo (code varchar(3), note text);
+```
+
+```sql
+INSERT INTO type_demo (code, note) VALUES ('ABCD', 'four letters');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="varchar(3) refuses a fourth letter; it is a CHECK on length, nothing more.">
+```text
+ERROR:  value too long for type character varying(3)
+```
+</TerminalOutput>
+
+Prefer `text`, and add a CHECK when the business has a real limit, since a limit that is a business rule belongs in a named rule you can find and change.
+
+> **Say it in an interview:** Never store money in a float: binary fractions cannot hold 0.1, so errors build up; use numeric or integer cents. Use timestamptz for moments, because timestamp drops the zone.
+
+## 4. Views and materialized views
+
+The same query tends to be copied: the dashboard, the monthly report and the API each want "total cash per customer", and each copy is a chance to drift. Sometimes the problem is the opposite: the reporting team should see totals but not e-mail addresses. A **view** gives a query a name. It is stored as a definition, not as rows, and you read it like a table.
+
+```sql
+CREATE VIEW customer_cash AS
+SELECT c.id, c.name, sum(a.cash_balance) AS total_cash
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+GROUP BY c.id, c.name;
+SELECT id, name, total_cash FROM customer_cash ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The view reads like a table: one row per customer with the total of their accounts.">
+```text
+ id |   name    | total_cash 
+----+-----------+------------
+  1 | An Nguyen |   57500.00
+  2 | Binh Tran |   12000.00
+  3 | Chi Le    |   80000.00
+  4 | Dung Pham |    5000.00
+  5 | Em Vo     |   20000.00
+(5 rows)
+```
+</TerminalOutput>
+
+Nothing was copied. After parsing, the database replaces the view's name with its saved query and plans the result as one statement. That is why the view always shows current rows, and why it is no faster than the query it hides.
+
+<Db04ViewFlow />
+
+```sql
+SELECT definition FROM pg_views WHERE viewname = 'customer_cash';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The catalog view pg_views shows what is stored: the query text, no rows.">
+```text
+                    definition                    
+--------------------------------------------------
+  SELECT c.id,                                   +
+     c.name,                                     +
+     sum(a.cash_balance) AS total_cash           +
+    FROM (customer c                             +
+      JOIN account a ON ((a.customer_id = c.id)))+
+   GROUP BY c.id, c.name;
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+UPDATE account SET cash_balance = cash_balance + 1000 WHERE id = 104;
+SELECT id, name, total_cash FROM customer_cash WHERE id = 4;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Dung Pham went from 5000.00 to 6000.00 and the view shows it at once.">
+```text
+ id |   name    | total_cash 
+----+-----------+------------
+  4 | Dung Pham |    6000.00
+(1 row)
+```
+</TerminalOutput>
+
+When the query itself is slow, for example volume by symbol over every trade of the year, a view does not help: each read still runs it in full. A **materialized view** runs the query once and stores the result as a real table. Reads are then as fast as reading any small table. The cost is that the copy knows nothing about later writes. It goes stale until someone runs `REFRESH MATERIALIZED VIEW`, which recomputes it whole.
+
+```sql
+CREATE MATERIALIZED VIEW volume_by_symbol AS
+SELECT o.symbol, sum(t.qty) AS shares
+FROM trade t
+JOIN orders o ON o.id = t.order_id
+GROUP BY o.symbol;
+SELECT symbol, shares FROM volume_by_symbol ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The copy at creation time: 310 FPT shares traded.">
+```text
+ symbol | shares 
+--------+--------
+ FPT    |    310
+ HPG    |   1750
+ PVS    |    450
+ SHB    |   2500
+ VCB    |    410
+ VNM    |    580
+(6 rows)
+```
+</TerminalOutput>
+
+```sql
+INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at)
+VALUES (32, 101, 'FPT', 'buy', 1000, 126.00, 'filled', '2026-03-09 09:30:00');
+INSERT INTO trade (id, order_id, qty, price, executed_at)
+VALUES (100, 32, 1000, 126.00, '2026-03-09 09:31:00');
+SELECT symbol, shares FROM volume_by_symbol WHERE symbol = 'FPT';
+REFRESH MATERIALIZED VIEW volume_by_symbol;
+SELECT symbol, shares FROM volume_by_symbol WHERE symbol = 'FPT';
+```
+
+<Db04Matview />
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="After a 1000-share trade the copy still says 310; after REFRESH it says 1310.">
+```text
+ symbol | shares 
+--------+--------
+ FPT    |    310
+(1 row)
+
+ symbol | shares 
+--------+--------
+ FPT    |   1310
+(1 row)
+```
+</TerminalOutput>
+
+Choose by the question each one answers. A plain view fits "give this query a name" and "show only these columns". A materialized view fits a result that is read often, slow to compute and fine to be some minutes or hours old: a daily report, a leaderboard. It does not fit a balance or anything a person must see exactly as it is now. A refresh also costs a full recomputation, and a plain refresh holds readers off the copy while it runs; PostgreSQL has a `CONCURRENTLY` variant with extra requirements, described in its documentation.
+
+> **Say it in an interview:** A view is a saved query that stores no rows, so it is always current and no faster than the query; a materialized view stores the result, so reads are fast but stale until refreshed.
+
+## 5. Roles and GRANT: least privilege
+
+One database account shared by the app, the analysts and the report tool can do everything, so a mistyped `DELETE` or a leaked password can do everything. The principle of **least privilege** says each user gets the rights its job needs and nothing more. A **role** is a named holder of rights (it can also be allowed to log in). `GRANT` gives a role one right on one object, and a new role starts with none.
+
+The reporting tool needs the totals and not the account table. So the demo grants one `SELECT`, on the view:
+
+```sql
+CREATE ROLE report_reader NOLOGIN;
+GRANT SELECT ON customer_cash TO report_reader;
+\dp customer_cash
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="\dp lists who may do what: the owner postgres has all rights, report_reader has r (read).">
+```text
+                                     Access privileges
+ Schema |     Name      | Type |     Access privileges      | Column privileges | Policies 
+--------+---------------+------+----------------------------+-------------------+----------
+ public | customer_cash | view | postgres=arwdDxtm/postgres+|                   | 
+        |               |      | report_reader=r/postgres   |                   | 
+(1 row)
+```
+</TerminalOutput>
+
+Then the demo acts as that role. The view works. The table behind it does not:
+
+```sql
+SET ROLE report_reader;
+SELECT id, name, total_cash FROM customer_cash ORDER BY id;
+```
+
+```sql
+SELECT id, cash_balance FROM account ORDER BY id;
+```
+
+<Db04Roles />
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The first query returns the totals; the second is refused before any row is read.">
+```text
+ id |   name    | total_cash 
+----+-----------+------------
+  1 | An Nguyen |   57500.00
+  2 | Binh Tran |   12000.00
+  3 | Chi Le    |   80000.00
+  4 | Dung Pham |    6000.00
+  5 | Em Vo     |   20000.00
+(5 rows)
+
+ERROR:  permission denied for table account
+```
+</TerminalOutput>
+
+This works because a view runs with the rights of its owner, not of the reader, so the reader needs no right on the tables underneath (PostgreSQL 15 added an option to make a view use the reader's rights instead). A view is therefore the usual way to expose part of a table: pick the columns and rows, grant the view, keep the table closed. The rights are stored in the catalog (the `Access privileges` column of `\dp`, backed by `pg_class`), and the check runs before any row is read.
+
+Rights come back out with `REVOKE`:
+
+```sql
+REVOKE SELECT ON customer_cash FROM report_reader;
+```
+
+```sql
+SELECT id, name, total_cash FROM customer_cash ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="After REVOKE the same query on the view is refused.">
+```text
+ERROR:  permission denied for view customer_cash
+```
+</TerminalOutput>
+
+The cost is bookkeeping: someone must decide which roles exist and keep the grants in step with the jobs. Grant to roles that stand for a job (reporting, app, admin) and let people join those roles, rather than granting to each person. Do not give the application the owner account, because an application that only reads and writes rows should not be able to drop a table.
+
+> **Say it in an interview:** Least privilege: create a role per job and GRANT it only what the job needs. To let a reporting role read totals but not the table, grant it a view; the view runs with its owner's rights.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Integrity constraint** | A rule the database checks on every write: NOT NULL, UNIQUE, CHECK, foreign key. |
+| **CHECK** | A condition over the columns of the row being written. |
+| **ON DELETE** | What happens to child rows when the parent is deleted: RESTRICT refuses, CASCADE deletes them, SET NULL empties the reference. |
+| **numeric / float8** | Exact decimal digits; the nearest binary fraction. |
+| **timestamptz / timestamp** | One instant shown in the reader's zone; clock digits with no zone. |
+| **View** | A named, saved query; stores no rows. |
+| **Materialized view** | A stored copy of a query's result; stale until REFRESH. |
+| **Role, GRANT** | A named holder of rights; the command that gives one right on one object. |
+| **Least privilege** | Each role gets only the rights its job needs. |
+
+1. Put every rule that must always hold into the database; a rule in a program is only as strong as its weakest program.
+2. Default to refusing deletes. Use CASCADE only for rows that mean nothing without the parent, and count what it would remove first.
+3. Money in `numeric` (or integer cents), moments in `timestamptz`, free text in `text`.
+4. Use a view to name or narrow a query, a materialized view only where stale data is acceptable, and schedule its refresh.
+5. One role per job, granted the smallest set of rights; expose part of a table through a view.
+
+## Asked in interviews
+
+<InterviewQ q="Why enforce NOT NULL, UNIQUE, CHECK and foreign keys in the database when the application already validates?">
+- A rule in the application is only as strong as the weakest program that writes: scripts, imports, other services.
+- The database checks every write, so every reader can rely on the rule.
+- The cost is a small check per write; the application can still validate to give friendlier messages.
+</InterviewQ>
+
+<InterviewQ q="What do ON DELETE RESTRICT, CASCADE and SET NULL do? How do you choose?">
+- RESTRICT refuses the delete while children exist; CASCADE deletes the children too; SET NULL keeps them and empties the reference.
+- CASCADE only for rows meaningless without the parent; RESTRICT for records that must be kept; SET NULL for optional links.
+- Cascades follow every level, so check how much a single delete can remove.
+</InterviewQ>
+
+<InterviewQ q="Why should money not be a float? What do you use, and what about time stamps?">
+- Binary floats cannot hold decimal fractions like 0.1 exactly, so sums drift and equality fails.
+- Use numeric(p, s) or integer cents.
+- Use timestamptz for real moments; timestamp drops the zone.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between a view and a materialized view, and when do you use each?">
+- A view stores a query and no rows: always current, no faster than the query.
+- A materialized view stores the result: fast reads, stale until REFRESH, and the refresh recomputes everything.
+- View to name or narrow a query; materialized view for slow queries whose result may be somewhat old.
+</InterviewQ>
+
+<InterviewQ q="A reporting tool must read per-customer totals but never see raw accounts. How do you set it up?">
+- Create a role for the tool and give it no rights by default.
+- Create a view with the totals and GRANT SELECT on that view only.
+- The view runs with its owner's rights, so the role reads the totals while the table stays closed; REVOKE removes the access.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Mỗi chương trình đụng tới dữ liệu của công ty môi giới đều có ý riêng về thế nào là một dòng hợp lệ, và sớm muộn cũng có một chương trình sai. Bài này nói về những luật mà chính database tự giữ, để mọi chương trình được hưởng miễn phí: ràng buộc trên dòng, kiểu quyết định cách lưu giá trị, view đặt tên cho một truy vấn đã lưu, và role quyết định ai được đọc gì.
+
+<Db01Engine highlight="executor" />
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Ràng buộc (constraint)** | Một giá trị sai do chương trình nào đó ghi vào. |
+| **Luật ON DELETE** | Không biết điều gì xảy ra với các dòng đang trỏ tới dòng bị xóa. |
+| **Kiểu dữ liệu** | Số và thời gian bị lưu ở dạng âm thầm làm mất thông tin. |
+| **View** | Cùng một truy vấn dài bị chép vào nhiều chương trình. |
+| **Materialized view** | Một báo cáo chậm bị tính lại ở mỗi lần đọc. |
+| **Role và GRANT** | Một tài khoản làm được nhiều hơn việc của nó cần. |
+
+<Db01Schema />
+
+## 1. Ràng buộc: luật nằm trong database
+
+Luật giữ trong chương trình chỉ mạnh bằng chương trình yếu nhất. App web từ chối số dư âm. Script import chạy mỗi đêm được viết sau bởi một người chưa từng nghe tới luật đó. Một dòng sai lọt vào, và mọi chương trình đọc nó về sau đều phải tự xoay xở.
+
+<Db04Where />
+
+Một **ràng buộc toàn vẹn (integrity constraint)** là một luật về dữ liệu mà chính database tự kiểm tra, ở mỗi lần ghi, bất kể ai gửi. Bài 1 đã cho thấy hai loại: khóa chính và cột unique. Bốn loại đáp ứng phần lớn nhu cầu. **NOT NULL** cấm ô trống. **UNIQUE** cấm giá trị lặp. **CHECK** cấm các giá trị không thỏa một điều kiện viết trên chính các cột của dòng. **Foreign key** cấm tham chiếu tới dòng không tồn tại (mục sau). Executor kiểm tra khi ghi: với mỗi dòng mới hoặc dòng bị sửa, nó chạy mọi luật khai báo trên bảng, và nếu một luật thất bại thì cả câu lệnh bị từ chối và không gì được lưu.
+
+<Db04Gate />
+
+Mỗi lỗi nêu tên luật bị phạm và in ra dòng sai:
+
+```sql
+INSERT INTO customer (id, name, email) VALUES (6, NULL, 'f@example.com');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cột name khai báo NOT NULL, nên dòng không có tên bị từ chối.">
+```text
+ERROR:  null value in column "name" of relation "customer" violates not-null constraint
+DETAIL:  Failing row contains (6, null, f@example.com).
+```
+</TerminalOutput>
+
+```sql
+INSERT INTO account (id, customer_id, cash_balance) VALUES (107, 1, -50.00);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Bảng account mang CHECK (cash_balance >= 0); database nêu tên luật đó.">
+```text
+ERROR:  new row for relation "account" violates check constraint "account_cash_balance_check"
+DETAIL:  Failing row contains (107, 1, -50.00).
+```
+</TerminalOutput>
+
+Một luật có thể được thêm vào bảng đã có dòng. Khi đó database thử mọi dòng hiện có, vì luật mà dòng cũ vi phạm thì không phải là luật đúng. Luật `price < 100` bị từ chối vì lý do đó: các lệnh FPT đặt ở giá từ 120.50 trở lên, và lệnh nào cũng vi phạm nó. Luật status đúng với cả 30 dòng, nên được nhận, và từ đó một lệnh mới có status lạ bị từ chối.
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT orders_status_known
+    CHECK (status IN ('open', 'filled', 'cancelled'));
+```
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT orders_price_ceiling CHECK (price < 100);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Thêm luật phải quét các dòng đã có trong bảng; một dòng vi phạm thì thay đổi dừng lại.">
+```text
+ERROR:  check constraint "orders_price_ceiling" of relation "orders" is violated by some row
+```
+</TerminalOutput>
+
+```sql
+INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at)
+VALUES (31, 101, 'FPT', 'buy', 10, 120.00, 'pending', '2026-03-09 09:00:00');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Luật status vừa được nhận ở bước đầu giờ từ chối 'pending'.">
+```text
+ERROR:  new row for relation "orders" violates check constraint "orders_status_known"
+DETAIL:  Failing row contains (31, 101, FPT, buy, 10, 120.00, pending, 2026-03-09 09:00:00).
+```
+</TerminalOutput>
+
+Cái giá là công việc ở mỗi lần ghi (mỗi luật chạy trên từng dòng), và một luật mới trên bảng lớn phải đọc cả bảng một lần. Đổi lại không chương trình nào ghi được dòng phạm luật, nên không người đọc nào phải tự phòng thủ. CHECK chỉ nhìn được dòng đang ghi; luật so sánh giữa các dòng, như "không hai khách hàng nào trùng email", là việc của UNIQUE. UNIQUE có một cái bẫy, từ bài 2: NULL nghĩa là chưa biết, và hai cái chưa biết không bằng nhau, nên cột unique nhận bao nhiêu NULL cũng được. Nếu dòng nào cũng phải có giá trị, hãy khai báo thêm NOT NULL cho cột.
+
+```sql
+CREATE TABLE promo (id integer PRIMARY KEY, code text UNIQUE);
+INSERT INTO promo (id, code) VALUES (1, NULL), (2, NULL);
+SELECT id, code FROM promo ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hai dòng có code rỗng đều qua UNIQUE.">
+```text
+ id | code 
+----+------
+  1 | 
+  2 | 
+(2 rows)
+```
+</TerminalOutput>
+
+> **Nói khi phỏng vấn:** Constraint là luật database kiểm tra ở mỗi lần ghi cho mọi chương trình, nên một chương trình hay quên không thể cho dữ liệu sai lọt vào; cái giá là một lần kiểm mỗi lần ghi, và CHECK chỉ thấy dòng của nó.
+
+## 2. Foreign key và chuyện gì xảy ra khi xóa
+
+Bài 1 đã cho thấy foreign key từ chối một dòng trỏ vào hư không, và từ chối xóa khi còn dòng trỏ vào dòng cũ. Từ chối chỉ là một câu trả lời cho câu hỏi "các dòng con nên ra sao khi dòng cha đi?". Đôi khi nó là câu trả lời sai: một price alert của account vô nghĩa khi account đã đóng, và không ai muốn tự tay xóa các alert trước.
+
+Foreign key có thể mang câu trả lời đó, dưới dạng luật `ON DELETE`. **RESTRICT** từ chối xóa khi còn dòng con. (Mặc định, NO ACTION, cũng từ chối; hai cái chỉ khác ở thời điểm kiểm, điều hiếm khi quan trọng.) **CASCADE** xóa các dòng con cùng dòng cha. **SET NULL** giữ dòng con và làm rỗng tham chiếu của nó, chỉ chạy được nếu cột cho phép NULL.
+
+<Db04OnDelete />
+
+Demo dùng cả ba. Cái đầu làm cho việc từ chối thành tường minh trên khóa từ account tới customer:
+
+```sql
+ALTER TABLE account DROP CONSTRAINT account_customer_id_fkey;
+ALTER TABLE account ADD CONSTRAINT account_customer_id_fkey
+    FOREIGN KEY (customer_id) REFERENCES customer (id) ON DELETE RESTRICT;
+```
+
+```sql
+DELETE FROM customer WHERE id = 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 1 còn account, nên lệnh xóa bị từ chối và lỗi nêu tên luật.">
+```text
+ERROR:  update or delete on table "customer" violates foreign key constraint "account_customer_id_fkey" on table "account"
+DETAIL:  Key (id)=(1) is still referenced from table "account".
+```
+</TerminalOutput>
+
+Cái thứ hai cho `price_alert` một khóa với CASCADE, rồi đóng account 107, có hai alert:
+
+```sql
+CREATE TABLE price_alert (
+    id         integer PRIMARY KEY,
+    account_id integer NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    symbol     text NOT NULL REFERENCES instrument (symbol),
+    target     numeric(10,2) NOT NULL
+);
+```
+
+```sql
+SELECT id, account_id, symbol FROM price_alert ORDER BY id;
+DELETE FROM account WHERE id = 107;
+SELECT id, account_id, symbol FROM price_alert ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Trước và sau khi xóa account 107: hai alert của nó đi theo, alert 3 thuộc account khác.">
+```text
+ id | account_id | symbol 
+----+------------+--------
+  1 |        107 | FPT
+  2 |        107 | VNM
+  3 |        102 | HPG
+(3 rows)
+
+ id | account_id | symbol 
+----+------------+--------
+  3 |        102 | HPG
+(1 row)
+```
+</TerminalOutput>
+
+Cái thứ ba cho một khách hàng ghi lại ai giới thiệu họ. Nếu người giới thiệu bị xóa, khách hàng vẫn là khách hàng, nên tham chiếu được làm rỗng:
+
+```sql
+ALTER TABLE customer ADD COLUMN referred_by integer REFERENCES customer (id) ON DELETE SET NULL;
+```
+
+```sql
+SELECT id, name, referred_by FROM customer WHERE id >= 6 ORDER BY id;
+DELETE FROM customer WHERE id = 6;
+SELECT id, name, referred_by FROM customer WHERE id >= 6 ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Customer 6 bị xóa; customer 7 còn lại và referred_by thành rỗng.">
+```text
+ id |  name   | referred_by 
+----+---------+-------------
+  6 | Phuc Do |           1
+  7 | Quy Ha  |           6
+(2 rows)
+
+ id |  name  | referred_by 
+----+--------+-------------
+  7 | Quy Ha |            
+(1 row)
+```
+</TerminalOutput>
+
+CASCADE là cái nguy hiểm, vì lệnh xóa lan xa hơn câu lệnh nói. Cascade đi theo mọi khóa có luật đó, tầng này tới tầng khác. Giả sử mọi khóa trong schema môi giới đều ghi CASCADE: một lệnh `DELETE` customer 1 sẽ kéo theo các account của họ, các lệnh của những account đó và các giao dịch của những lệnh đó. Truy vấn dưới đây đếm xem cái gì sẽ biến mất:
+
+<Db04Chain />
+
+```sql
+SELECT count(DISTINCT a.id) AS accounts, count(DISTINCT o.id) AS orders, count(t.id) AS trades
+FROM account a
+LEFT JOIN orders o ON o.account_id = a.id
+LEFT JOIN trade t ON t.order_id = o.id
+WHERE a.customer_id = 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một dòng customer sẽ kéo theo 2 + 10 + 9 dòng bên dưới. Lịch sử mà công ty môi giới buộc phải giữ sẽ mất trong một câu lệnh.">
+```text
+ accounts | orders | trades 
+----------+--------+--------
+        2 |     10 |      9
+(1 row)
+```
+</TerminalOutput>
+
+Vì vậy quy tắc chọn bám theo ý nghĩa của dòng con. CASCADE hợp với dòng con vô nghĩa khi không có dòng cha (alert, các dòng của giỏ hàng). RESTRICT hợp với bản ghi phải sống lâu hơn dòng cha (lệnh, giao dịch). SET NULL hợp với liên kết tùy chọn. Khi chưa chắc, hãy từ chối: lệnh xóa bị từ chối là một lỗi có người thấy, lệnh xóa lan ra là dữ liệu mất mà không ai thấy. Phép kiểm tra tự nó tốn một lần tìm trong bảng con cho mỗi dòng cha bị xóa, chỉ rẻ khi cột tham chiếu có cấu trúc tra cứu (bài 9).
+
+> **Nói khi phỏng vấn:** ON DELETE nói điều gì xảy ra với dòng con: RESTRICT từ chối, CASCADE xóa chúng, SET NULL làm rỗng tham chiếu. Chỉ cascade thứ vô nghĩa khi đứng một mình, vì một lệnh xóa có thể lan qua nhiều bảng.
+
+## 3. Kiểu dữ liệu: cột chứa được gì, chính xác tới đâu
+
+Kiểu cũng là một luật: cột kiểu `integer` từ chối 'abc'. Nhưng nó còn quyết định cách giá trị được lưu và tính, và chọn sai không gây lỗi. Nó âm thầm đổi giá trị. Tháng 1/1982, Vancouver Stock Exchange bắt đầu một chỉ số chứng khoán ở mức 1000. Chỉ số được tính lại sau mỗi giao dịch, khoảng 3.000 lần một ngày, và mỗi kết quả bị cắt còn ba chữ số thập phân thay vì làm tròn. Mỗi lần cắt mất một mẩu nhỏ, lần tính sau xuất phát từ giá trị đã bị hạ, và phần mất cộng dồn lại thành khoảng 25 điểm mỗi tháng. Thứ Sáu 25/11/1983, giá trị công bố là 524.811. Tính lại đúng trong cuối tuần, nó là 1098.892.
+
+<Db04Drift />
+
+Chuyện tiền có cùng hình dạng. Một phân số thập phân như 0.1 không có dạng chính xác trong hệ nhị phân, cũng như một phần ba không có dạng chính xác trong hệ thập phân. **float8** (số thực độ chính xác kép) lưu phân số nhị phân gần nhất. Nó nhanh và ổn cho số đo, và mọi phép cộng trên nó mang một sai số nhỏ. **numeric** lưu các chữ số thập phân và tính trên chúng, nên 0.1 vẫn là 0.1. Demo cộng cùng các số theo cả hai cách:
+
+<Db04Types />
+
+```sql
+SELECT 0.1::float8 + 0.2::float8 AS float_sum, 0.1::numeric + 0.2::numeric AS numeric_sum;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="float8 cho tổng nhị phân gần nhất, sai số lộ ra; numeric cho 0.3.">
+```text
+      float_sum      | numeric_sum 
+---------------------+-------------
+ 0.30000000000000004 |         0.3
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+SELECT 0.1::float8 + 0.2::float8 = 0.3::float8 AS float_equal,
+       0.1::numeric + 0.2::numeric = 0.3::numeric AS numeric_equal;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Với float8, tổng không bằng 0.3, nên bộ lọc so sánh tiền bằng = có thể bỏ sót dòng.">
+```text
+ float_equal | numeric_equal 
+-------------+---------------
+ f           | t
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+SELECT sum(0.10::float8) AS float_total, sum(0.10::numeric) AS numeric_total
+FROM generate_series(1, 1000000);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một triệu lần cộng 0.10: tổng float8 đã lệch, tổng numeric thì không.">
+```text
+    float_total     | numeric_total 
+--------------------+---------------
+ 100000.00000133288 |     100000.00
+(1 row)
+```
+</TerminalOutput>
+
+Với tiền, dùng `numeric(p, s)`, trong đó p là tổng số chữ số và s là số chữ số sau dấu phẩy (schema môi giới dùng `numeric(14,2)`). Làm tròn tới s chữ số là một bước có quy tắc, và nó làm tròn, còn code ở Vancouver thì cắt:
+
+```sql
+SELECT 124.8765::numeric(10,2) AS stored, trunc(124.8765, 2) AS truncated;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="numeric(10,2) làm tròn 124.8765 thành 124.88; trunc cắt thành 124.87.">
+```text
+ stored | truncated 
+--------+-----------
+ 124.88 |    124.87
+(1 row)
+```
+</TerminalOutput>
+
+Cái giá của numeric là tốc độ và kích thước: nó tính bằng phần mềm và lớn hơn một số thực, điều đáng kể với một cột hàng triệu số đo, không đáng kể với số dư. Một số nguyên đếm đơn vị nhỏ nhất (đồng xu) là cách an toàn thứ ba, miễn là mọi chương trình thống nhất về đơn vị.
+
+Thời gian có cái bẫy riêng. `timestamp` chỉ lưu các con số của một ngày và một số đọc đồng hồ, không gì hơn. `timestamptz` lưu một khoảnh khắc, và hiện nó theo múi giờ của session đọc nó. Đưa cùng một đoạn chữ có offset cho cả hai, rồi đọc trong hai session:
+
+```sql
+CREATE TABLE clock_demo (ts timestamp, tstz timestamptz);
+SET TimeZone = 'UTC';
+INSERT INTO clock_demo (ts, tstz) VALUES ('2026-03-02 09:15:00+07', '2026-03-02 09:15:00+07');
+SELECT ts, tstz FROM clock_demo;
+SET TimeZone = 'Asia/Ho_Chi_Minh';
+SELECT ts, tstz FROM clock_demo;
+```
+
+<Db04Tz />
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Đọc trước trong session UTC, rồi trong session Hồ Chí Minh. timestamp đã âm thầm bỏ +07.">
+```text
+         ts          |          tstz          
+---------------------+------------------------
+ 2026-03-02 09:15:00 | 2026-03-02 02:15:00+00
+(1 row)
+
+         ts          |          tstz          
+---------------------+------------------------
+ 2026-03-02 09:15:00 | 2026-03-02 09:15:00+07
+(1 row)
+```
+</TerminalOutput>
+
+Cột `timestamp` nhận đoạn chữ và vứt offset đi. Về sau không ai biết 09:15 là giờ Hà Nội hay giờ New York. Dùng `timestamptz` cho mọi khoảnh khắc đã xảy ra (giờ của một lệnh, một lần đăng nhập) và chỉ dùng `timestamp` cho giá trị giờ treo tường không có múi giờ, như "thị trường mở cửa lúc 09:00 theo giờ tại đó". Schema demo dùng `timestamp` cho `created_at` để kết quả ngắn; một công ty môi giới thật có khách ở nhiều múi giờ sẽ dùng `timestamptz`.
+
+Với chữ, PostgreSQL lưu `text` và `varchar(n)` theo cùng một cách, nên `varchar(n)` không nhỏ hơn hay nhanh hơn. Nó chỉ là một luật về độ dài:
+
+```sql
+CREATE TABLE type_demo (code varchar(3), note text);
+```
+
+```sql
+INSERT INTO type_demo (code, note) VALUES ('ABCD', 'four letters');
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="varchar(3) từ chối chữ cái thứ tư; nó là một CHECK về độ dài, không gì hơn.">
+```text
+ERROR:  value too long for type character varying(3)
+```
+</TerminalOutput>
+
+Ưu tiên `text`, và thêm một CHECK khi nghiệp vụ có giới hạn thật, vì giới hạn là luật nghiệp vụ thì nên nằm trong một luật có tên để tìm và sửa.
+
+> **Nói khi phỏng vấn:** Đừng bao giờ lưu tiền bằng số thực: phân số nhị phân không giữ được 0.1, nên sai số cộng dồn; dùng numeric hoặc số nguyên đồng xu. Dùng timestamptz cho các khoảnh khắc, vì timestamp bỏ múi giờ.
+
+## 4. View và materialized view
+
+Cùng một truy vấn hay bị chép đi chép lại: dashboard, báo cáo tháng và API đều muốn "tổng tiền mặt theo khách hàng", và mỗi bản chép là một cơ hội để lệch nhau. Đôi khi vấn đề ngược lại: đội báo cáo nên thấy tổng mà không thấy địa chỉ email. **View** đặt tên cho một truy vấn. Nó được lưu dưới dạng định nghĩa, không phải dòng, và bạn đọc nó như một bảng.
+
+```sql
+CREATE VIEW customer_cash AS
+SELECT c.id, c.name, sum(a.cash_balance) AS total_cash
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+GROUP BY c.id, c.name;
+SELECT id, name, total_cash FROM customer_cash ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="View đọc như một bảng: mỗi khách hàng một dòng với tổng các account của họ.">
+```text
+ id |   name    | total_cash 
+----+-----------+------------
+  1 | An Nguyen |   57500.00
+  2 | Binh Tran |   12000.00
+  3 | Chi Le    |   80000.00
+  4 | Dung Pham |    5000.00
+  5 | Em Vo     |   20000.00
+(5 rows)
+```
+</TerminalOutput>
+
+Không gì được sao chép. Sau khi parse, database thay tên view bằng truy vấn đã lưu của nó và lập kế hoạch cho kết quả như một câu lệnh. Vì vậy view luôn cho thấy các dòng hiện tại, và vì vậy nó không nhanh hơn truy vấn mà nó che.
+
+<Db04ViewFlow />
+
+```sql
+SELECT definition FROM pg_views WHERE viewname = 'customer_cash';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="View catalog pg_views cho thấy thứ được lưu: câu truy vấn, không có dòng.">
+```text
+                    definition                    
+--------------------------------------------------
+  SELECT c.id,                                   +
+     c.name,                                     +
+     sum(a.cash_balance) AS total_cash           +
+    FROM (customer c                             +
+      JOIN account a ON ((a.customer_id = c.id)))+
+   GROUP BY c.id, c.name;
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+UPDATE account SET cash_balance = cash_balance + 1000 WHERE id = 104;
+SELECT id, name, total_cash FROM customer_cash WHERE id = 4;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Dung Pham từ 5000.00 lên 6000.00 và view cho thấy ngay.">
+```text
+ id |   name    | total_cash 
+----+-----------+------------
+  4 | Dung Pham |    6000.00
+(1 row)
+```
+</TerminalOutput>
+
+Khi bản thân truy vấn chậm, ví dụ khối lượng theo mã cổ phiếu trên mọi giao dịch của cả năm, view không giúp gì: mỗi lần đọc vẫn chạy nó đầy đủ. **Materialized view** chạy truy vấn một lần và lưu kết quả thành một bảng thật. Khi đó đọc nhanh như đọc một bảng nhỏ bất kỳ. Cái giá là bản sao không biết gì về các lần ghi sau đó. Nó cũ dần cho tới khi ai đó chạy `REFRESH MATERIALIZED VIEW`, lệnh tính lại toàn bộ.
+
+```sql
+CREATE MATERIALIZED VIEW volume_by_symbol AS
+SELECT o.symbol, sum(t.qty) AS shares
+FROM trade t
+JOIN orders o ON o.id = t.order_id
+GROUP BY o.symbol;
+SELECT symbol, shares FROM volume_by_symbol ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Bản sao lúc tạo: 310 cổ phiếu FPT đã giao dịch.">
+```text
+ symbol | shares 
+--------+--------
+ FPT    |    310
+ HPG    |   1750
+ PVS    |    450
+ SHB    |   2500
+ VCB    |    410
+ VNM    |    580
+(6 rows)
+```
+</TerminalOutput>
+
+```sql
+INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at)
+VALUES (32, 101, 'FPT', 'buy', 1000, 126.00, 'filled', '2026-03-09 09:30:00');
+INSERT INTO trade (id, order_id, qty, price, executed_at)
+VALUES (100, 32, 1000, 126.00, '2026-03-09 09:31:00');
+SELECT symbol, shares FROM volume_by_symbol WHERE symbol = 'FPT';
+REFRESH MATERIALIZED VIEW volume_by_symbol;
+SELECT symbol, shares FROM volume_by_symbol WHERE symbol = 'FPT';
+```
+
+<Db04Matview />
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Sau giao dịch 1000 cổ phiếu, bản sao vẫn ghi 310; sau REFRESH nó ghi 1310.">
+```text
+ symbol | shares 
+--------+--------
+ FPT    |    310
+(1 row)
+
+ symbol | shares 
+--------+--------
+ FPT    |   1310
+(1 row)
+```
+</TerminalOutput>
+
+Chọn theo câu hỏi mà mỗi loại trả lời. View thường hợp với "đặt tên cho truy vấn này" và "chỉ cho thấy các cột này". Materialized view hợp với kết quả được đọc thường xuyên, tính chậm và chấp nhận được việc cũ vài phút hay vài giờ: báo cáo ngày, bảng xếp hạng. Nó không hợp với số dư hay bất cứ thứ gì người dùng phải thấy đúng như lúc này. Refresh cũng tốn một lần tính lại toàn bộ, và refresh thường chặn người đọc bản sao trong lúc chạy; PostgreSQL có biến thể `CONCURRENTLY` với các yêu cầu thêm, mô tả trong tài liệu của nó.
+
+> **Nói khi phỏng vấn:** View là truy vấn đã lưu, không chứa dòng, nên luôn hiện tại và không nhanh hơn truy vấn; materialized view lưu kết quả, nên đọc nhanh nhưng cũ cho tới khi refresh.
+
+## 5. Role và GRANT: quyền tối thiểu
+
+Một tài khoản database dùng chung cho app, các nhà phân tích và công cụ báo cáo làm được mọi thứ, nên một lệnh `DELETE` gõ nhầm hay một mật khẩu bị lộ cũng làm được mọi thứ. Nguyên tắc **quyền tối thiểu (least privilege)** nói mỗi người dùng chỉ nhận các quyền mà việc của họ cần, không hơn. **Role** là một đối tượng có tên giữ các quyền (nó cũng có thể được phép đăng nhập). `GRANT` cho một role một quyền trên một đối tượng, và role mới bắt đầu với không quyền nào.
+
+Công cụ báo cáo cần các tổng, không cần bảng account. Nên demo cấp đúng một `SELECT`, trên view:
+
+```sql
+CREATE ROLE report_reader NOLOGIN;
+GRANT SELECT ON customer_cash TO report_reader;
+\dp customer_cash
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="\dp liệt kê ai được làm gì: chủ sở hữu postgres có mọi quyền, report_reader có r (đọc).">
+```text
+                                     Access privileges
+ Schema |     Name      | Type |     Access privileges      | Column privileges | Policies 
+--------+---------------+------+----------------------------+-------------------+----------
+ public | customer_cash | view | postgres=arwdDxtm/postgres+|                   | 
+        |               |      | report_reader=r/postgres   |                   | 
+(1 row)
+```
+</TerminalOutput>
+
+Rồi demo đóng vai role đó. View chạy được. Bảng phía sau thì không:
+
+```sql
+SET ROLE report_reader;
+SELECT id, name, total_cash FROM customer_cash ORDER BY id;
+```
+
+```sql
+SELECT id, cash_balance FROM account ORDER BY id;
+```
+
+<Db04Roles />
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Truy vấn đầu trả về các tổng; truy vấn thứ hai bị từ chối trước khi đọc dòng nào.">
+```text
+ id |   name    | total_cash 
+----+-----------+------------
+  1 | An Nguyen |   57500.00
+  2 | Binh Tran |   12000.00
+  3 | Chi Le    |   80000.00
+  4 | Dung Pham |    6000.00
+  5 | Em Vo     |   20000.00
+(5 rows)
+
+ERROR:  permission denied for table account
+```
+</TerminalOutput>
+
+Điều này chạy được vì view chạy bằng quyền của chủ sở hữu nó, không phải của người đọc, nên người đọc không cần quyền nào trên các bảng bên dưới (PostgreSQL 15 thêm một tùy chọn để view dùng quyền của người đọc). Vì thế view là cách quen thuộc để lộ một phần của bảng: chọn cột và dòng, cấp view, giữ bảng đóng. Các quyền được lưu trong catalog (cột `Access privileges` của `\dp`, dựa trên `pg_class`), và phép kiểm chạy trước khi đọc bất kỳ dòng nào.
+
+Quyền được lấy lại bằng `REVOKE`:
+
+```sql
+REVOKE SELECT ON customer_cash FROM report_reader;
+```
+
+```sql
+SELECT id, name, total_cash FROM customer_cash ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Sau REVOKE, cùng truy vấn trên view bị từ chối.">
+```text
+ERROR:  permission denied for view customer_cash
+```
+</TerminalOutput>
+
+Cái giá là công việc sổ sách: ai đó phải quyết định có những role nào và giữ các GRANT khớp với công việc. Hãy cấp cho role đại diện một công việc (reporting, app, admin) và cho người tham gia các role đó, thay vì cấp cho từng người. Đừng đưa cho ứng dụng tài khoản chủ sở hữu, vì một ứng dụng chỉ đọc và ghi dòng thì không nên có khả năng drop một bảng.
+
+> **Nói khi phỏng vấn:** Quyền tối thiểu: tạo một role cho mỗi công việc và GRANT đúng những gì công việc cần. Để role báo cáo đọc được tổng mà không đọc được bảng, hãy cấp cho nó một view; view chạy bằng quyền của chủ sở hữu nó.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Ràng buộc toàn vẹn** | Một luật database kiểm tra ở mỗi lần ghi: NOT NULL, UNIQUE, CHECK, foreign key. |
+| **CHECK** | Một điều kiện trên các cột của dòng đang ghi. |
+| **ON DELETE** | Điều xảy ra với dòng con khi dòng cha bị xóa: RESTRICT từ chối, CASCADE xóa chúng, SET NULL làm rỗng tham chiếu. |
+| **numeric / float8** | Các chữ số thập phân chính xác; phân số nhị phân gần nhất. |
+| **timestamptz / timestamp** | Một khoảnh khắc hiện theo múi giờ người đọc; các con số đồng hồ không có múi giờ. |
+| **View** | Một truy vấn có tên đã lưu; không chứa dòng. |
+| **Materialized view** | Bản sao lưu của kết quả truy vấn; cũ cho tới khi REFRESH. |
+| **Role, GRANT** | Đối tượng có tên giữ quyền; lệnh cấp một quyền trên một đối tượng. |
+| **Quyền tối thiểu** | Mỗi role chỉ nhận các quyền mà việc của nó cần. |
+
+1. Đưa mọi luật phải luôn đúng vào database; luật nằm trong chương trình chỉ mạnh bằng chương trình yếu nhất.
+2. Mặc định từ chối xóa. Chỉ dùng CASCADE cho dòng vô nghĩa khi không có dòng cha, và đếm trước xem nó sẽ xóa bao nhiêu.
+3. Tiền trong `numeric` (hoặc số nguyên đồng xu), khoảnh khắc trong `timestamptz`, chữ tự do trong `text`.
+4. Dùng view để đặt tên hoặc thu hẹp truy vấn, materialized view chỉ khi dữ liệu cũ chấp nhận được, và lên lịch refresh.
+5. Một role cho mỗi công việc, cấp bộ quyền nhỏ nhất; lộ một phần của bảng qua view.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao thực thi NOT NULL, UNIQUE, CHECK và foreign key trong database khi ứng dụng đã kiểm tra rồi?" label="Gợi ý trả lời">
+- Luật trong ứng dụng chỉ mạnh bằng chương trình yếu nhất ghi dữ liệu: script, import, service khác.
+- Database kiểm tra mọi lần ghi, nên mọi người đọc có thể dựa vào luật.
+- Cái giá là một lần kiểm nhỏ mỗi lần ghi; ứng dụng vẫn có thể kiểm để báo lỗi thân thiện hơn.
+</InterviewQ>
+
+<InterviewQ q="ON DELETE RESTRICT, CASCADE và SET NULL làm gì? Chọn thế nào?" label="Gợi ý trả lời">
+- RESTRICT từ chối xóa khi còn dòng con; CASCADE xóa luôn dòng con; SET NULL giữ chúng và làm rỗng tham chiếu.
+- CASCADE chỉ cho dòng vô nghĩa khi thiếu dòng cha; RESTRICT cho bản ghi phải giữ; SET NULL cho liên kết tùy chọn.
+- Cascade đi qua mọi tầng, nên kiểm tra một lệnh xóa có thể xóa bao nhiêu.
+</InterviewQ>
+
+<InterviewQ q="Vì sao không nên để tiền là số thực? Dùng gì thay, và thời gian thì sao?" label="Gợi ý trả lời">
+- Số thực nhị phân không giữ chính xác phân số thập phân như 0.1, nên tổng lệch và so sánh bằng thất bại.
+- Dùng numeric(p, s) hoặc số nguyên đồng xu.
+- Dùng timestamptz cho các khoảnh khắc thật; timestamp bỏ múi giờ.
+</InterviewQ>
+
+<InterviewQ q="View và materialized view khác nhau thế nào, khi nào dùng cái nào?" label="Gợi ý trả lời">
+- View lưu một truy vấn mà không có dòng: luôn hiện tại, không nhanh hơn truy vấn.
+- Materialized view lưu kết quả: đọc nhanh, cũ cho tới khi REFRESH, và refresh tính lại tất cả.
+- View để đặt tên hoặc thu hẹp truy vấn; materialized view cho truy vấn chậm mà kết quả được phép hơi cũ.
+</InterviewQ>
+
+<InterviewQ q="Một công cụ báo cáo phải đọc được tổng theo khách hàng nhưng không bao giờ thấy account gốc. Bạn thiết lập thế nào?" label="Gợi ý trả lời">
+- Tạo một role cho công cụ, mặc định không có quyền nào.
+- Tạo một view chứa các tổng và GRANT SELECT chỉ trên view đó.
+- View chạy bằng quyền chủ sở hữu, nên role đọc được tổng còn bảng vẫn đóng; REVOKE gỡ quyền truy cập.
+</InterviewQ>
+
+</Vi>
