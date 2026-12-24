@@ -60,6 +60,7 @@ export function validateInterview(iv: Interview, anchorsOf: (post: string) => Se
 
   for (const t of iv.topics) {
     text(`topic ${t.id}`, t.title);
+    if (t.id === 'end') out.push('topic id "end" is reserved');
     if (!iv.turns.some((x) => x.topic === t.id)) out.push(`topic ${t.id}: no turns`);
   }
   const order = iv.turns.map((t) => iv.topics.findIndex((x) => x.id === t.topic));
