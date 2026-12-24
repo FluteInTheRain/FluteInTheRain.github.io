@@ -1,0 +1,967 @@
+---
+title: "SQL basics: statements, WHERE, ordering and NULL"
+title_vi: "SQL cơ bản: câu lệnh, WHERE, sắp xếp và NULL"
+description: "The two kinds of SQL statement, how SELECT-FROM-WHERE picks rows, the order a query is really read in, what ORDER BY and DISTINCT promise, and why NULL breaks ordinary comparisons."
+description_vi: "Hai loại câu lệnh SQL, cách SELECT-FROM-WHERE chọn dòng, thứ tự thật sự một truy vấn được đọc, ORDER BY và DISTINCT bảo đảm gì, và vì sao NULL làm hỏng phép so sánh thông thường."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "null", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Who, Me? Fingers crossed on a production UPDATE (The Register, 21 Jun 2021)", author: "The Register", url: "https://www.theregister.com/2021/06/21/who_me/" }
+  - { title: "PostgreSQL 17 documentation: SELECT (output names, DISTINCT, ORDER BY, LIMIT)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/sql-select.html" }
+  - { title: "PostgreSQL 17 documentation: Comparison functions and operators (IS NULL)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/functions-comparison.html" }
+  - { title: "PostgreSQL 17 documentation: Logical operators (three-valued logic)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/functions-logical.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db02Kinds from '../../components/mdx/Db02Kinds.astro';
+import Db02NoWhere from '../../components/mdx/Db02NoWhere.astro';
+import Db02NotIn from '../../components/mdx/Db02NotIn.astro';
+import Db02Order from '../../components/mdx/Db02Order.astro';
+import Db02Shape from '../../components/mdx/Db02Shape.astro';
+import Db02Truth from '../../components/mdx/Db02Truth.astro';
+import Db02Where from '../../components/mdx/Db02Where.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A program talks to a database in SQL, a language made of statements. This post covers the part used every day: statements that create tables and change rows, a query that picks the rows you want, the order the database reads that query in, and NULL, the cell that holds no value and makes comparisons behave in a way that surprises nearly everyone once.
+
+| Idea | The problem it removes |
+|---|---|
+| **DDL and DML** | Mixing up "change the design" with "change the rows". |
+| **SELECT, FROM, WHERE** | Fetching a whole table when you want a few rows. |
+| **Logical order** | Not knowing why a name you just defined is "unknown". |
+| **ORDER BY, DISTINCT, LIMIT** | Rows that come back in no promised order, with repeats. |
+| **NULL** | A cell with no value, and a comparison that finds nothing. |
+
+<Db01Engine highlight="parser" />
+
+The map is the one from post 1. Every statement in this post enters at the parser, the gold box: it reads the text and checks that every table and column the text names exists. Most of the errors shown below come from there.
+
+## 1. Two kinds of statement: DDL and DML
+
+A database has to be told two different things: what shape the data has, and what data it holds. Changing the first by accident breaks every program that reads the table, while changing the second touches only some rows. SQL keeps them apart in two groups of statements.
+
+**DDL** (data definition language) statements, `CREATE`, `ALTER` and `DROP`, change the design: the schema from post 1. **DML** (data manipulation language) statements, `INSERT`, `UPDATE` and `DELETE`, change the rows: the instance. `SELECT` is usually filed with DML, but it changes nothing; it only reads.
+
+<Db02Kinds />
+
+A new feature, price alerts, needs a table, so the statement is DDL. `symbol` and `target_price` have no `NOT NULL`, because a customer may save an alert before choosing a stock or a price. Section 5 uses those empty cells.
+
+```sql
+CREATE TABLE price_alert (
+    id           integer PRIMARY KEY,
+    account_id   integer NOT NULL REFERENCES account (id),
+    symbol       text REFERENCES instrument (symbol),
+    target_price numeric(10,2),
+    note         text
+);
+```
+
+DDL leaves no rows behind. It writes a definition into the catalog, the set of tables where PostgreSQL keeps the design of every table. `information_schema.columns` is one readable window onto it, and it already lists the new table:
+
+```sql
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_name = 'price_alert'
+ORDER BY ordinal_position;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The catalog now describes price_alert: five columns, and which ones may be empty.">
+```text
+ column_name  | data_type | is_nullable 
+--------------+-----------+-------------
+ id           | integer   | NO
+ account_id   | integer   | NO
+ symbol       | text      | YES
+ target_price | numeric   | YES
+ note         | text      | YES
+(5 rows)
+```
+</TerminalOutput>
+
+Every later statement is checked against that catalog, so DDL is run rarely and on purpose, while DML runs all day. `INSERT` adds rows. `UPDATE` changes the rows its `WHERE` picks (next section). The tag psql prints after each statement is the row count: `INSERT 0 6` added six rows (the 0 is a leftover field PostgreSQL always prints), and `UPDATE 1` changed one.
+
+```sql
+INSERT INTO price_alert (id, account_id, symbol, target_price, note) VALUES
+    (1, 101, 'FPT', 130.00, 'take profit'),
+    (2, 101, 'VCB', NULL,   'price not decided'),
+    (3, 102, 'HPG',  28.00, NULL),
+    (4, 103, 'FPT', 118.00, 'buy the dip'),
+    (5, 104, 'SHB', NULL,   NULL),
+    (6, 105, 'FPT', 130.00, NULL);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Six rows added.">
+```text
+INSERT 0 6
+```
+</TerminalOutput>
+
+```sql
+UPDATE price_alert SET note = 'sell above 28' WHERE id = 3;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One row changed.">
+```text
+UPDATE 1
+```
+</TerminalOutput>
+
+> **Say it in an interview:** DDL changes the design (schema) and DML changes the rows (instance); `SELECT` only reads.
+
+## 2. SELECT, FROM and WHERE
+
+A table can hold millions of rows, and a program usually wants a few. Fetching everything and filtering in the program moves every row across the network and repeats the filter in each program. So SQL lets a request describe the rows it wants and leaves the finding to the database.
+
+A query has three parts. `SELECT` lists the columns to return, `FROM` names the table, and `WHERE` states a test. The database applies the test to each row and keeps the rows where it is true. The answer is itself a table of rows and columns.
+
+<Db02Where />
+
+```sql
+SELECT id, account_id, side, qty, price
+FROM orders
+WHERE symbol = 'FPT' AND status = 'filled'
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Five of the 30 orders pass both tests.">
+```text
+ id | account_id | side | qty | price  
+----+------------+------+-----+--------
+  1 |        101 | buy  | 100 | 120.50
+  7 |        101 | sell |  50 | 123.00
+ 11 |        105 | buy  |  80 | 122.40
+ 15 |        103 | sell |  60 | 124.10
+ 28 |        104 | buy  |  20 | 125.60
+(5 rows)
+```
+</TerminalOutput>
+
+Rows 6, 14 and 18 fail at least one part of the test, so they are dropped. A test that comes out unknown instead of true or false drops its row too; section 5 shows when.
+
+The same `WHERE` guards writes. `UPDATE` and `DELETE` use it to pick their rows, and without it they apply to every row. In June 2021 The Register's "Who, Me?" column printed a reader's account of exactly that: on an in-house accounting system running SQL Server 7, with no backup, a developer ran an `UPDATE` whose `WHERE` lacked a needed filter, and every record in the table changed. The reader rebuilt the data from other tables, which took hours, while users saw only a notice that the database was down for "important performance updates".
+
+The database cannot tell a missing filter from a deliberate one, so it runs the statement. What it does give back is the row count. The demo below opens a block that can be undone with `BEGIN` (a transaction, post 12), runs an `UPDATE` with no `WHERE`, reads `UPDATE 6`, and cancels with `ROLLBACK`:
+
+```sql
+BEGIN;
+UPDATE price_alert SET target_price = 0;
+SELECT id, target_price FROM price_alert ORDER BY id;
+ROLLBACK;
+SELECT id, target_price FROM price_alert ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="All six rows became 0.00 inside the block; after ROLLBACK the old prices are back, including the two empty ones.">
+```text
+BEGIN
+UPDATE 6
+ id | target_price 
+----+--------------
+  1 |         0.00
+  2 |         0.00
+  3 |         0.00
+  4 |         0.00
+  5 |         0.00
+  6 |         0.00
+(6 rows)
+
+ROLLBACK
+ id | target_price 
+----+--------------
+  1 |       130.00
+  2 |             
+  3 |        28.00
+  4 |       118.00
+  5 |             
+  6 |       130.00
+(6 rows)
+```
+</TerminalOutput>
+
+<Db02NoWhere />
+
+Before an `UPDATE` or `DELETE` on real data, run its `WHERE` as a `SELECT` and read the rows. Then run the write inside `BEGIN`, compare the reported count with the number you expect (1, when you meant one row), and only then `COMMIT`, which makes the change permanent.
+
+> **Say it in an interview:** WHERE tests each row and keeps those where it is true; an UPDATE or DELETE without it hits every row, so I check the row count before making it permanent.
+
+## 3. In what order a query is read
+
+`SELECT` is written first, so it feels like it runs first. Then this fails:
+
+```sql
+\set ON_ERROR_STOP 0
+SELECT id, qty * price AS value
+FROM orders
+WHERE value > 20000
+ORDER BY id;
+\set ON_ERROR_STOP 1
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The error comes at once, before any row is read; the caret points at the unknown name.">
+```text
+ERROR:  column "value" does not exist
+LINE 3: WHERE value > 20000
+              ^
+```
+</TerminalOutput>
+
+`value` is a name that `SELECT` gives to `qty * price`. The `WHERE` did not know it. A query is read in a fixed logical order: `FROM` (which table), then `WHERE` (which rows), then `SELECT` (which columns, computed and named), then `ORDER BY` (the sort). A name made at step 3 cannot exist at step 2, but step 4 can use it. Post 3 adds `GROUP BY` and `HAVING`, which slot in after `WHERE` and before `SELECT`.
+
+<Db02Order />
+
+Two ways out: repeat the expression in `WHERE`, and keep the name for `ORDER BY`.
+
+```sql
+SELECT id, qty * price AS value
+FROM orders
+WHERE qty * price > 20000
+ORDER BY value DESC, id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Only order 4 is worth more than 20,000; the sort uses the name value.">
+```text
+ id |  value   
+----+----------
+  4 | 20400.00
+(1 row)
+```
+</TerminalOutput>
+
+"Logical" means the order in which the meaning is defined, not the order the machine works. The planner is free to run the steps in any order that gives the same answer (posts 10 and 11). PostgreSQL catches the unknown name while the parser checks the text, before a single row is read, which is why the error arrives at once and points at line 3.
+
+> **Say it in an interview:** A query is read as FROM, WHERE, SELECT, ORDER BY, so an alias made in SELECT is visible to ORDER BY but not to WHERE.
+
+## 4. ORDER BY, DISTINCT and LIMIT
+
+A table is a set of rows, and a set has no first row. Ask twice and, after a write or a different way of reading the table, the rows can arrive in a different order. A screen that must show the biggest order first has to say so with `ORDER BY`. Each key is ascending by default or `DESC`, and a later key breaks ties, so `ORDER BY value DESC, id` gives the same order every time. `LIMIT 3` keeps the first three rows after the sort:
+
+```sql
+SELECT id, symbol, qty * price AS value
+FROM orders
+ORDER BY value DESC, id
+LIMIT 3;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The three biggest orders by value.">
+```text
+ id | symbol |  value   
+----+--------+----------
+  4 | VNM    | 20400.00
+  2 | VCB    | 19040.00
+  3 | HPG    | 13550.00
+(3 rows)
+```
+</TerminalOutput>
+
+`LIMIT` without `ORDER BY` returns some rows, not the first rows. Paging with `OFFSET` (`LIMIT 3 OFFSET 3` is the next page) makes the database produce and discard all the earlier rows, so page 1000 costs more than page 1.
+
+`SELECT` also keeps repeats: the 25 filled orders (everything but two cancelled and three open) return 25 symbols. `DISTINCT` keeps one copy of each identical output row:
+
+```sql
+SELECT DISTINCT symbol
+FROM orders
+WHERE status = 'filled'
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Twenty-five filled orders name six different symbols.">
+```text
+ symbol 
+--------
+ FPT
+ HPG
+ PVS
+ SHB
+ VCB
+ VNM
+(6 rows)
+```
+</TerminalOutput>
+
+To find identical rows the executor must compare each output row with the others, work that grows with the size of the result. Use `DISTINCT` when repeats are meaningless to the question. If a query returns repeats you did not expect, find the cause (post 3 shows the usual one) instead of hiding it.
+
+<Db02Shape />
+
+Rows with NULL, the empty cells of section 5, need a rule too. PostgreSQL treats NULL as larger than any value: ascending puts it last and descending puts it first (`NULLS FIRST` and `NULLS LAST` override that).
+
+```sql
+SELECT id, symbol, target_price
+FROM price_alert
+ORDER BY target_price, id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The two alerts with no price come after the numbers.">
+```text
+ id | symbol | target_price 
+----+--------+--------------
+  3 | HPG    |        28.00
+  4 | FPT    |       118.00
+  1 | FPT    |       130.00
+  6 | FPT    |       130.00
+  2 | VCB    |             
+  5 | SHB    |             
+(6 rows)
+```
+</TerminalOutput>
+
+> **Say it in an interview:** ORDER BY is the only way to get a promised order, LIMIT means little without it, and DISTINCT removes identical output rows at a cost.
+
+## 5. NULL and three-valued logic
+
+Not every fact is known when a row is written. An alert may be saved before the customer picks a price. Storing 0 would claim "alert at price 0", and an empty text would claim a text. SQL has a marker for "no value here": **NULL**. It is not a value, so it cannot equal anything, not even another NULL.
+
+That forces a third answer. A comparison with NULL is neither true nor false but **unknown**: `target_price = NULL` is unknown for every row, and so are `NULL = NULL` and `NULL <> 130`. `AND`, `OR` and `NOT` work on three values, which is **three-valued logic**, and `WHERE` keeps a row only if the test is true, so unknown is dropped along with false.
+
+```sql
+SELECT id, symbol
+FROM price_alert
+WHERE target_price = NULL
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Two alerts have no price, yet the test finds neither.">
+```text
+ id | symbol 
+----+--------
+(0 rows)
+```
+</TerminalOutput>
+
+`IS NULL` and `IS NOT NULL` are the tests that give true or false on a NULL:
+
+```sql
+SELECT id, symbol
+FROM price_alert
+WHERE target_price IS NULL
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Alerts 2 and 5.">
+```text
+ id | symbol 
+----+--------
+  2 | VCB
+  5 | SHB
+(2 rows)
+```
+</TerminalOutput>
+
+<Db02Truth />
+
+The same rule hides rows without any error. Ask for the alerts whose price is not 130:
+
+```sql
+SELECT id, symbol, target_price
+FROM price_alert
+WHERE target_price <> 130
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Alerts 2 and 5 are missing: for them the test is unknown.">
+```text
+ id | symbol | target_price 
+----+--------+--------------
+  3 | HPG    |        28.00
+  4 | FPT    |       118.00
+(2 rows)
+```
+</TerminalOutput>
+
+Whether that is right depends on what the question meant, but nothing warns you. `NOT IN` is where it hurts most. "Instruments with no alert yet" reads naturally:
+
+```sql
+SELECT symbol, name
+FROM instrument
+WHERE symbol NOT IN (SELECT symbol FROM price_alert)
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="VNM and PVS have no alert.">
+```text
+ symbol |          name          
+--------+------------------------
+ PVS    | PetroVietnam Technical
+ VNM    | Vinamilk
+(2 rows)
+```
+</TerminalOutput>
+
+Now a customer saves an alert for any instrument, leaving `symbol` empty, and the same query runs again:
+
+```sql
+INSERT INTO price_alert (id, account_id, symbol, target_price, note)
+VALUES (7, 106, NULL, 150.00, 'any instrument');
+```
+
+```sql
+SELECT symbol, name
+FROM instrument
+WHERE symbol NOT IN (SELECT symbol FROM price_alert)
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The answer is empty, although nothing about VNM and PVS changed.">
+```text
+ symbol | name 
+--------+------
+(0 rows)
+```
+</TerminalOutput>
+
+`symbol NOT IN (a, b, NULL)` means `symbol <> a AND symbol <> b AND symbol <> NULL`. The last test is unknown for every row, so the whole chain can never be true, and two instruments with no alert at all disappear.
+
+<Db02NotIn />
+
+Take the NULL out of the list and the answer returns:
+
+```sql
+SELECT symbol, name
+FROM instrument
+WHERE symbol NOT IN (SELECT symbol FROM price_alert WHERE symbol IS NOT NULL)
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="VNM and PVS are back.">
+```text
+ symbol |          name          
+--------+------------------------
+ PVS    | PetroVietnam Technical
+ VNM    | Vinamilk
+(2 rows)
+```
+</TerminalOutput>
+
+Use NULL when "absent" is a real state of the fact, such as an alert with no price yet. Where a value must always exist, declare the column `NOT NULL` (post 4 covers more rules like it), and the question never arises. Where NULL can occur, test it with `IS NULL`, and filter NULLs out of any list used with `NOT IN`. Two places treat NULLs as equal anyway: `DISTINCT` keeps one NULL, and `ORDER BY` groups them together.
+
+> **Say it in an interview:** NULL means no known value, so any comparison with it is unknown and WHERE drops it like false; I use IS NULL, and I watch NOT IN over a list that can contain NULL.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **DDL** | Statements that change the design: `CREATE`, `ALTER`, `DROP`. |
+| **DML** | Statements that change the rows: `INSERT`, `UPDATE`, `DELETE`. |
+| **WHERE** | A test run on each row; only rows where it is true go on. |
+| **Logical order** | FROM, WHERE, SELECT, ORDER BY: the order a query's meaning is defined in. |
+| **ORDER BY** | The only way to get a promised row order; `LIMIT` needs it. |
+| **DISTINCT** | Keeps one copy of each identical output row. |
+| **NULL** | A cell with no known value; not equal to anything, not even NULL. |
+| **Three-valued logic** | Tests are true, false or unknown; WHERE keeps only true. |
+
+1. Write DDL rarely and on purpose; every program that reads the table depends on its design.
+2. Before an `UPDATE` or `DELETE`, run its `WHERE` as a `SELECT`, then check the reported row count.
+3. Name an alias in `ORDER BY`, never in `WHERE`.
+4. Give every `SELECT` that feeds a screen or a test an `ORDER BY`, with a tie-breaker such as the id.
+5. Compare with NULL using `IS NULL`; never `= NULL`, and never `NOT IN` over a list that can hold NULL.
+6. Declare columns `NOT NULL` unless "absent" is a real state.
+
+## Asked in interviews
+
+<InterviewQ q="What is the difference between DDL and DML? Which one is SELECT?">
+- DDL changes the design of tables (CREATE, ALTER, DROP); DML changes the rows (INSERT, UPDATE, DELETE).
+- SELECT only reads, so it is usually filed with DML but changes nothing.
+- DDL is rare and affects every program reading the table; DML runs all day.
+</InterviewQ>
+
+<InterviewQ q="Why does WHERE price = NULL return no rows? What do you write instead?">
+- NULL means no known value, so price = NULL is unknown, for every row, even rows where price is NULL.
+- WHERE keeps only rows whose test is true, so unknown is dropped like false.
+- Write WHERE price IS NULL (or IS NOT NULL).
+</InterviewQ>
+
+<InterviewQ q="You can ORDER BY an alias but not use it in WHERE. Why?">
+- A query is read as FROM, WHERE, SELECT, ORDER BY.
+- The alias is created at SELECT, after WHERE has run, and before ORDER BY runs.
+- In WHERE, repeat the expression.
+</InterviewQ>
+
+<InterviewQ q="A report using NOT IN (SELECT ...) suddenly returns no rows. What is the likely cause and the fix?">
+- The list now contains a NULL, so x NOT IN (..., NULL) is unknown for every row and WHERE drops them all.
+- Filter NULL out of the list (WHERE col IS NOT NULL inside the parentheses), or prefer NOT EXISTS.
+- Better still, declare the column NOT NULL when absence is not a real state.
+</InterviewQ>
+
+<InterviewQ q="How do you protect production data from an UPDATE or DELETE with a missing WHERE?">
+- Run the same WHERE as a SELECT first and read the rows.
+- Run the write inside a BEGIN block and compare the reported row count with the expected one before committing; ROLLBACK if it is off.
+- Keep a backup, and avoid giving routine accounts the rights to run unfiltered writes.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một chương trình nói chuyện với database bằng SQL, một ngôn ngữ gồm các câu lệnh. Bài này nói về phần dùng hằng ngày: các câu lệnh tạo bảng và đổi dòng, một truy vấn chọn đúng các dòng cần, thứ tự database đọc truy vấn đó, và NULL, ô không chứa giá trị nào và khiến phép so sánh cư xử theo cách làm hầu như ai cũng bất ngờ một lần.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **DDL và DML** | Lẫn lộn giữa "đổi thiết kế" và "đổi các dòng". |
+| **SELECT, FROM, WHERE** | Lấy cả bảng trong khi chỉ cần vài dòng. |
+| **Thứ tự logic** | Không hiểu vì sao một cái tên vừa đặt lại là "không biết". |
+| **ORDER BY, DISTINCT, LIMIT** | Dòng trả về không theo thứ tự nào được bảo đảm, lại còn lặp. |
+| **NULL** | Một ô không có giá trị, và phép so sánh không tìm ra gì. |
+
+<Db01Engine highlight="parser" />
+
+Bản đồ là bản đã gặp ở bài 1. Mọi câu lệnh trong bài này đi vào ở parser, hộp màu vàng: nó đọc câu chữ và kiểm tra mọi bảng, cột mà câu chữ nhắc tới có tồn tại không. Phần lớn các lỗi bên dưới đến từ đó.
+
+## 1. Hai loại câu lệnh: DDL và DML
+
+Database cần được nói hai điều khác nhau: dữ liệu có hình dạng gì, và dữ liệu đang chứa những gì. Lỡ đổi điều thứ nhất thì mọi chương trình đọc bảng đều hỏng, còn đổi điều thứ hai chỉ chạm vài dòng. SQL tách hai việc đó thành hai nhóm câu lệnh.
+
+Các câu lệnh **DDL** (data definition language, ngôn ngữ định nghĩa dữ liệu) là `CREATE`, `ALTER`, `DROP`, đổi thiết kế: schema ở bài 1. Các câu lệnh **DML** (data manipulation language, ngôn ngữ thao tác dữ liệu) là `INSERT`, `UPDATE`, `DELETE`, đổi các dòng: instance. `SELECT` thường được xếp chung với DML, nhưng nó không đổi gì; nó chỉ đọc.
+
+<Db02Kinds />
+
+Một tính năng mới, cảnh báo giá, cần một bảng, nên câu lệnh là DDL. `symbol` và `target_price` không có `NOT NULL`, vì khách hàng có thể lưu cảnh báo trước khi chọn mã hoặc chọn giá. Mục 5 dùng các ô trống đó.
+
+```sql
+CREATE TABLE price_alert (
+    id           integer PRIMARY KEY,
+    account_id   integer NOT NULL REFERENCES account (id),
+    symbol       text REFERENCES instrument (symbol),
+    target_price numeric(10,2),
+    note         text
+);
+```
+
+DDL không để lại dòng nào. Nó ghi một định nghĩa vào catalog, tập các bảng nơi PostgreSQL giữ thiết kế của mọi bảng. `information_schema.columns` là một ô cửa dễ đọc nhìn vào đó, và nó đã liệt kê bảng mới:
+
+```sql
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_name = 'price_alert'
+ORDER BY ordinal_position;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Catalog giờ mô tả price_alert: năm cột, và cột nào được để trống.">
+```text
+ column_name  | data_type | is_nullable 
+--------------+-----------+-------------
+ id           | integer   | NO
+ account_id   | integer   | NO
+ symbol       | text      | YES
+ target_price | numeric   | YES
+ note         | text      | YES
+(5 rows)
+```
+</TerminalOutput>
+
+Mọi câu lệnh sau đó đều được kiểm tra theo catalog này, nên DDL chạy hiếm và có chủ đích, còn DML chạy suốt ngày. `INSERT` thêm dòng. `UPDATE` đổi các dòng mà `WHERE` của nó chọn (mục sau). Thẻ psql in sau mỗi câu lệnh là số dòng: `INSERT 0 6` đã thêm sáu dòng (số 0 là một trường thừa PostgreSQL luôn in), và `UPDATE 1` đã đổi một dòng.
+
+```sql
+INSERT INTO price_alert (id, account_id, symbol, target_price, note) VALUES
+    (1, 101, 'FPT', 130.00, 'take profit'),
+    (2, 101, 'VCB', NULL,   'price not decided'),
+    (3, 102, 'HPG',  28.00, NULL),
+    (4, 103, 'FPT', 118.00, 'buy the dip'),
+    (5, 104, 'SHB', NULL,   NULL),
+    (6, 105, 'FPT', 130.00, NULL);
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Thêm sáu dòng.">
+```text
+INSERT 0 6
+```
+</TerminalOutput>
+
+```sql
+UPDATE price_alert SET note = 'sell above 28' WHERE id = 3;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Đổi một dòng.">
+```text
+UPDATE 1
+```
+</TerminalOutput>
+
+> **Nói khi phỏng vấn:** DDL đổi thiết kế (schema) còn DML đổi các dòng (instance); `SELECT` chỉ đọc.
+
+## 2. SELECT, FROM và WHERE
+
+Một bảng có thể chứa hàng triệu dòng, còn chương trình thường chỉ cần vài dòng. Lấy hết rồi lọc trong chương trình thì phải chuyển mọi dòng qua mạng và lặp lại việc lọc ở từng chương trình. Vì vậy SQL cho yêu cầu mô tả các dòng nó muốn và để database lo việc tìm.
+
+Một truy vấn có ba phần. `SELECT` liệt kê các cột cần trả về, `FROM` nêu tên bảng, và `WHERE` đặt ra một phép thử. Database áp phép thử lên từng dòng và giữ những dòng cho kết quả đúng. Câu trả lời tự nó cũng là một bảng gồm dòng và cột.
+
+<Db02Where />
+
+```sql
+SELECT id, account_id, side, qty, price
+FROM orders
+WHERE symbol = 'FPT' AND status = 'filled'
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Năm trong 30 lệnh qua cả hai phép thử.">
+```text
+ id | account_id | side | qty | price  
+----+------------+------+-----+--------
+  1 |        101 | buy  | 100 | 120.50
+  7 |        101 | sell |  50 | 123.00
+ 11 |        105 | buy  |  80 | 122.40
+ 15 |        103 | sell |  60 | 124.10
+ 28 |        104 | buy  |  20 | 125.60
+(5 rows)
+```
+</TerminalOutput>
+
+Dòng 6, 14 và 18 trượt ít nhất một phần của phép thử, nên bị bỏ. Một phép thử cho kết quả chưa biết thay vì đúng hay sai cũng làm dòng bị bỏ; mục 5 cho thấy khi nào.
+
+Chính `WHERE` đó cũng canh việc ghi. `UPDATE` và `DELETE` dùng nó để chọn dòng, và thiếu nó thì chúng áp dụng cho mọi dòng. Tháng 6/2021 chuyên mục "Who, Me?" của The Register đăng lời kể của một độc giả về đúng chuyện này: trên một hệ thống kế toán nội bộ chạy SQL Server 7, không có bản sao lưu, một lập trình viên chạy một câu `UPDATE` mà `WHERE` thiếu một bộ lọc cần thiết, và mọi bản ghi trong bảng đều bị đổi. Người kể dựng lại dữ liệu từ các bảng khác, mất hàng giờ, trong khi người dùng chỉ thấy một thông báo rằng database đang ngừng để "cập nhật hiệu năng quan trọng".
+
+Database không phân biệt được bộ lọc bị thiếu với bộ lọc cố ý, nên nó cứ chạy. Thứ nó trả lại là số dòng. Phần demo dưới đây mở một khối có thể hủy bằng `BEGIN` (một transaction, bài 12), chạy `UPDATE` không có `WHERE`, đọc ra `UPDATE 6`, rồi hủy bằng `ROLLBACK`:
+
+```sql
+BEGIN;
+UPDATE price_alert SET target_price = 0;
+SELECT id, target_price FROM price_alert ORDER BY id;
+ROLLBACK;
+SELECT id, target_price FROM price_alert ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cả sáu dòng thành 0.00 trong khối; sau ROLLBACK giá cũ quay lại, kể cả hai ô trống.">
+```text
+BEGIN
+UPDATE 6
+ id | target_price 
+----+--------------
+  1 |         0.00
+  2 |         0.00
+  3 |         0.00
+  4 |         0.00
+  5 |         0.00
+  6 |         0.00
+(6 rows)
+
+ROLLBACK
+ id | target_price 
+----+--------------
+  1 |       130.00
+  2 |             
+  3 |        28.00
+  4 |       118.00
+  5 |             
+  6 |       130.00
+(6 rows)
+```
+</TerminalOutput>
+
+<Db02NoWhere />
+
+Trước khi `UPDATE` hay `DELETE` trên dữ liệu thật, hãy chạy `WHERE` của nó như một câu `SELECT` và đọc các dòng. Rồi chạy lệnh ghi trong `BEGIN`, so số dòng được báo với con số mình mong (1, khi chỉ định một dòng), rồi mới `COMMIT`, tức làm thay đổi thành vĩnh viễn.
+
+> **Nói khi phỏng vấn:** WHERE kiểm từng dòng và giữ dòng cho kết quả đúng; UPDATE hay DELETE không có nó sẽ đụng mọi dòng, nên tôi kiểm số dòng trước khi làm nó vĩnh viễn.
+
+## 3. Thứ tự một truy vấn được đọc
+
+`SELECT` được viết đầu tiên, nên ta thấy như nó chạy đầu tiên. Rồi câu này lỗi:
+
+```sql
+\set ON_ERROR_STOP 0
+SELECT id, qty * price AS value
+FROM orders
+WHERE value > 20000
+ORDER BY id;
+\set ON_ERROR_STOP 1
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lỗi đến ngay, trước khi đọc dòng nào; dấu mũ chỉ vào cái tên lạ.">
+```text
+ERROR:  column "value" does not exist
+LINE 3: WHERE value > 20000
+              ^
+```
+</TerminalOutput>
+
+`value` là cái tên mà `SELECT` đặt cho `qty * price`. `WHERE` không biết nó. Một truy vấn được đọc theo một thứ tự logic cố định: `FROM` (bảng nào), rồi `WHERE` (dòng nào), rồi `SELECT` (cột nào, tính và đặt tên), rồi `ORDER BY` (sắp xếp). Một tên tạo ra ở bước 3 không thể tồn tại ở bước 2, nhưng bước 4 dùng được. Bài 3 thêm `GROUP BY` và `HAVING`, chúng chen vào sau `WHERE` và trước `SELECT`.
+
+<Db02Order />
+
+Có hai lối ra: lặp lại biểu thức trong `WHERE`, và để dành cái tên cho `ORDER BY`.
+
+```sql
+SELECT id, qty * price AS value
+FROM orders
+WHERE qty * price > 20000
+ORDER BY value DESC, id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Chỉ lệnh 4 có giá trị trên 20.000; phần sắp xếp dùng tên value.">
+```text
+ id |  value   
+----+----------
+  4 | 20400.00
+(1 row)
+```
+</TerminalOutput>
+
+"Logic" nghĩa là thứ tự mà ý nghĩa được định nghĩa, không phải thứ tự máy làm việc. Planner được tự do chạy các bước theo bất kỳ thứ tự nào cho cùng kết quả (bài 10 và 11). PostgreSQL bắt cái tên lạ khi parser kiểm câu chữ, trước khi đọc một dòng nào, nên lỗi đến ngay và chỉ vào dòng 3.
+
+> **Nói khi phỏng vấn:** Truy vấn được đọc theo FROM, WHERE, SELECT, ORDER BY, nên alias tạo ở SELECT thì ORDER BY thấy được nhưng WHERE thì không.
+
+## 4. ORDER BY, DISTINCT và LIMIT
+
+Một bảng là một tập các dòng, và một tập không có dòng đầu tiên. Hỏi hai lần, sau một lần ghi hay một cách đọc bảng khác, các dòng có thể đến theo thứ tự khác. Một màn hình phải hiện lệnh lớn nhất trước thì phải nói rõ bằng `ORDER BY`. Mỗi khóa mặc định tăng dần hoặc `DESC`, và khóa sau phân định khi khóa trước bằng nhau, nên `ORDER BY value DESC, id` luôn cho cùng một thứ tự. `LIMIT 3` giữ ba dòng đầu sau khi sắp xếp:
+
+```sql
+SELECT id, symbol, qty * price AS value
+FROM orders
+ORDER BY value DESC, id
+LIMIT 3;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ba lệnh có giá trị lớn nhất.">
+```text
+ id | symbol |  value   
+----+--------+----------
+  4 | VNM    | 20400.00
+  2 | VCB    | 19040.00
+  3 | HPG    | 13550.00
+(3 rows)
+```
+</TerminalOutput>
+
+`LIMIT` không có `ORDER BY` trả về một số dòng nào đó, không phải các dòng đầu. Phân trang bằng `OFFSET` (`LIMIT 3 OFFSET 3` là trang kế) khiến database tạo ra rồi bỏ đi mọi dòng phía trước, nên trang 1000 tốn hơn trang 1.
+
+`SELECT` cũng giữ các dòng lặp: 25 lệnh đã khớp (trừ hai lệnh hủy và ba lệnh còn mở) trả về 25 mã. `DISTINCT` giữ một bản của mỗi dòng kết quả giống hệt nhau:
+
+```sql
+SELECT DISTINCT symbol
+FROM orders
+WHERE status = 'filled'
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hai mươi lăm lệnh đã khớp chỉ có sáu mã khác nhau.">
+```text
+ symbol 
+--------
+ FPT
+ HPG
+ PVS
+ SHB
+ VCB
+ VNM
+(6 rows)
+```
+</TerminalOutput>
+
+Để tìm các dòng giống hệt nhau, executor phải so từng dòng kết quả với các dòng còn lại, công việc tăng theo kích thước kết quả. Dùng `DISTINCT` khi việc lặp không có ý nghĩa với câu hỏi. Nếu một truy vấn trả về các dòng lặp mà bạn không ngờ tới, hãy tìm nguyên nhân (bài 3 chỉ ra nguyên nhân hay gặp) thay vì che nó đi.
+
+<Db02Shape />
+
+Các dòng có NULL, những ô trống ở mục 5, cũng cần một quy tắc. PostgreSQL coi NULL lớn hơn mọi giá trị: sắp tăng dần thì nó đứng cuối, sắp giảm dần thì nó đứng đầu (`NULLS FIRST` và `NULLS LAST` ghi đè quy tắc này).
+
+```sql
+SELECT id, symbol, target_price
+FROM price_alert
+ORDER BY target_price, id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hai cảnh báo chưa có giá đứng sau các con số.">
+```text
+ id | symbol | target_price 
+----+--------+--------------
+  3 | HPG    |        28.00
+  4 | FPT    |       118.00
+  1 | FPT    |       130.00
+  6 | FPT    |       130.00
+  2 | VCB    |             
+  5 | SHB    |             
+(6 rows)
+```
+</TerminalOutput>
+
+> **Nói khi phỏng vấn:** ORDER BY là cách duy nhất để có thứ tự được bảo đảm, LIMIT không mấy ý nghĩa nếu thiếu nó, và DISTINCT bỏ các dòng kết quả giống hệt nhau với một cái giá.
+
+## 5. NULL và logic ba giá trị
+
+Không phải sự thật nào cũng đã biết khi ghi dòng. Một cảnh báo có thể được lưu trước khi khách hàng chọn giá. Lưu 0 là khẳng định "cảnh báo ở giá 0", còn lưu chuỗi rỗng là khẳng định có một chuỗi. SQL có một dấu hiệu cho "ở đây không có giá trị": **NULL**. Nó không phải một giá trị, nên không thể bằng bất cứ thứ gì, kể cả một NULL khác.
+
+Điều đó buộc phải có đáp án thứ ba. So sánh với NULL không đúng cũng không sai mà là **chưa biết** (unknown): `target_price = NULL` là chưa biết với mọi dòng, `NULL = NULL` và `NULL <> 130` cũng vậy. `AND`, `OR` và `NOT` chạy trên ba giá trị, đó là **logic ba giá trị** (three-valued logic), và `WHERE` chỉ giữ dòng khi phép thử đúng, nên "chưa biết" bị bỏ cùng với "sai".
+
+```sql
+SELECT id, symbol
+FROM price_alert
+WHERE target_price = NULL
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hai cảnh báo không có giá, vậy mà phép thử không tìm ra cái nào.">
+```text
+ id | symbol 
+----+--------
+(0 rows)
+```
+</TerminalOutput>
+
+`IS NULL` và `IS NOT NULL` là các phép thử cho đúng hoặc sai trên NULL:
+
+```sql
+SELECT id, symbol
+FROM price_alert
+WHERE target_price IS NULL
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cảnh báo 2 và 5.">
+```text
+ id | symbol 
+----+--------
+  2 | VCB
+  5 | SHB
+(2 rows)
+```
+</TerminalOutput>
+
+<Db02Truth />
+
+Cùng quy tắc đó giấu dòng đi mà không báo lỗi nào. Hỏi các cảnh báo có giá khác 130:
+
+```sql
+SELECT id, symbol, target_price
+FROM price_alert
+WHERE target_price <> 130
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Thiếu cảnh báo 2 và 5: với chúng phép thử là chưa biết.">
+```text
+ id | symbol | target_price 
+----+--------+--------------
+  3 | HPG    |        28.00
+  4 | FPT    |       118.00
+(2 rows)
+```
+</TerminalOutput>
+
+Kết quả đó đúng hay sai tùy câu hỏi định hỏi gì, nhưng không có gì cảnh báo bạn. `NOT IN` là nơi đau nhất. "Các mã chưa có cảnh báo" đọc rất tự nhiên:
+
+```sql
+SELECT symbol, name
+FROM instrument
+WHERE symbol NOT IN (SELECT symbol FROM price_alert)
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="VNM và PVS chưa có cảnh báo.">
+```text
+ symbol |          name          
+--------+------------------------
+ PVS    | PetroVietnam Technical
+ VNM    | Vinamilk
+(2 rows)
+```
+</TerminalOutput>
+
+Giờ một khách hàng lưu cảnh báo cho mọi mã, để trống `symbol`, và câu truy vấn y như cũ chạy lại:
+
+```sql
+INSERT INTO price_alert (id, account_id, symbol, target_price, note)
+VALUES (7, 106, NULL, 150.00, 'any instrument');
+```
+
+```sql
+SELECT symbol, name
+FROM instrument
+WHERE symbol NOT IN (SELECT symbol FROM price_alert)
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Kết quả rỗng, dù không gì về VNM và PVS thay đổi.">
+```text
+ symbol | name 
+--------+------
+(0 rows)
+```
+</TerminalOutput>
+
+`symbol NOT IN (a, b, NULL)` nghĩa là `symbol <> a AND symbol <> b AND symbol <> NULL`. Phép thử cuối là chưa biết với mọi dòng, nên cả chuỗi không bao giờ đúng, và hai mã hoàn toàn chưa có cảnh báo biến mất.
+
+<Db02NotIn />
+
+Bỏ NULL khỏi danh sách thì kết quả quay lại:
+
+```sql
+SELECT symbol, name
+FROM instrument
+WHERE symbol NOT IN (SELECT symbol FROM price_alert WHERE symbol IS NOT NULL)
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="VNM và PVS đã quay lại.">
+```text
+ symbol |          name          
+--------+------------------------
+ PVS    | PetroVietnam Technical
+ VNM    | Vinamilk
+(2 rows)
+```
+</TerminalOutput>
+
+Dùng NULL khi "vắng mặt" là một trạng thái có thật của sự việc, như cảnh báo chưa có giá. Khi một giá trị luôn phải có, khai báo cột `NOT NULL` (bài 4 nói thêm các luật như vậy), và câu hỏi không bao giờ nảy ra. Khi NULL có thể xuất hiện, kiểm nó bằng `IS NULL`, và lọc NULL khỏi mọi danh sách dùng với `NOT IN`. Có hai nơi vẫn coi các NULL là bằng nhau: `DISTINCT` giữ một NULL, và `ORDER BY` gom chúng lại với nhau.
+
+> **Nói khi phỏng vấn:** NULL nghĩa là không có giá trị đã biết, nên mọi phép so sánh với nó là chưa biết và WHERE bỏ nó như sai; tôi dùng IS NULL, và để ý NOT IN trên một danh sách có thể chứa NULL.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **DDL** | Các câu lệnh đổi thiết kế: `CREATE`, `ALTER`, `DROP`. |
+| **DML** | Các câu lệnh đổi các dòng: `INSERT`, `UPDATE`, `DELETE`. |
+| **WHERE** | Phép thử chạy trên từng dòng; chỉ dòng cho kết quả đúng mới đi tiếp. |
+| **Thứ tự logic** | FROM, WHERE, SELECT, ORDER BY: thứ tự mà ý nghĩa của truy vấn được định nghĩa. |
+| **ORDER BY** | Cách duy nhất để có thứ tự dòng được bảo đảm; `LIMIT` cần nó. |
+| **DISTINCT** | Giữ một bản của mỗi dòng kết quả giống hệt nhau. |
+| **NULL** | Ô không có giá trị đã biết; không bằng gì cả, kể cả NULL. |
+| **Logic ba giá trị** | Phép thử là đúng, sai hoặc chưa biết; WHERE chỉ giữ đúng. |
+
+1. Viết DDL hiếm và có chủ đích; mọi chương trình đọc bảng đều dựa vào thiết kế của nó.
+2. Trước `UPDATE` hay `DELETE`, chạy `WHERE` của nó như một `SELECT`, rồi kiểm số dòng được báo.
+3. Gọi alias trong `ORDER BY`, đừng bao giờ trong `WHERE`.
+4. Cho mọi `SELECT` nuôi một màn hình hay một bài test một `ORDER BY`, kèm khóa phân định như id.
+5. So sánh với NULL bằng `IS NULL`; đừng bao giờ `= NULL`, và đừng bao giờ `NOT IN` trên danh sách có thể chứa NULL.
+6. Khai báo cột `NOT NULL` trừ khi "vắng mặt" là một trạng thái có thật.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="DDL và DML khác nhau thế nào? SELECT thuộc loại nào?" label="Gợi ý trả lời">
+- DDL đổi thiết kế của bảng (CREATE, ALTER, DROP); DML đổi các dòng (INSERT, UPDATE, DELETE).
+- SELECT chỉ đọc, nên thường xếp chung với DML nhưng không đổi gì.
+- DDL hiếm và ảnh hưởng mọi chương trình đọc bảng; DML chạy suốt ngày.
+</InterviewQ>
+
+<InterviewQ q="Vì sao WHERE price = NULL không trả về dòng nào? Viết thế nào mới đúng?" label="Gợi ý trả lời">
+- NULL nghĩa là không có giá trị đã biết, nên price = NULL là chưa biết, với mọi dòng, kể cả dòng có price là NULL.
+- WHERE chỉ giữ dòng có phép thử đúng, nên chưa biết bị bỏ như sai.
+- Viết WHERE price IS NULL (hoặc IS NOT NULL).
+</InterviewQ>
+
+<InterviewQ q="Bạn ORDER BY được theo alias nhưng không dùng được nó trong WHERE. Vì sao?" label="Gợi ý trả lời">
+- Truy vấn được đọc theo FROM, WHERE, SELECT, ORDER BY.
+- Alias được tạo ở SELECT, sau khi WHERE đã chạy và trước khi ORDER BY chạy.
+- Trong WHERE, hãy lặp lại biểu thức.
+</InterviewQ>
+
+<InterviewQ q="Một báo cáo dùng NOT IN (SELECT ...) bỗng không trả về dòng nào. Nguyên nhân có khả năng nhất và cách sửa?" label="Gợi ý trả lời">
+- Danh sách giờ chứa một NULL, nên x NOT IN (..., NULL) là chưa biết với mọi dòng và WHERE bỏ hết.
+- Lọc NULL khỏi danh sách (WHERE col IS NOT NULL trong ngoặc), hoặc ưu tiên NOT EXISTS.
+- Tốt hơn nữa là khai báo cột NOT NULL khi sự vắng mặt không phải trạng thái có thật.
+</InterviewQ>
+
+<InterviewQ q="Làm sao bảo vệ dữ liệu production khỏi UPDATE hay DELETE thiếu WHERE?" label="Gợi ý trả lời">
+- Chạy trước chính WHERE đó như một SELECT và đọc các dòng.
+- Chạy lệnh ghi trong khối BEGIN và so số dòng được báo với số mong đợi trước khi commit; ROLLBACK nếu lệch.
+- Giữ bản sao lưu, và tránh cấp cho tài khoản thường quyền chạy lệnh ghi không lọc.
+</InterviewQ>
+
+</Vi>
