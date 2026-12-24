@@ -61,12 +61,12 @@ test('mainLine skips helper turns; countLevels counts only the given turns', () 
 test('saved state survives a round trip and drops damaged or stale entries', () => {
   const m = new Map<string, string>();
   const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
-  const state = { picks: { t1: 'good' as const }, shown: ['t1'], text: { t1: 'hello' }, spent: { t1: 90 } };
+  const state = { picks: { t1: 'good' as const }, shown: ['t1'], spent: { t1: 90 } };
   assert.equal(save(store, 'k', state), true);
   assert.deepEqual(loadSaved(store, 'k', ['t1']), state);
-  const none = { picks: {}, shown: [], text: {}, spent: {} };
+  const none = { picks: {}, shown: [], spent: {} };
   assert.deepEqual(loadSaved(store, 'k', ['other']), none);
-  for (const bad of ['{oops', '[]', '3', '{"picks":{"t1":"great"},"shown":7,"text":{"t1":5},"spent":{"t1":-3}}']) {
+  for (const bad of ['{oops', '[]', '3', '{"picks":{"t1":"great"},"shown":7,"spent":{"t1":-3}}']) {
     m.set('k', bad);
     assert.deepEqual(loadSaved(store, 'k', ['t1']), none);
   }
@@ -74,9 +74,9 @@ test('saved state survives a round trip and drops damaged or stale entries', () 
   assert.equal(save({ ...store, setItem: () => { throw new Error('full'); } }, 'k', state), false);
 });
 
-test('state saved before the clock existed still loads', () => {
-  const store = { getItem: () => '{"picks":{"t1":"good"},"shown":["t1"],"text":{}}', setItem: () => {}, removeItem: () => {} };
-  assert.deepEqual(loadSaved(store, 'k', ['t1']), { picks: { t1: 'good' }, shown: ['t1'], text: {}, spent: {} });
+test('state saved by an older player still loads', () => {
+  const store = { getItem: () => '{"picks":{"t1":"good"},"shown":["t1"],"text":{"t1":"typed"}}', setItem: () => {}, removeItem: () => {} };
+  assert.deepEqual(loadSaved(store, 'k', ['t1']), { picks: { t1: 'good' }, shown: ['t1'], spent: {} });
 });
 
 test('a timed round needs minutes on every topic; a tip needs both languages', () => {

@@ -35,8 +35,6 @@ export interface Turn {
   topic: string;
   /** the interviewer's words */
   ask: Block;
-  /** `code` gives a taller monospace box; default `text` */
-  input?: 'text' | 'code';
   hint?: L10n;
   sample: Block;
   /** how to answer this kind of question in an interview: technique, not facts; shown under the sample */
