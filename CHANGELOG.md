@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)
+
+- **Đã làm:** đo chữ đè/tràn cho toàn bộ 70 hình bài (EN/VI, rộng 1000 và 360px) và 42 sơ đồ quiz (EN/VI), xem bằng mắt bản tối/VI. Sửa: nhãn "có trong memo" đè nhau (`Dsa07Memo`), ô "2" dính hàng trên (`Dsa03Insert`), dòng lỗi lệch hàng (`Dsa05Brackets`), chữ và số kiểu Anh trong bản VI (`Dsa04Load`, `Dsa13Dfs`, `Dsa14Sheet`, bài `dsa-tries` kèm chú thích chưa dịch). Quiz bài đệ quy bộ 03: "báo cáo viên" (dịch sai *direct reports*) thành "cấp dưới".
+- **Cổng:** 800 test pass; build sạch; ladder và codecheck đạt 14/14; check:quiz-mix đạt hai bài có sửa.
+- **Ai quyết:** Khang bảo làm tiếp DSA. AI: giữ bảng tóm tắt trong bài 14 (spec 2026-12-18 đã đặt nó ở bài cuối), không tách trang.
+- **Chưa chốt:** Khang chưa đọc bài 6–14. Ở 360px hình cuộn ngang trong khung (thiết kế sẵn có), không làm tràn trang.
+
 ## 2026-12-21 — DSA bài 6–14: hoàn tất series (nhánh `feat/dsa-posts-6-14`)
 
 - **Đã làm:** viết nốt 9 bài còn lại (đệ quy, quy hoạch động, quicksort/quickselect, linked list, BST, heap, trie, đồ thị, space complexity + tối ưu), mỗi bài có quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ), demo Python và test trong `demo-dsa/`. Bài 14 có thêm bảng tóm tắt cả series (Big O của bài 1–13 + "cấu trúc nào cho việc nào"). Bài 10–14 do 5 agent Sonnet làm song song (bài 13 nối tiếp phần dở của lần trước); lead tự xem hình và sửa 3 chỗ chữ đè (nhãn heap, chỉ số trong hình heap-list, giá `$40` trong hình Dijkstra).
