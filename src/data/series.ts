@@ -2597,6 +2597,12 @@ const DB = {
   tx: 'db-transactions',
   concurrency: 'db-concurrency',
   recovery: 'db-recovery',
+  sqlProblems: 'db-interview-sql-problems',
+  schemaDesign: 'db-interview-schema-design',
+  incidents: 'db-interview-incidents',
+  reviewSql: 'db-interview-review-sql-design',
+  reviewEngine: 'db-interview-review-engine',
+  mock: 'db-mock-interview',
 };
 
 const db: Series = {
@@ -2605,7 +2611,7 @@ const db: Series = {
     en: 'Relational databases, from the query down to the disk',
     vi: 'Cơ sở dữ liệu quan hệ, từ câu truy vấn xuống tận đĩa',
   },
-  kicker: { en: 'A 14-part series', vi: 'Series 14 bài' },
+  kicker: { en: 'A 20-part series', vi: 'Series 20 bài' },
   tagline: {
     en: 'Use a database well, then open it up: what happens to a query, a write and a crash on a single machine.',
     vi: 'Dùng database cho tốt, rồi mở nó ra: chuyện gì xảy ra với một câu truy vấn, một lần ghi và một lần sập máy, trên một máy duy nhất.',
@@ -2667,6 +2673,14 @@ const db: Series = {
       blurb: {
         en: 'Storage pages, indexes, query processing and optimization, transactions, concurrency and recovery.',
         vi: 'Trang lưu trữ, index, xử lý và tối ưu truy vấn, transaction, đồng thời và khôi phục.',
+      },
+    },
+    {
+      id: 'interview',
+      label: { en: 'Interview practice', vi: 'Luyện phỏng vấn' },
+      blurb: {
+        en: 'Write SQL, design tables and debug incidents under interview conditions, then review the whole series and sit a mock round.',
+        vi: 'Viết SQL, thiết kế bảng và xử lý sự cố như trong buổi phỏng vấn, rồi ôn lại cả series và thử sức với một vòng hoàn chỉnh.',
       },
     },
   ],
@@ -2805,11 +2819,71 @@ const db: Series = {
       slug: DB.recovery,
       topic: { en: 'Recovery', vi: 'Khôi phục' },
       hook: {
-        en: 'Survive a crash: the write-ahead log, checkpoints and redo/undo, plus the series recap.',
-        vi: 'Sống sót qua sập máy: write-ahead log, checkpoint và redo/undo, kèm tổng kết series.',
+        en: 'Survive a crash: the write-ahead log, checkpoints and redo/undo.',
+        vi: 'Sống sót qua sập máy: write-ahead log, checkpoint và redo/undo.',
       },
       act: 'engine',
       builds: [DB.concurrency, DB.storage],
+    },
+    {
+      slug: DB.sqlProblems,
+      topic: { en: 'SQL problems', vi: 'Viết SQL tại chỗ' },
+      hook: {
+        en: 'Ten problems interviewers like to ask, from duplicates to consecutive days, and how to think before you type.',
+        vi: 'Mười đề hay gặp, từ tìm dòng trùng đến chuỗi ngày liên tiếp, và cách nghĩ trước khi gõ.',
+      },
+      act: 'interview',
+      builds: [DB.joins, DB.sql],
+    },
+    {
+      slug: DB.schemaDesign,
+      topic: { en: 'Schema design', vi: 'Thiết kế schema' },
+      hook: {
+        en: 'From a one-line prompt to tables, keys and indexes: ticket booking, a wallet and online orders.',
+        vi: 'Từ một câu đề bài đến bảng, khóa và index: đặt vé, ví tiền và đơn hàng online.',
+      },
+      act: 'interview',
+      builds: [DB.er, DB.normal, DB.indexes],
+    },
+    {
+      slug: DB.incidents,
+      topic: { en: 'Incidents', vi: 'Xử lý sự cố' },
+      hook: {
+        en: 'A slow query, lost money, a deadlock, deleted rows: what to check first and how to explain it.',
+        vi: 'Truy vấn chậm, mất tiền, deadlock, xóa nhầm dữ liệu: kiểm tra gì trước và giải thích thế nào.',
+      },
+      act: 'interview',
+      builds: [DB.optimization, DB.concurrency, DB.recovery],
+    },
+    {
+      slug: DB.reviewSql,
+      topic: { en: 'Review: SQL & design', vi: 'Tổng hợp: SQL & thiết kế' },
+      hook: {
+        en: 'Posts 1 to 7 as chains of follow-up questions, the way an interviewer digs.',
+        vi: 'Ôn bài 1 đến 7 qua những chuỗi câu hỏi nối tiếp, đúng kiểu người phỏng vấn hỏi xoáy.',
+      },
+      act: 'interview',
+      builds: [DB.normal, DB.code],
+    },
+    {
+      slug: DB.reviewEngine,
+      topic: { en: 'Review: the engine', vi: 'Tổng hợp: bên trong database' },
+      hook: {
+        en: 'Posts 8 to 14 as chains: from an index to a plan, from a lock to the log.',
+        vi: 'Ôn bài 8 đến 14 theo chuỗi: từ index đến plan, từ lock đến log.',
+      },
+      act: 'interview',
+      builds: [DB.recovery, DB.optimization],
+    },
+    {
+      slug: DB.mock,
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
+      hook: {
+        en: 'A full 45-minute round, with weak, passing and strong answers side by side.',
+        vi: 'Một vòng 45 phút trọn vẹn, có câu trả lời yếu, đạt và tốt để bạn so sánh.',
+      },
+      act: 'interview',
+      builds: [DB.reviewSql, DB.reviewEngine],
     },
   ],
   paths: [

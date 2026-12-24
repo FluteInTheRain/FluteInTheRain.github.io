@@ -28,11 +28,13 @@ test('unknown slug throws', () => {
   assert.throws(() => ladderHits('db-nope', ''), /unknown db post: db-nope/);
 });
 
-test('LADDER has the 14 slugs in spec order', () => {
+test('LADDER has the 20 slugs in spec order', () => {
   assert.deepEqual(LADDER.map((p) => p.slug), [
     'db-relational-model', 'db-sql-basics', 'db-joins-aggregates', 'db-constraints-views', 'db-sql-from-code',
     'db-er-design', 'db-normalization', 'db-storage-pages', 'db-indexes', 'db-query-processing',
     'db-query-optimization', 'db-transactions', 'db-concurrency', 'db-recovery',
+    'db-interview-sql-problems', 'db-interview-schema-design', 'db-interview-incidents',
+    'db-interview-review-sql-design', 'db-interview-review-engine', 'db-mock-interview',
   ]);
 });
 

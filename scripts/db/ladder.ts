@@ -1,5 +1,5 @@
 // Ladder check for the Database series (db-*): no post may lean on a concept a later post teaches.
-// LADDER lists the 14 posts in reading order with the terms each one owns (spec: docs/superpowers/specs/2026-12-21-db-series-design.md).
+// LADDER lists the 20 posts in reading order with the terms each one owns (spec: docs/superpowers/specs/2026-12-21-db-series-design.md).
 // ladderHits counts, in the prose of a post
 // (inside <En>/<Vi>, fenced code and <TerminalOutput> removed, inline code kept), every term owned by a later post.
 // One plain gloss per half is allowed, so the CLI fails only when a later term is used more than once in a half.
@@ -26,6 +26,13 @@ export const LADDER: LadderPost[] = [
   { slug: 'db-transactions', terms: t('transactions?', 'ACID', 'isolation levels?', 'serializab\\w*', 'dirty reads?', 'phantoms?', 'lost updates?') },
   { slug: 'db-concurrency', terms: t('two-phase locking', '2PL', 'deadlocks?', 'MVCC', 'snapshot isolation', 'write skew', 'FOR UPDATE') },
   { slug: 'db-recovery', terms: t('WAL', 'write-ahead log(?:ging)?', 'checkpoints?', 'fsync', 'point-in-time recovery') },
+  // Interview posts (docs/superpowers/specs/2026-12-24-db-interview-posts-design.md) own no terms: they may use all of the above.
+  { slug: 'db-interview-sql-problems', terms: [] },
+  { slug: 'db-interview-schema-design', terms: [] },
+  { slug: 'db-interview-incidents', terms: [] },
+  { slug: 'db-interview-review-sql-design', terms: [] },
+  { slug: 'db-interview-review-engine', terms: [] },
+  { slug: 'db-mock-interview', terms: [] },
 ];
 
 const body = (mdx: string): string => mdx.replace(/^---[\s\S]*?\n---\n/, '').replace(/^import .*$/gm, '');
