@@ -117,7 +117,7 @@ Ledger rule: a post may use a term only if its own row or an earlier row teaches
 ## Tooling (same pattern as other ladder series)
 
 - `scripts/db/ladder.ts` (ledger above, EN/VI parity), `scripts/db/codecheck.ts`, tests next to them.
-- Category `system-design`, series entry `db` in `src/data/series.ts`, `draft: true` until Khang publishes.
+- Category `database` (was `system-design` until publishing, 2026-12-24), series entry `db` in `src/data/series.ts`, `draft: true` until Khang publishes.
 
 ## Rollout
 

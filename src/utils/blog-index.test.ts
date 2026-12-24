@@ -92,6 +92,11 @@ test('two posts', () => {
 test('shortTitle', () => {
   assert.equal(shortTitle('Replication: what users see'), 'Replication');
   assert.equal(shortTitle('No colon'), 'No colon');
+  // "Interview round:" is the same on many posts, so the part after it is kept
+  assert.equal(shortTitle('Interview round: why is the balance wrong?'), 'Why is the balance wrong?');
+  assert.equal(shortTitle('Interview round 1: arrays and hash tables'), 'Arrays and hash tables');
+  assert.equal(shortTitle('Phỏng vấn thử: vì sao số dư bị sai?'), 'Vì sao số dư bị sai?');
+  assert.equal(shortTitle('Phỏng vấn thử trọn buổi: đề chung'), 'Đề chung');
 });
 
 test('normalizeSearch', () => {
