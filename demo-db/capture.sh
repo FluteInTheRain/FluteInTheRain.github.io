@@ -22,6 +22,10 @@ psql_on() {
 psql_on demo -c "DROP DATABASE IF EXISTS $DB WITH (FORCE);" 2>&1 | grep -v "does not exist, skipping" >&2 || true
 psql_on demo -c "CREATE DATABASE $DB;" >/dev/null
 psql_on "$DB" < "$DIR/schema.sql" >/dev/null
+# posts 8-11 start their file with "-- needs: bulk" to get the 1M-order data set
+if head -n 1 "$FILE" | grep -q '^-- needs: bulk'; then
+  psql_on "$DB" < "$DIR/bulk.sql" >/dev/null
+fi
 
 mkdir -p "$DIR/out"
 # stderr is merged inside the container so errors stay in order with query output

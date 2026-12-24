@@ -1,0 +1,964 @@
+---
+title: "Transactions: all or nothing, and what two sessions can do to each other"
+title_vi: "Transaction: tất cả hoặc không gì, và hai session có thể làm gì với nhau"
+description: "Why a transfer between two accounts must happen all or not at all, what ACID promises, and how isolation levels stop dirty reads and lost updates, with real PostgreSQL output."
+description_vi: "Vì sao chuyển tiền giữa hai account phải xảy ra trọn vẹn hoặc không gì cả, ACID hứa điều gì, và isolation level chặn dirty read, lost update ra sao, kèm output PostgreSQL thật."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "transactions", "acid", "isolation", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Withdrawal vulnerabilities enabled bitcoin theft from Flexcoin and Poloniex (PCWorld, 5 Mar 2014)", author: "Lucian Constantin", url: "https://www.pcworld.com/article/444202/withdrawal-vulnerabilities-enabled-bitcoin-theft-from-flexcoin-and-poloniex.html" }
+  - { title: "PostgreSQL 17 documentation: Transactions (tutorial)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/tutorial-transactions.html" }
+  - { title: "PostgreSQL 17 documentation: Transaction isolation", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/transaction-iso.html" }
+  - { title: "PostgreSQL 17 documentation: SET TRANSACTION", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/sql-set-transaction.html" }
+  - { title: "PostgreSQL 17 documentation: PostgreSQL error codes", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/errcodes-appendix.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db12Acid from '../../components/mdx/Db12Acid.astro';
+import Db12Dirty from '../../components/mdx/Db12Dirty.astro';
+import Db12Life from '../../components/mdx/Db12Life.astro';
+import Db12Lost from '../../components/mdx/Db12Lost.astro';
+import Db12NonRep from '../../components/mdx/Db12NonRep.astro';
+import Db12Phantom from '../../components/mdx/Db12Phantom.astro';
+import Db12Race from '../../components/mdx/Db12Race.astro';
+import Db12Retry from '../../components/mdx/Db12Retry.astro';
+import Db12Serial from '../../components/mdx/Db12Serial.astro';
+import Db12Skew from '../../components/mdx/Db12Skew.astro';
+import Db12Transfer from '../../components/mdx/Db12Transfer.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Moving 2,000 from one brokerage account to another takes two updates, and nothing so far makes the pair a single step. This post opens the last part of the engine map, the transaction manager: what a transaction is, what ACID promises, and the wrong results two sessions can cause when their steps interleave. Every demo below is two real `psql` sessions, A and B, on the brokerage schema.
+
+| Idea | The problem it removes |
+|---|---|
+| **Transaction** | A multi-step change stopping halfway. |
+| **ACID** | Not knowing what the database promises when things go wrong. |
+| **Schedule, serializability** | Not knowing what "correct" means when sessions overlap. |
+| **Anomalies** | Specific wrong results: a changing read, a missing row, a lost write. |
+| **Isolation level** | Choosing how much protection to pay for. |
+
+<Db01Engine highlight="tx" />
+
+<Db12Transfer />
+
+## 1. Why transactions exist
+
+In March 2014 Flexcoin, a Canadian bitcoin "bank", shut down after an attacker took 896 bitcoins, about $600,000, from its hot wallet, the part of its holdings kept online. According to Flexcoin's own statement, the attacker opened an account, deposited coins, and then sent thousands of simultaneous requests to move coins between accounts, so the sending account was overdrawn before the balances updated. The attacker repeated this across several accounts and then withdrew the coins. Flexcoin called it a flaw in its transfer code and has not published the code, so which database step was missing is not known. The failure itself is easy to describe.
+
+A transfer is two updates: take from one account, add to the other. Two things can go wrong. The program can stop between them, because of a crash, a network drop or an error, and the money is gone. Or a second request can arrive between the check ("is there enough money?") and the write, and then both requests pass the check on the same balance.
+
+<Db12Race />
+
+The database cannot guess that two statements belong together, so the program has to say so. A **transaction** is a group of SQL statements that the database treats as one step: all of its changes happen or none do, and other sessions do not see it half done. The transaction manager, the part beside the executor, tracks which changes belong to which transaction, so it can undo them or keep them together. Even a lone statement is a transaction in PostgreSQL: it commits by itself when it finishes.
+
+Grouping has a price: the database must track the changes until the group ends so it can drop them, and it must keep other sessions from seeing or clobbering the half-done work. Use a transaction whenever one business step touches more than one row, or reads a value and then writes back something computed from it. A single self-contained statement already has what it needs.
+
+> **Say it in an interview:** A transaction makes several statements one all-or-nothing step that other sessions cannot see half done; I use one whenever a business step touches more than one row or reads before it writes.
+
+## 2. BEGIN, COMMIT and ROLLBACK
+
+Outside a transaction block, every statement commits as soon as it finishes. To group several, the program sends `BEGIN`. The changes that follow are visible only to that session. `COMMIT` keeps all of them and makes them visible to everyone. `ROLLBACK`, or an error, throws all of them away.
+
+<Db12Life />
+
+Here is a debit followed by a rollback. Session A sees its own change (48,000) before the rollback, and the old balance (50,000) after it.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Account 101 is debited inside a transaction, then the transaction is rolled back. The debit disappears.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 2000 WHERE id = 101;
+A> SELECT id, cash_balance FROM account WHERE id = 101;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     48000.00
+A| (1 row)
+A| 
+A> ROLLBACK;
+A> SELECT id, cash_balance FROM account WHERE id = 101;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     50000.00
+A| (1 row)
+A| 
+```
+</TerminalOutput>
+
+An error does the same job without being asked. This transfer adds 6,000 to account 101 first and then takes 6,000 from account 104, which only holds 5,000, so the table's balance rule refuses it. The whole transaction is now aborted: every later command is ignored until `ROLLBACK`, and the credit to account 101 is undone along with everything else.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="The second update breaks the balance rule. After ROLLBACK, account 101 is back at 50,000: the credit that had already run is undone too.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance + 6000 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance - 6000 WHERE id = 104;
+A| ERROR:  new row for relation "account" violates check constraint "account_cash_balance_check"
+A| DETAIL:  Failing row contains (104, 4, -1000.00).
+A> SELECT id, cash_balance FROM account WHERE id = 101;
+A| ERROR:  current transaction is aborted, commands ignored until end of transaction block
+A> ROLLBACK;
+A> SELECT id, cash_balance FROM account WHERE id IN (101, 104) ORDER BY id;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     50000.00
+A|  104 |      5000.00
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+A transfer that works is the same pair of statements followed by `COMMIT`. The new balances are then visible to every session.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="A committed transfer of 2,000 from account 101 to account 106.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 2000 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance + 2000 WHERE id = 106;
+A> COMMIT;
+A> SELECT id, cash_balance FROM account WHERE id IN (101, 106) ORDER BY id;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     48000.00
+A|  106 |      9500.00
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+Keep transactions short. A transaction that has begun and is waiting, for example for a user to click, is listed by `pg_stat_activity` with the state `idle in transaction`, and it keeps its changes hidden from everyone else and holds back whoever needs the same rows (post 13). Start the transaction right before the statements that need it and commit right after.
+
+> **Say it in an interview:** BEGIN opens a transaction, COMMIT keeps every change in it, and ROLLBACK or any error undoes every change in it; I keep the block short.
+
+## 3. ACID: what a transaction promises
+
+The four letters say what the database promises about a transaction. Each is a plain idea, and a different part of the engine provides it.
+
+<Db12Acid />
+
+The first letter, **atomicity**, means all or nothing. The debit and credit above either both stay or both vanish, even though the error came after the credit had already run. The transaction manager treats everything an aborted transaction wrote as if it never happened.
+
+The second, **consistency**, means the rules you declared hold before and after the transaction. The balance rule (`cash_balance >= 0`), keys and foreign keys are checked while the executor writes, and a transaction that would break one fails, as the second demo showed. The database cannot protect a rule it was never told, such as "a customer may not sell shares they do not own": that rule stays in the application, or in a declared constraint.
+
+The third, **isolation**, means transactions that run at the same time behave as if they ran one at a time. Sections 4 to 7 spell out how well, and how to choose.
+
+The last, **durability**, means that once `COMMIT` has returned, the change survives a crash. The log that provides it is the subject of post 14.
+
+All four cost something: bookkeeping to roll back, checks on every write, and a commit that must reach disk before it returns. That is why a thousand tiny transactions are slower than one transaction with a thousand statements. The price is almost always worth it for money, orders and anything else that must stay right.
+
+> **Say it in an interview:** ACID: atomicity is all or nothing, consistency is that declared rules still hold, isolation is that concurrent transactions look serial, durability is that a commit survives a crash.
+
+## 4. Schedules and serializability
+
+Running transactions strictly one after another would be correct and slow, so the database lets their steps interleave. The actual order of the steps of several transactions is a **schedule**. In a **serial** schedule one transaction finishes before the next begins. A schedule is **serializable** when its result equals the result of some serial schedule. It does not matter which serial order, only that one exists.
+
+Take an audit that adds up accounts 101 and 106 while a transfer moves 1,000 between them. Session A is the transfer. Session B reads 101, then 106, in separate statements.
+
+<Db12Skew />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B reads account 101 (48,000). A moves 1,000 from 101 to 106 and commits. B reads account 106 (10,500) and gets 58,500. The real total, read afterwards by A, is 57,500.">
+```text
+B> BEGIN;
+B> SELECT cash_balance FROM account WHERE id = 101;
+B|  cash_balance 
+B| --------------
+B|      48000.00
+B| (1 row)
+B| 
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 1000 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance + 1000 WHERE id = 106;
+A> COMMIT;
+B> SELECT cash_balance FROM account WHERE id = 106;
+B|  cash_balance 
+B| --------------
+B|      10500.00
+B| (1 row)
+B| 
+B> COMMIT;
+A> SELECT sum(cash_balance) AS total FROM account WHERE id IN (101, 106);
+A|   total   
+A| ----------
+A|  57500.00
+A| (1 row)
+A| 
+```
+</TerminalOutput>
+
+<Db12Serial />
+
+Both serial orders give 57,500. The interleaved schedule gives 58,500, which no serial order can produce, so it is not serializable: the audit saw the old 101 and the new 106, and 1,000 appeared from nowhere. The anomalies in the next two sections are the individual ways a schedule can fail like this.
+
+The database has two ways to make interleaving safe: restrict which steps may interleave, or show each transaction a consistent view of the data. Post 13 explains how PostgreSQL does it. What matters here is the price: the stricter the guarantee, the more often a transaction has to wait or fail, so databases let you choose the level (section 7).
+
+> **Say it in an interview:** A schedule is the interleaving of steps from several transactions; it is serializable if its result equals some serial order, which is the definition of correct concurrent execution.
+
+## 5. Reading anomalies: dirty, non-repeatable and phantom
+
+An **anomaly** is a specific wrong result that an interleaving can produce. Three of them are about reading.
+
+A **dirty read** returns data that another transaction wrote but has not committed. If that transaction then rolls back, the reader acted on data that never existed. SQL has a level, `READ UNCOMMITTED`, that allows it. PostgreSQL accepts the name but treats it as `READ COMMITTED`, so a dirty read cannot happen at any level. Here B asks for the weakest level, and A's uncommitted debit stays invisible.
+
+<Db12Dirty />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="A debits account 103 and has not committed. B, at READ UNCOMMITTED, still sees 80,000. A rolls back.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 1000 WHERE id = 103;
+B> BEGIN ISOLATION LEVEL READ UNCOMMITTED;
+B> SELECT id, cash_balance FROM account WHERE id = 103;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  103 |     80000.00
+B| (1 row)
+B| 
+A> ROLLBACK;
+B> COMMIT;
+```
+</TerminalOutput>
+
+A **non-repeatable read** is reading the same row twice in one transaction and getting two values, because another transaction committed a change in between. This is what happens at the default level, `READ COMMITTED`, where each statement sees the data committed when that statement began.
+
+<Db12NonRep />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B reads account 102 twice in one transaction. A commits a deposit between the reads: 12,000 becomes 12,500.">
+```text
+B> BEGIN;
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12000.00
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = cash_balance + 500 WHERE id = 102;
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12500.00
+B| (1 row)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+A **phantom** is the same thing for a set of rows: running the same query twice returns a different set, because another transaction inserted (or deleted) a row that matches.
+
+<Db12Phantom />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B lists the orders of account 106 twice. A inserts order 90 in between, so the second list has 5 rows instead of 4.">
+```text
+B> BEGIN;
+B> SELECT id, symbol FROM orders WHERE account_id = 106 ORDER BY id;
+B|  id | symbol 
+B| ----+--------
+B|  12 | VNM
+B|  18 | FPT
+B|  24 | SHB
+B|  30 | HPG
+B| (4 rows)
+B| 
+A> INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at) VALUES (90, 106, 'FPT', 'buy', 10, 121.00, 'open', '2026-03-09 09:00:00');
+B> SELECT id, symbol FROM orders WHERE account_id = 106 ORDER BY id;
+B|  id | symbol 
+B| ----+--------
+B|  12 | VNM
+B|  18 | FPT
+B|  24 | SHB
+B|  30 | HPG
+B|  90 | FPT
+B| (5 rows)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+Both are fixed by `REPEATABLE READ`, where the transaction keeps seeing the data as it was when it started. The database keeps the old version visible to B until B's transaction ends, so A's committed change and A's new row do not appear. PostgreSQL's `REPEATABLE READ` stops phantoms too, which the SQL standard does not require at this level.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="At REPEATABLE READ, B keeps seeing 12,500 and 5 orders after A commits a deposit and a new order.">
+```text
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12500.00
+B| (1 row)
+B| 
+B> SELECT count(*) AS orders_of_106 FROM orders WHERE account_id = 106;
+B|  orders_of_106 
+B| ---------------
+B|              5
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = cash_balance + 500 WHERE id = 102;
+A> INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at) VALUES (91, 106, 'VNM', 'buy', 10, 67.00, 'open', '2026-03-09 09:05:00');
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12500.00
+B| (1 row)
+B| 
+B> SELECT count(*) AS orders_of_106 FROM orders WHERE account_id = 106;
+B|  orders_of_106 
+B| ---------------
+B|              5
+B| (1 row)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+The price is staleness. A transaction that must act on the latest balance should not hold an old view for long. A report that needs one consistent picture wants exactly this.
+
+> **Say it in an interview:** A dirty read sees uncommitted data, a non-repeatable read sees a committed change to a row it already read, and a phantom sees a new row matching its condition; PostgreSQL never allows the first, and REPEATABLE READ stops the other two.
+
+## 6. Lost update
+
+Many programs update a balance in three steps: read it, compute the new value, write it back. Two sessions doing this at once can overwrite each other with no error at all. A deposits 1,000 and B withdraws 500, and both start from 20,000.
+
+<Db12Lost />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Both sessions read 20,000. A writes 21,000. B writes 19,500, computed from the old value. The final balance is 19,500.">
+```text
+A> BEGIN;
+B> BEGIN;
+A> SELECT cash_balance FROM account WHERE id = 105;
+A|  cash_balance 
+A| --------------
+A|      20000.00
+A| (1 row)
+A| 
+B> SELECT cash_balance FROM account WHERE id = 105;
+B|  cash_balance 
+B| --------------
+B|      20000.00
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = 21000 WHERE id = 105;
+A> COMMIT;
+B> UPDATE account SET cash_balance = 19500 WHERE id = 105;
+B> COMMIT;
+A> SELECT id, cash_balance FROM account WHERE id = 105;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  105 |     19500.00
+A| (1 row)
+A| 
+```
+</TerminalOutput>
+
+Each session was correct on its own. B's write silently replaced A's, so the 1,000 deposit is gone and the balance should have been 20,500. This anomaly is a **lost update**, and it is the dangerous kind, because nothing fails and the data still satisfies every constraint.
+
+There are two fixes. The first is to let the database do the arithmetic in one statement, `SET cash_balance = cash_balance + 1000`, as the transfers above did, so it is applied to the row's current value and not to a number the program read earlier. The second is `REPEATABLE READ`: when B tries to change a row that another transaction changed and committed after B's transaction began, the database refuses.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Both sessions read 19,500 at REPEATABLE READ. A commits 20,500. B's write fails with a serialization error. B rolls back and starts again.">
+```text
+A> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+…
+A> UPDATE account SET cash_balance = 20500 WHERE id = 105;
+A> COMMIT;
+B> UPDATE account SET cash_balance = 19000 WHERE id = 105;
+B| ERROR:  could not serialize access due to concurrent update
+B> ROLLBACK;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT cash_balance FROM account WHERE id = 105;
+B|  cash_balance 
+B| --------------
+B|      20500.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = 20000 WHERE id = 105;
+B> COMMIT;
+```
+</TerminalOutput>
+
+The first fix is cheaper whenever the new value is a formula of the old one. The second helps when the program has to read the row, decide something, and write back, but it turns a silent wrong result into an error that the program must handle (next section).
+
+> **Say it in an interview:** A lost update is two read-modify-write cycles where the second write replaces the first; I avoid it with a relative UPDATE or by running at REPEATABLE READ and retrying on the error.
+
+## 7. Isolation levels and retrying
+
+PostgreSQL lets each transaction choose its **isolation level**, how much of the interleaving it is protected from. The default is `READ COMMITTED`, as the first line of the demo shows. A transaction asks for another with `BEGIN ISOLATION LEVEL REPEATABLE READ`.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="The default isolation level of this PostgreSQL 17 server.">
+```text
+A> SHOW default_transaction_isolation;
+A|  default_transaction_isolation 
+A| -------------------------------
+A|  read committed
+A| (1 row)
+```
+</TerminalOutput>
+
+| Level | Dirty read | Non-repeatable read | Phantom | Lost update (read, then write) |
+|---|---|---|---|---|
+| `READ UNCOMMITTED` | Not possible in PostgreSQL | Possible | Possible | Possible |
+| `READ COMMITTED` (default) | Not possible | Possible | Possible | Possible |
+| `REPEATABLE READ` | Not possible | Not possible | Not possible in PostgreSQL | Refused with an error |
+| `SERIALIZABLE` | Not possible | Not possible | Not possible | Refused with an error |
+
+`SERIALIZABLE` also blocks the subtler anomalies that `REPEATABLE READ` still allows, which post 13 shows.
+
+The stricter levels do not wait their way out of a conflict: they refuse. The error is `could not serialize access due to concurrent update`, SQLSTATE `40001`, called a serialization failure. It does not mean the transaction was wrong. It means the database cannot run it safely against what committed meanwhile, so the application must roll back and run the whole transaction again from `BEGIN`, re-reading its data, as the retry below does.
+
+<Db12Retry />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B's retry reads the new balance, 20,500, and writes 20,000. Both changes are kept.">
+```text
+A> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+…
+A> UPDATE account SET cash_balance = 20500 WHERE id = 105;
+A> COMMIT;
+B> UPDATE account SET cash_balance = 19000 WHERE id = 105;
+B| ERROR:  could not serialize access due to concurrent update
+B> ROLLBACK;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT cash_balance FROM account WHERE id = 105;
+B|  cash_balance 
+B| --------------
+B|      20500.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = 20000 WHERE id = 105;
+B> COMMIT;
+A> SELECT id, cash_balance FROM account WHERE id = 105;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  105 |     20000.00
+A| (1 row)
+```
+</TerminalOutput>
+
+So the choice is a trade. `READ COMMITTED` never fails this way, but the program has to tolerate the anomalies above. `REPEATABLE READ` and `SERIALIZABLE` remove more anomalies and pay with failed transactions that must be retried, so the program needs a retry loop and a limit on its attempts. Use `READ COMMITTED` for short statements that need no shared view, `REPEATABLE READ` for reports that need one consistent picture, and `SERIALIZABLE` when a rule spans several rows and you would rather retry than reason about every interleaving.
+
+> **Say it in an interview:** PostgreSQL defaults to READ COMMITTED; REPEATABLE READ and SERIALIZABLE stop more anomalies by raising a serialization failure (SQLSTATE 40001), and the application must retry the whole transaction.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Transaction** | Statements the database runs as one all-or-nothing step. |
+| **COMMIT, ROLLBACK** | Keep all changes; undo all changes. |
+| **Atomicity** | All or nothing. |
+| **Consistency** | Declared rules hold before and after. |
+| **Isolation** | Concurrent transactions look as if run one at a time. |
+| **Durability** | A commit survives a crash (post 14). |
+| **Schedule** | The actual order of steps of several transactions. |
+| **Serializable** | The result equals some serial order. |
+| **Dirty read** | Reading uncommitted data. |
+| **Non-repeatable read** | The same row read twice gives two values. |
+| **Phantom** | The same query returns a different set of rows. |
+| **Lost update** | Two read-modify-write cycles; the second write replaces the first. |
+| **Isolation level** | How much interleaving a transaction is protected from. |
+
+1. Put every multi-row business step in one transaction, and keep it short.
+2. A relative `UPDATE` (`SET x = x + 1000`) avoids a lost update with no extra level.
+3. PostgreSQL defaults to `READ COMMITTED`; a dirty read never happens there.
+4. `REPEATABLE READ` gives one consistent view and refuses a lost update with an error.
+5. A serialization failure (`40001`) means retry the whole transaction, with a limit.
+
+## Asked in interviews
+
+<InterviewQ q="What is a transaction, and what do the letters of ACID mean?">
+- A group of statements the database runs as one step: all changes happen or none, and others do not see it half done.
+- Atomicity: all or nothing. Consistency: declared rules hold. Isolation: concurrent runs look serial. Durability: a commit survives a crash.
+- Consistency depends on rules you declared; the database cannot enforce a rule it was never told.
+</InterviewQ>
+
+<InterviewQ q="What are a schedule and serializability?">
+- A schedule is the actual interleaving of steps from several transactions.
+- It is serializable if its result equals the result of some serial order.
+- Example: an audit that reads two accounts around a transfer can total money that never existed.
+</InterviewQ>
+
+<InterviewQ q="Explain dirty read, non-repeatable read and phantom. Which can happen in PostgreSQL's default level?">
+- Dirty: reading uncommitted data. Non-repeatable: the same row changes between two reads. Phantom: the same query returns a different set of rows.
+- The default is READ COMMITTED: non-repeatable reads and phantoms can happen; dirty reads cannot, even at READ UNCOMMITTED.
+- REPEATABLE READ stops both of the others.
+</InterviewQ>
+
+<InterviewQ q="Two requests update the same balance and one deposit disappears. What happened and how do you prevent it?">
+- A lost update: both read the old value, and the second write replaced the first.
+- Prevent it with a relative UPDATE (balance = balance + x), or run at REPEATABLE READ and retry on the error.
+- At the default level there is no error, which is why it is dangerous.
+</InterviewQ>
+
+<InterviewQ q="What is a serialization failure and how must the application react?">
+- The database refuses a transaction it cannot run safely against what committed meanwhile (SQLSTATE 40001).
+- The application rolls back and reruns the whole transaction from BEGIN, re-reading data.
+- Use a retry limit, since the stricter levels trade anomalies for retries.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Chuyển 2.000 từ account môi giới này sang account khác cần hai lệnh update, và cho tới giờ chưa gì biến cặp đó thành một bước duy nhất. Bài này mở phần cuối của bản đồ engine, transaction manager: transaction là gì, ACID hứa điều gì, và những kết quả sai mà hai session có thể gây ra khi các bước của chúng đan xen. Mọi demo bên dưới là hai session `psql` thật, A và B, trên schema môi giới.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Transaction** | Một thay đổi nhiều bước dừng giữa chừng. |
+| **ACID** | Không biết database hứa gì khi có sự cố. |
+| **Schedule, serializability** | Không biết "đúng" nghĩa là gì khi các session chồng nhau. |
+| **Anomaly** | Các kết quả sai cụ thể: lần đọc đổi giá trị, dòng biến mất, lần ghi bị mất. |
+| **Isolation level** | Chọn mức bảo vệ nào đáng để trả giá. |
+
+<Db01Engine highlight="tx" />
+
+<Db12Transfer />
+
+## 1. Vì sao có transaction
+
+Tháng 3/2014, Flexcoin, một "ngân hàng" bitcoin ở Canada, đóng cửa sau khi kẻ tấn công lấy 896 bitcoin, khoảng 600.000 đô la, từ hot wallet của họ, phần tài sản được giữ trực tuyến. Theo chính tuyên bố của Flexcoin, kẻ tấn công mở một account, nạp coin, rồi gửi hàng nghìn request đồng thời để chuyển coin giữa các account, khiến account gửi bị rút quá số dư trước khi số dư kịp cập nhật. Kẻ đó lặp lại trên nhiều account rồi rút coin ra. Flexcoin gọi đó là một lỗi trong code chuyển tiền và không công bố code, nên không biết bước nào ở database bị thiếu. Còn bản thân kiểu lỗi thì dễ mô tả.
+
+Chuyển tiền là hai lệnh update: trừ ở account này, cộng vào account kia. Có hai chuyện có thể hỏng. Chương trình có thể dừng giữa hai lệnh, vì sập máy, rớt mạng hoặc gặp lỗi, và tiền biến mất. Hoặc một request thứ hai đến giữa bước kiểm tra ("còn đủ tiền không?") và bước ghi, rồi cả hai request đều qua kiểm tra trên cùng một số dư.
+
+<Db12Race />
+
+Database không thể đoán hai câu lệnh đi cùng nhau, nên chương trình phải nói ra. **Transaction** (giao dịch) là một nhóm câu SQL mà database coi như một bước: mọi thay đổi của nó xảy ra hoặc không thay đổi nào xảy ra, và các session khác không thấy nó làm dở. Transaction manager, phần nằm cạnh executor, theo dõi thay đổi nào thuộc transaction nào, để hoàn tác chúng hoặc giữ chúng đi cùng nhau. Ngay cả một câu lệnh đơn lẻ cũng là một transaction trong PostgreSQL: nó tự commit khi xong.
+
+Gom nhóm có giá: database phải theo dõi các thay đổi cho tới khi nhóm kết thúc để có thể bỏ chúng đi, và phải ngăn các session khác nhìn thấy hay đè lên phần việc làm dở. Hãy dùng transaction mỗi khi một bước nghiệp vụ đụng tới nhiều hơn một dòng, hoặc đọc một giá trị rồi ghi lại thứ tính từ nó. Một câu lệnh đơn lẻ tự đủ thì đã có sẵn những gì nó cần.
+
+> **Nói khi phỏng vấn:** Transaction biến nhiều câu lệnh thành một bước tất cả-hoặc-không-gì mà các session khác không thấy làm dở; tôi dùng nó mỗi khi một bước nghiệp vụ đụng tới nhiều dòng hoặc đọc trước khi ghi.
+
+## 2. BEGIN, COMMIT và ROLLBACK
+
+Ngoài một khối transaction, mỗi câu lệnh commit ngay khi chạy xong. Để gom nhiều câu, chương trình gửi `BEGIN`. Các thay đổi sau đó chỉ session đó thấy. `COMMIT` giữ tất cả và cho mọi người thấy. `ROLLBACK`, hoặc một lỗi, vứt hết.
+
+<Db12Life />
+
+Đây là một lần trừ tiền rồi rollback. Session A thấy thay đổi của chính nó (48.000) trước khi rollback, và số dư cũ (50.000) sau khi rollback.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Account 101 bị trừ tiền trong một transaction, rồi transaction bị rollback. Khoản trừ biến mất.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 2000 WHERE id = 101;
+A> SELECT id, cash_balance FROM account WHERE id = 101;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     48000.00
+A| (1 row)
+A| 
+A> ROLLBACK;
+A> SELECT id, cash_balance FROM account WHERE id = 101;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     50000.00
+A| (1 row)
+A| 
+```
+</TerminalOutput>
+
+Một lỗi cũng làm việc đó mà không cần ai yêu cầu. Lần chuyển này cộng 6.000 vào account 101 trước, rồi trừ 6.000 của account 104, vốn chỉ có 5.000, nên luật số dư của bảng từ chối. Cả transaction giờ bị hủy: mọi lệnh sau bị bỏ qua cho tới `ROLLBACK`, và khoản cộng vào account 101 bị hoàn tác cùng mọi thứ khác.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Lệnh update thứ hai phạm luật số dư. Sau ROLLBACK, account 101 về lại 50.000: khoản cộng đã chạy cũng bị hoàn tác.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance + 6000 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance - 6000 WHERE id = 104;
+A| ERROR:  new row for relation "account" violates check constraint "account_cash_balance_check"
+A| DETAIL:  Failing row contains (104, 4, -1000.00).
+A> SELECT id, cash_balance FROM account WHERE id = 101;
+A| ERROR:  current transaction is aborted, commands ignored until end of transaction block
+A> ROLLBACK;
+A> SELECT id, cash_balance FROM account WHERE id IN (101, 104) ORDER BY id;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     50000.00
+A|  104 |      5000.00
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+Một lần chuyển thành công là cùng cặp câu lệnh đó kèm `COMMIT`. Số dư mới sau đó mọi session đều thấy.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Một lần chuyển 2.000 từ account 101 sang account 106 đã commit.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 2000 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance + 2000 WHERE id = 106;
+A> COMMIT;
+A> SELECT id, cash_balance FROM account WHERE id IN (101, 106) ORDER BY id;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  101 |     48000.00
+A|  106 |      9500.00
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+Hãy giữ transaction ngắn. Một transaction đã bắt đầu rồi đứng chờ, ví dụ chờ người dùng bấm nút, được `pg_stat_activity` liệt kê với trạng thái `idle in transaction`, nó giấu thay đổi của mình khỏi mọi người và giữ chân ai cần cùng các dòng đó (bài 13). Hãy bắt đầu transaction ngay trước các câu lệnh cần nó và commit ngay sau.
+
+> **Nói khi phỏng vấn:** BEGIN mở một transaction, COMMIT giữ mọi thay đổi trong đó, còn ROLLBACK hoặc bất kỳ lỗi nào hoàn tác mọi thay đổi trong đó; tôi giữ khối này ngắn.
+
+## 3. ACID: transaction hứa điều gì
+
+Bốn chữ cái nói database hứa gì về một transaction. Mỗi chữ là một ý đơn giản, và một phần khác nhau của engine đảm nhiệm nó.
+
+<Db12Acid />
+
+Chữ đầu, **atomicity**, nghĩa là tất cả hoặc không gì. Khoản trừ và khoản cộng ở trên hoặc cùng còn hoặc cùng mất, dù lỗi xảy ra sau khi khoản cộng đã chạy. Transaction manager coi mọi thứ một transaction bị hủy đã ghi như chưa từng xảy ra.
+
+Chữ thứ hai, **consistency**, nghĩa là các luật bạn đã khai báo đúng trước và sau transaction. Luật số dư (`cash_balance >= 0`), khóa và khóa ngoại được kiểm khi executor ghi, và một transaction sắp phạm luật nào thì thất bại, như demo thứ hai cho thấy. Database không bảo vệ được một luật nó chưa từng được báo, ví dụ "khách không được bán cổ phiếu mình không có": luật đó vẫn nằm ở ứng dụng, hoặc trong một constraint đã khai báo.
+
+Chữ thứ ba, **isolation**, nghĩa là các transaction chạy cùng lúc cư xử như thể chạy lần lượt. Mục 4 đến 7 nói rõ tốt đến đâu, và chọn thế nào.
+
+Chữ cuối, **durability**, nghĩa là khi `COMMIT` đã trả về, thay đổi còn nguyên sau khi sập máy. Log đảm nhiệm việc đó là chủ đề của bài 14.
+
+Cả bốn đều tốn công: việc ghi sổ để rollback, kiểm tra ở mỗi lần ghi, và một lần commit phải xuống đĩa rồi mới trả về. Vì vậy một nghìn transaction nhỏ chậm hơn một transaction chứa một nghìn câu lệnh. Cái giá gần như luôn đáng với tiền, lệnh và mọi thứ phải luôn đúng.
+
+> **Nói khi phỏng vấn:** ACID: atomicity là tất cả hoặc không gì, consistency là các luật đã khai báo vẫn đúng, isolation là các transaction đồng thời trông như chạy lần lượt, durability là commit còn nguyên sau khi sập.
+
+## 4. Schedule và serializability
+
+Chạy các transaction hoàn toàn lần lượt thì đúng nhưng chậm, nên database cho các bước của chúng đan xen. Thứ tự thực tế của các bước thuộc nhiều transaction là một **schedule**. Trong schedule **serial**, transaction này xong rồi transaction sau mới bắt đầu. Một schedule là **serializable** khi kết quả của nó bằng kết quả của một schedule serial nào đó. Thứ tự serial nào không quan trọng, chỉ cần tồn tại một thứ tự.
+
+Lấy một phép kiểm toán cộng account 101 và 106 trong lúc một lần chuyển dời 1.000 giữa chúng. Session A là lần chuyển. Session B đọc 101, rồi 106, bằng hai câu lệnh riêng.
+
+<Db12Skew />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B đọc account 101 (48.000). A chuyển 1.000 từ 101 sang 106 rồi commit. B đọc account 106 (10.500) và được 58.500. Tổng thật, do A đọc sau đó, là 57.500.">
+```text
+B> BEGIN;
+B> SELECT cash_balance FROM account WHERE id = 101;
+B|  cash_balance 
+B| --------------
+B|      48000.00
+B| (1 row)
+B| 
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 1000 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance + 1000 WHERE id = 106;
+A> COMMIT;
+B> SELECT cash_balance FROM account WHERE id = 106;
+B|  cash_balance 
+B| --------------
+B|      10500.00
+B| (1 row)
+B| 
+B> COMMIT;
+A> SELECT sum(cash_balance) AS total FROM account WHERE id IN (101, 106);
+A|   total   
+A| ----------
+A|  57500.00
+A| (1 row)
+A| 
+```
+</TerminalOutput>
+
+<Db12Serial />
+
+Cả hai thứ tự serial cho 57.500. Schedule đan xen cho 58.500, mà không thứ tự serial nào tạo ra được, nên nó không serializable: kiểm toán thấy 101 cũ và 106 mới, và 1.000 xuất hiện từ hư không. Các anomaly ở hai mục tiếp theo là từng cách riêng mà một schedule có thể hỏng như vậy.
+
+Database có hai cách để làm cho việc đan xen an toàn: hạn chế bước nào được đan xen, hoặc cho mỗi transaction thấy một góc nhìn nhất quán của dữ liệu. Bài 13 giải thích PostgreSQL làm điều đó thế nào. Điều quan trọng ở đây là cái giá: bảo đảm càng chặt thì transaction càng hay phải chờ hoặc thất bại, nên database cho bạn chọn mức (mục 7).
+
+> **Nói khi phỏng vấn:** Schedule là cách đan xen các bước của nhiều transaction; nó serializable nếu kết quả bằng một thứ tự serial nào đó, đó là định nghĩa của việc chạy đồng thời đúng.
+
+## 5. Anomaly khi đọc: dirty, non-repeatable và phantom
+
+Một **anomaly** là một kết quả sai cụ thể mà việc đan xen có thể gây ra. Ba cái liên quan tới việc đọc.
+
+Một **dirty read** trả về dữ liệu mà transaction khác đã ghi nhưng chưa commit. Nếu transaction đó rồi rollback, người đọc đã hành động trên dữ liệu chưa từng tồn tại. SQL có một mức, `READ UNCOMMITTED`, cho phép điều đó. PostgreSQL nhận tên này nhưng coi nó như `READ COMMITTED`, nên dirty read không thể xảy ra ở mức nào. Ở đây B xin mức yếu nhất, và khoản trừ chưa commit của A vẫn không hiện ra.
+
+<Db12Dirty />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="A trừ tiền account 103 và chưa commit. B, ở READ UNCOMMITTED, vẫn thấy 80.000. A rollback.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 1000 WHERE id = 103;
+B> BEGIN ISOLATION LEVEL READ UNCOMMITTED;
+B> SELECT id, cash_balance FROM account WHERE id = 103;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  103 |     80000.00
+B| (1 row)
+B| 
+A> ROLLBACK;
+B> COMMIT;
+```
+</TerminalOutput>
+
+Một **non-repeatable read** là đọc cùng một dòng hai lần trong một transaction và được hai giá trị, vì transaction khác đã commit một thay đổi ở giữa. Đây là chuyện xảy ra ở mức mặc định, `READ COMMITTED`, nơi mỗi câu lệnh thấy dữ liệu đã commit tại lúc câu lệnh đó bắt đầu.
+
+<Db12NonRep />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B đọc account 102 hai lần trong một transaction. A commit một khoản nộp giữa hai lần đọc: 12.000 thành 12.500.">
+```text
+B> BEGIN;
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12000.00
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = cash_balance + 500 WHERE id = 102;
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12500.00
+B| (1 row)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+Một **phantom** là chuyện đó với một tập dòng: chạy cùng một truy vấn hai lần được hai tập khác nhau, vì transaction khác đã chèn (hoặc xóa) một dòng khớp điều kiện.
+
+<Db12Phantom />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="B liệt kê order của account 106 hai lần. A chèn order 90 ở giữa, nên danh sách thứ hai có 5 dòng thay vì 4.">
+```text
+B> BEGIN;
+B> SELECT id, symbol FROM orders WHERE account_id = 106 ORDER BY id;
+B|  id | symbol 
+B| ----+--------
+B|  12 | VNM
+B|  18 | FPT
+B|  24 | SHB
+B|  30 | HPG
+B| (4 rows)
+B| 
+A> INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at) VALUES (90, 106, 'FPT', 'buy', 10, 121.00, 'open', '2026-03-09 09:00:00');
+B> SELECT id, symbol FROM orders WHERE account_id = 106 ORDER BY id;
+B|  id | symbol 
+B| ----+--------
+B|  12 | VNM
+B|  18 | FPT
+B|  24 | SHB
+B|  30 | HPG
+B|  90 | FPT
+B| (5 rows)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+Cả hai được sửa bằng `REPEATABLE READ`, nơi transaction cứ thấy dữ liệu như lúc nó bắt đầu. Database giữ phiên bản cũ hiển thị cho B tới khi transaction của B kết thúc, nên thay đổi đã commit của A và dòng mới của A không hiện ra. `REPEATABLE READ` của PostgreSQL chặn cả phantom, điều mà chuẩn SQL không đòi hỏi ở mức này.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Ở REPEATABLE READ, B vẫn thấy 12.500 và 5 order sau khi A commit một khoản nộp và một order mới.">
+```text
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12500.00
+B| (1 row)
+B| 
+B> SELECT count(*) AS orders_of_106 FROM orders WHERE account_id = 106;
+B|  orders_of_106 
+B| ---------------
+B|              5
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = cash_balance + 500 WHERE id = 102;
+A> INSERT INTO orders (id, account_id, symbol, side, qty, price, status, created_at) VALUES (91, 106, 'VNM', 'buy', 10, 67.00, 'open', '2026-03-09 09:05:00');
+B> SELECT id, cash_balance FROM account WHERE id = 102;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  102 |     12500.00
+B| (1 row)
+B| 
+B> SELECT count(*) AS orders_of_106 FROM orders WHERE account_id = 106;
+B|  orders_of_106 
+B| ---------------
+B|              5
+B| (1 row)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+Cái giá là dữ liệu cũ. Một transaction cần hành động trên số dư mới nhất thì không nên giữ góc nhìn cũ lâu. Một báo cáo cần một bức tranh nhất quán thì muốn đúng điều này.
+
+> **Nói khi phỏng vấn:** Dirty read thấy dữ liệu chưa commit, non-repeatable read thấy thay đổi đã commit của một dòng nó đã đọc, phantom thấy một dòng mới khớp điều kiện của nó; PostgreSQL không bao giờ cho cái đầu, còn REPEATABLE READ chặn hai cái kia.
+
+## 6. Lost update
+
+Nhiều chương trình cập nhật số dư theo ba bước: đọc, tính giá trị mới, ghi lại. Hai session làm vậy cùng lúc có thể đè nhau mà không có lỗi nào. A nộp 1.000 và B rút 500, cả hai cùng xuất phát từ 20.000.
+
+<Db12Lost />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Cả hai session đọc 20.000. A ghi 21.000. B ghi 19.500, tính từ giá trị cũ. Số dư cuối là 19.500.">
+```text
+A> BEGIN;
+B> BEGIN;
+A> SELECT cash_balance FROM account WHERE id = 105;
+A|  cash_balance 
+A| --------------
+A|      20000.00
+A| (1 row)
+A| 
+B> SELECT cash_balance FROM account WHERE id = 105;
+B|  cash_balance 
+B| --------------
+B|      20000.00
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = 21000 WHERE id = 105;
+A> COMMIT;
+B> UPDATE account SET cash_balance = 19500 WHERE id = 105;
+B> COMMIT;
+A> SELECT id, cash_balance FROM account WHERE id = 105;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  105 |     19500.00
+A| (1 row)
+A| 
+```
+</TerminalOutput>
+
+Mỗi session tự nó đều đúng. Lần ghi của B lặng lẽ thay lần ghi của A, nên khoản nộp 1.000 biến mất và số dư lẽ ra là 20.500. Anomaly này là **lost update**, và nó là loại nguy hiểm, vì không gì thất bại và dữ liệu vẫn thỏa mọi constraint.
+
+Có hai cách sửa. Cách đầu là để database làm phép tính trong một câu lệnh, `SET cash_balance = cash_balance + 1000`, như các lần chuyển ở trên, để nó áp lên giá trị hiện tại của dòng chứ không phải con số chương trình đã đọc trước đó. Cách hai là `REPEATABLE READ`: khi B thử sửa một dòng mà transaction khác đã sửa và commit sau khi transaction của B bắt đầu, database từ chối.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Cả hai session đọc 19.500 ở REPEATABLE READ. A commit 20.500. Lần ghi của B thất bại với lỗi serialization. B rollback và bắt đầu lại.">
+```text
+A> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+…
+A> UPDATE account SET cash_balance = 20500 WHERE id = 105;
+A> COMMIT;
+B> UPDATE account SET cash_balance = 19000 WHERE id = 105;
+B| ERROR:  could not serialize access due to concurrent update
+B> ROLLBACK;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT cash_balance FROM account WHERE id = 105;
+B|  cash_balance 
+B| --------------
+B|      20500.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = 20000 WHERE id = 105;
+B> COMMIT;
+```
+</TerminalOutput>
+
+Cách đầu rẻ hơn mỗi khi giá trị mới là một công thức của giá trị cũ. Cách hai giúp khi chương trình phải đọc dòng, quyết định điều gì đó, rồi ghi lại, nhưng nó biến một kết quả sai âm thầm thành một lỗi mà chương trình phải xử lý (mục tiếp theo).
+
+> **Nói khi phỏng vấn:** Lost update là hai chu trình đọc-sửa-ghi mà lần ghi thứ hai thay lần thứ nhất; tôi tránh nó bằng UPDATE tương đối hoặc chạy ở REPEATABLE READ rồi thử lại khi gặp lỗi.
+
+## 7. Isolation level và thử lại
+
+PostgreSQL cho mỗi transaction chọn **isolation level** của nó, tức được bảo vệ khỏi bao nhiêu phần của việc đan xen. Mặc định là `READ COMMITTED`, như dòng đầu của demo cho thấy. Một transaction xin mức khác bằng `BEGIN ISOLATION LEVEL REPEATABLE READ`.
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Isolation level mặc định của server PostgreSQL 17 này.">
+```text
+A> SHOW default_transaction_isolation;
+A|  default_transaction_isolation 
+A| -------------------------------
+A|  read committed
+A| (1 row)
+```
+</TerminalOutput>
+
+| Mức | Dirty read | Non-repeatable read | Phantom | Lost update (đọc rồi ghi) |
+|---|---|---|---|---|
+| `READ UNCOMMITTED` | Không xảy ra ở PostgreSQL | Có thể | Có thể | Có thể |
+| `READ COMMITTED` (mặc định) | Không xảy ra | Có thể | Có thể | Có thể |
+| `REPEATABLE READ` | Không xảy ra | Không xảy ra | Không xảy ra ở PostgreSQL | Bị từ chối bằng lỗi |
+| `SERIALIZABLE` | Không xảy ra | Không xảy ra | Không xảy ra | Bị từ chối bằng lỗi |
+
+`SERIALIZABLE` còn chặn các anomaly tinh vi hơn mà `REPEATABLE READ` vẫn cho phép, điều bài 13 sẽ cho thấy.
+
+Các mức chặt hơn không chờ để thoát khỏi xung đột: chúng từ chối. Lỗi là `could not serialize access due to concurrent update`, SQLSTATE `40001`, gọi là serialization failure. Nó không có nghĩa transaction sai. Nó có nghĩa database không chạy được transaction đó một cách an toàn so với những gì đã commit trong lúc ấy, nên ứng dụng phải rollback và chạy lại cả transaction từ `BEGIN`, đọc lại dữ liệu, như lần thử lại dưới đây.
+
+<Db12Retry />
+
+<TerminalOutput command="psql -d demo (two sessions, A and B)" label="PostgreSQL 17 · psql" caption="Lần thử lại của B đọc số dư mới, 20.500, và ghi 20.000. Cả hai thay đổi đều được giữ.">
+```text
+A> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+…
+A> UPDATE account SET cash_balance = 20500 WHERE id = 105;
+A> COMMIT;
+B> UPDATE account SET cash_balance = 19000 WHERE id = 105;
+B| ERROR:  could not serialize access due to concurrent update
+B> ROLLBACK;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT cash_balance FROM account WHERE id = 105;
+B|  cash_balance 
+B| --------------
+B|      20500.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = 20000 WHERE id = 105;
+B> COMMIT;
+A> SELECT id, cash_balance FROM account WHERE id = 105;
+A|  id  | cash_balance 
+A| -----+--------------
+A|  105 |     20000.00
+A| (1 row)
+```
+</TerminalOutput>
+
+Nên đây là một sự đánh đổi. `READ COMMITTED` không bao giờ thất bại kiểu này, nhưng chương trình phải chịu được các anomaly ở trên. `REPEATABLE READ` và `SERIALIZABLE` loại nhiều anomaly hơn và trả giá bằng các transaction thất bại phải thử lại, nên chương trình cần một vòng thử lại với giới hạn số lần. Dùng `READ COMMITTED` cho các câu lệnh ngắn không cần góc nhìn chung, `REPEATABLE READ` cho báo cáo cần một bức tranh nhất quán, và `SERIALIZABLE` khi một luật trải ra nhiều dòng và bạn thà thử lại còn hơn phải suy luận từng cách đan xen.
+
+> **Nói khi phỏng vấn:** PostgreSQL mặc định READ COMMITTED; REPEATABLE READ và SERIALIZABLE chặn nhiều anomaly hơn bằng cách báo serialization failure (SQLSTATE 40001), và ứng dụng phải thử lại cả transaction.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Transaction** | Các câu lệnh database chạy như một bước tất cả-hoặc-không-gì. |
+| **COMMIT, ROLLBACK** | Giữ mọi thay đổi; hoàn tác mọi thay đổi. |
+| **Atomicity** | Tất cả hoặc không gì. |
+| **Consistency** | Các luật đã khai báo đúng trước và sau. |
+| **Isolation** | Các transaction đồng thời trông như chạy lần lượt. |
+| **Durability** | Commit còn nguyên sau khi sập (bài 14). |
+| **Schedule** | Thứ tự thực tế các bước của nhiều transaction. |
+| **Serializable** | Kết quả bằng một thứ tự serial nào đó. |
+| **Dirty read** | Đọc dữ liệu chưa commit. |
+| **Non-repeatable read** | Đọc cùng một dòng hai lần được hai giá trị. |
+| **Phantom** | Cùng một truy vấn trả về tập dòng khác. |
+| **Lost update** | Hai chu trình đọc-sửa-ghi; lần ghi thứ hai thay lần thứ nhất. |
+| **Isolation level** | Transaction được bảo vệ khỏi bao nhiêu phần của việc đan xen. |
+
+1. Đặt mọi bước nghiệp vụ nhiều dòng vào một transaction, và giữ nó ngắn.
+2. `UPDATE` tương đối (`SET x = x + 1000`) tránh lost update mà không cần mức cao hơn.
+3. PostgreSQL mặc định `READ COMMITTED`; dirty read không bao giờ xảy ra ở đó.
+4. `REPEATABLE READ` cho một góc nhìn nhất quán và từ chối lost update bằng một lỗi.
+5. Serialization failure (`40001`) nghĩa là thử lại cả transaction, có giới hạn.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Transaction là gì, và các chữ trong ACID nghĩa là gì?" label="Gợi ý trả lời">
+- Một nhóm câu lệnh database chạy như một bước: mọi thay đổi xảy ra hoặc không thay đổi nào, và người khác không thấy nó làm dở.
+- Atomicity: tất cả hoặc không gì. Consistency: các luật đã khai báo đúng. Isolation: chạy đồng thời trông như lần lượt. Durability: commit còn nguyên sau khi sập.
+- Consistency phụ thuộc vào luật bạn đã khai báo; database không thực thi được luật nó chưa từng được báo.
+</InterviewQ>
+
+<InterviewQ q="Schedule và serializability là gì?" label="Gợi ý trả lời">
+- Schedule là cách các bước của nhiều transaction thực sự đan xen.
+- Nó serializable nếu kết quả bằng kết quả của một thứ tự serial nào đó.
+- Ví dụ: một phép kiểm toán đọc hai account quanh một lần chuyển có thể cộng ra số tiền chưa từng tồn tại.
+</InterviewQ>
+
+<InterviewQ q="Giải thích dirty read, non-repeatable read và phantom. Cái nào có thể xảy ra ở mức mặc định của PostgreSQL?" label="Gợi ý trả lời">
+- Dirty: đọc dữ liệu chưa commit. Non-repeatable: cùng một dòng đổi giữa hai lần đọc. Phantom: cùng truy vấn trả về tập dòng khác.
+- Mặc định là READ COMMITTED: non-repeatable read và phantom có thể xảy ra; dirty read thì không, kể cả ở READ UNCOMMITTED.
+- REPEATABLE READ chặn cả hai cái còn lại.
+</InterviewQ>
+
+<InterviewQ q="Hai request cùng cập nhật một số dư và một khoản nộp biến mất. Chuyện gì đã xảy ra và phòng ra sao?" label="Gợi ý trả lời">
+- Lost update: cả hai đọc giá trị cũ, và lần ghi thứ hai thay lần thứ nhất.
+- Phòng bằng UPDATE tương đối (balance = balance + x), hoặc chạy ở REPEATABLE READ và thử lại khi gặp lỗi.
+- Ở mức mặc định không có lỗi nào, nên nó mới nguy hiểm.
+</InterviewQ>
+
+<InterviewQ q="Serialization failure là gì và ứng dụng phải phản ứng thế nào?" label="Gợi ý trả lời">
+- Database từ chối một transaction nó không chạy được an toàn so với những gì đã commit trong lúc đó (SQLSTATE 40001).
+- Ứng dụng rollback và chạy lại cả transaction từ BEGIN, đọc lại dữ liệu.
+- Đặt giới hạn số lần thử, vì các mức chặt hơn đổi anomaly lấy việc thử lại.
+</InterviewQ>
+
+</Vi>
