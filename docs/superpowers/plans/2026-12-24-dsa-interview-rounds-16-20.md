@@ -26,11 +26,11 @@
 
 ## Tasks
 
-- [ ] 1. `demo-dsa/p16`..`p20` with tests, each fast answer compared with a slow one on random input.
-- [ ] 2. Register the five posts in `scripts/dsa/ladder.ts` (+ test) and `src/data/series.ts` (15 to 20 parts).
-- [ ] 3. Rounds 16-19: JSON, MDX, figure. Gates: codecheck on MDX and JSON, ladder, `node --test`, build.
-- [ ] 4. Round 20: same, plus the clock once `feat/interview-player` has it.
-- [ ] 5. Browser play-through of every path (EN/VI, 1000 and 360px), look at each new figure in light and dark, then CHANGELOG.
+- [x] 1. `demo-dsa/p16`..`p20` with tests, each fast answer compared with a slow one on random input.
+- [x] 2. Register the five posts in `scripts/dsa/ladder.ts` (+ test) and `src/data/series.ts` (15 to 20 parts).
+- [x] 3. Rounds 16-19: JSON, MDX, figure. Gates: codecheck on MDX and JSON, ladder, `node --test`, build.
+- [x] 4. Round 20: same, plus the clock once `feat/interview-player` has it.
+- [x] 5. Browser play-through of every path (EN/VI, 1000 and 360px), look at each new figure in light and dark, then CHANGELOG.
 
 ## Review focus
 

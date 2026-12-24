@@ -7,9 +7,15 @@ Extends `2026-12-18-dsa-series-design.md`. Sister work: the db interview posts 1
 
 **One coding problem per round, mixed with theory, like a real interview.** This replaces the "Problems" column below.
 A round is about 30 minutes: warm-up theory, one problem, theory about the tools the reader just used, closing judgement
-questions. Round 15 follows it (slug `dsa-interview-arrays-hashing`). The topics of rounds 16-20 are to be agreed again,
-since theory now runs through every round and a theory-only round 19 may not be needed. The three problems removed from
-round 15 (sliding window, prefix sums, binary search on the answer) are in git at `85a61786`, ready for other rounds.
+questions. Round 15 follows it (slug `dsa-interview-arrays-hashing`). Rounds 16-20 were agreed the same day; see
+`docs/superpowers/plans/2026-12-24-dsa-interview-rounds-16-20.md`. Further decisions by Khang that day:
+
+- every turn also teaches how to answer (`tip`, shown as "How to answer / Cách trả lời");
+- no answer boxes: the reader answers aloud or on paper;
+- no intro paragraph about length or how to play. Round 15 keeps only the table answer, reason, example, limit.
+
+The three problems removed from
+round 15 (sliding window, prefix sums, binary search on the answer) are in git at `85a61786`; two of them are used in rounds 16 and 20.
 
 ## Intent
 

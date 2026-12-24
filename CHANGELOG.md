@@ -3,12 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
-## 2026-12-24 — DSA: buổi phỏng vấn thử đầu tiên, bài 15 (nhánh `feat/dsa-interview`, bản chơi thử)
+## 2026-12-24 — DSA: 6 buổi phỏng vấn thử, bài 15–20 (nhánh `feat/dsa-interview`)
 
-- **Đã làm:** bài `dsa-interview-arrays-hashing`: người phỏng vấn hỏi, người đọc trả lời rồi mới xem câu mẫu, tự chọn mức, câu tiếp theo rẽ theo mức đó. Khoảng 30 phút, 17 lượt hỏi (14 trên đường chính): khởi động lý thuyết (mảng, Big O), một đề code (hai món cộng lại bằng số tiền trên thẻ quà tặng), hỏi sâu về dict, câu kết (chọn cấu trúc, dữ liệu lớn hơn bộ nhớ, kiểm thử). Code Python có test trong `demo-dsa/p15_arrays_hashing.py`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON lời thoại. Series thêm phần "5. Luyện phỏng vấn". Trình chạy lấy từ nhánh `feat/interview-player`, dùng chung với series Database. Spec: `docs/superpowers/specs/2026-12-24-dsa-interview-rounds-design.md`.
-- **Đổi sau bản thử đầu:** bản đầu có 4 đề code; Khang muốn mỗi buổi một đề, xen lý thuyết cho giống phỏng vấn thật. Ba đề bỏ ra còn trong git ở `85a61786` để dùng cho buổi khác.
-- **Ai quyết:** Khang chọn kiểu đóng vai, kịch bản viết sẵn, một đề mỗi buổi có xen lý thuyết. AI: giữ đề nào, không có quiz 25 câu cho các bài này.
-- **Chưa chốt:** Khang chơi thử lại; chủ đề các buổi 16–20 cần chốt lại. Chưa thử với trình đọc màn hình. Bài đang `draft: true`.
+- **Đã làm:** người phỏng vấn hỏi, người đọc tự trả lời rồi mới mở câu mẫu, chọn mức, câu tiếp theo rẽ theo mức đó. Mỗi buổi một đề code, lý thuyết xen trước và sau: 15 mảng & hash table (hai món vừa thẻ quà tặng), 16 chuỗi (đoạn không lặp ký tự), 17 sắp xếp & heap (100 điểm cao nhất), 18 cây & đồ thị (đếm đảo), 19 quy hoạch động (ít tờ tiền nhất), 20 phỏng vấn trọn buổi 45 phút có đồng hồ (tải trọng xe). Tổng 78 lượt hỏi, lượt nào cũng có mẹo "Cách trả lời". Code Python có test ở `demo-dsa/p15`–`p20`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON. Series DSA thành 20 bài. Trình chạy lấy từ nhánh `feat/interview-player`, dùng chung với series Database.
+- **Cổng:** test, build, ladder, codecheck sạch; chơi thử tự động trong Chrome 6 bài × 3 kiểu trả lời × EN/VI × 1000 và 360px.
+- **Ai quyết:** Khang: kiểu đóng vai, một đề mỗi buổi xen lý thuyết, danh sách bài 16–20, thêm phần dạy cách trả lời, bỏ ô nhập câu trả lời, bỏ đoạn giới thiệu đầu bài (hai góp ý cuối nói ở phiên Database, ô nhập Khang nhắc lại ở phiên DSA). AI: mỗi buổi nhấn một kỹ năng trả lời, không có quiz 25 câu cho các bài này.
+- **Chưa chốt:** Khang đọc và chơi thử bài 16–20. Chưa thử với trình đọc màn hình. Tất cả đang `draft: true`, chưa push. Nhánh này phụ thuộc `feat/interview-player`, cũng chưa push.
 
 ## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)
 

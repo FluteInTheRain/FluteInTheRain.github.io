@@ -2342,6 +2342,11 @@ const DS = {
   graphs: 'dsa-graphs',
   space: 'dsa-space-and-optimization',
   ivArrays: 'dsa-interview-arrays-hashing',
+  ivStrings: 'dsa-interview-strings',
+  ivHeaps: 'dsa-interview-sorting-heaps',
+  ivGraphs: 'dsa-interview-trees-graphs',
+  ivDp: 'dsa-interview-dynamic-programming',
+  ivMock: 'dsa-mock-interview',
 };
 
 const dsa: Series = {
@@ -2350,7 +2355,7 @@ const dsa: Series = {
     en: 'Data structures and algorithms, the common-sense way',
     vi: 'Cấu trúc dữ liệu và giải thuật, hiểu bằng lẽ thường',
   },
-  kicker: { en: 'A 15-part series', vi: 'Series 15 bài' },
+  kicker: { en: 'A 20-part series', vi: 'Series 20 bài' },
   tagline: {
     en: 'A short reference to learn the system by heart: count the steps, then pick the structure that saves them.',
     vi: 'Bản tham khảo ngắn để thuộc cả hệ thống: đếm số bước, rồi chọn cấu trúc giúp bớt bước.',
@@ -2589,6 +2594,56 @@ const dsa: Series = {
       },
       act: 'interview',
       builds: [DS.arrays, DS.hash, DS.space],
+    },
+    {
+      slug: DS.ivStrings,
+      topic: { en: 'Round 2: strings', vi: 'Buổi 2: chuỗi' },
+      hook: {
+        en: 'The longest stretch without a repeat, solved with one moving window.',
+        vi: 'Đoạn dài nhất không lặp ký tự, giải bằng một cửa sổ trượt.',
+      },
+      act: 'interview',
+      builds: [DS.hash, DS.bigO, DS.ivArrays],
+    },
+    {
+      slug: DS.ivHeaps,
+      topic: { en: 'Round 3: sorting & heaps', vi: 'Buổi 3: sắp xếp & heap' },
+      hook: {
+        en: 'The 100 highest of ten million scores, and why a small heap is enough.',
+        vi: '100 điểm cao nhất trong mười triệu, và vì sao chỉ cần một heap nhỏ.',
+      },
+      act: 'interview',
+      builds: [DS.quick, DS.heaps, DS.ivStrings],
+    },
+    {
+      slug: DS.ivGraphs,
+      topic: { en: 'Round 4: trees & graphs', vi: 'Buổi 4: cây & đồ thị' },
+      hook: {
+        en: 'Count the islands on a map, then choose between BFS, DFS and Dijkstra.',
+        vi: 'Đếm số đảo trên bản đồ, rồi chọn giữa BFS, DFS và Dijkstra.',
+      },
+      act: 'interview',
+      builds: [DS.recursion, DS.graphs, DS.ivHeaps],
+    },
+    {
+      slug: DS.ivDp,
+      topic: { en: 'Round 5: dynamic programming', vi: 'Buổi 5: quy hoạch động' },
+      hook: {
+        en: 'Pay an amount with the fewest notes, after the obvious idea fails.',
+        vi: 'Trả tiền bằng ít tờ nhất, sau khi ý tưởng hiển nhiên bị sai.',
+      },
+      act: 'interview',
+      builds: [DS.dp, DS.ivGraphs],
+    },
+    {
+      slug: DS.ivMock,
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn trọn buổi' },
+      hook: {
+        en: 'The whole series against the clock: quick questions, one problem, design choices.',
+        vi: 'Cả series có tính giờ: hỏi nhanh, một đề code, chọn cấu trúc dữ liệu.',
+      },
+      act: 'interview',
+      builds: [DS.arrays, DS.heaps, DS.space, DS.ivDp],
     },
   ],
   paths: [

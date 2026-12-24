@@ -31,11 +31,12 @@ test('unknown slug throws', () => {
   assert.throws(() => ladderHits('dsa-nope', wrap('x')));
 });
 
-test('LADDER has 15 posts in spec order, all with dsa- slugs', () => {
-  assert.equal(LADDER.length, 15);
+test('LADDER has 20 posts in spec order, all with dsa- slugs', () => {
+  assert.equal(LADDER.length, 20);
   assert.equal(LADDER[0].slug, 'dsa-arrays-sets-binary-search');
   assert.equal(LADDER[13].slug, 'dsa-space-and-optimization');
   assert.equal(LADDER[14].slug, 'dsa-interview-arrays-hashing');
+  assert.equal(LADDER[19].slug, 'dsa-mock-interview');
   assert.ok(LADDER.every((p) => p.slug.startsWith('dsa-')));
 });
 
