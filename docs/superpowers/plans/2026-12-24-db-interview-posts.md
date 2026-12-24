@@ -1,5 +1,8 @@
 # Database Interview Posts (15-20) Implementation Plan
 
+> **Status 2026-12-24:** superseded by the interview-round format (see "Change of format" in the spec): no 25-question quizzes, no chains.
+> Posts 15-20 are written as interview rounds on `feat/db-interview-rounds`, all `draft: true`, waiting for Khang's read. Not pushed.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add six interview posts to the db series, starting with pilots 15 and 18 for Khang to review.
