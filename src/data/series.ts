@@ -2969,6 +2969,83 @@ const db: Series = {
   ],
 };
 
+const systemDesign: Series = {
+  id: 'system-design',
+  title: {
+    en: 'System design interviews, one round at a time',
+    vi: 'Phỏng vấn thiết kế hệ thống, từng buổi một',
+  },
+  kicker: { en: '45-minute rounds', vi: 'Mỗi buổi 45 phút' },
+  tagline: {
+    en: 'You get an open question and lead the conversation: scope, numbers, a drawing, and what breaks.',
+    vi: 'Bạn nhận một đề mở và tự dẫn dắt: phạm vi, con số, bản vẽ, và những gì sẽ hỏng.',
+  },
+  pitch: [
+    {
+      en: 'Each round is one design problem. An interviewer asks, you answer aloud and draw on paper, then you compare with a sample answer and choose how close you were. The next question depends on that choice.',
+      vi: 'Mỗi buổi là một đề thiết kế. Người phỏng vấn hỏi, bạn trả lời thành tiếng và vẽ ra giấy, rồi so với câu trả lời mẫu và tự chọn mức gần nhất. Câu tiếp theo tùy vào lựa chọn đó.',
+    },
+    {
+      en: 'Every question also comes with a tip on how to answer it. The background is in the data systems, database, backend and networking series, and each round links back to the part you may want to read again.',
+      vi: 'Câu nào cũng kèm mẹo cách trả lời. Kiến thức nền nằm ở các series về hệ thống dữ liệu, database, backend và mạng; mỗi buổi đều dẫn về đúng phần bạn nên đọc lại.',
+    },
+  ],
+  credit: {
+    en: 'The background reading leans on "Designing Data-Intensive Applications" (2nd ed.) by Martin Kleppmann and Chris Riccomini.',
+    vi: 'Phần kiến thức nền dựa nhiều vào sách "Designing Data-Intensive Applications" (bản 2) của Martin Kleppmann và Chris Riccomini.',
+  },
+  cover: {
+    title: { lead: 'System ', accent: 'Design', rest: ' Interviews' },
+    tagline: 'Lead the conversation, defend the drawing',
+    hue: 40,
+    image: coverArch,
+    alt: 'A construction worker bolting a beam high on the steel frame of the Empire State Building, with Manhattan far below, photographed by Lewis Hine in 1930.',
+    position: '50% 50%',
+    credit: {
+      title: 'Photograph of a Workman on the Framework of the Empire State Building (NARA 518290)',
+      author: 'Lewis Hine',
+      url: 'https://commons.wikimedia.org/wiki/File:Photograph_of_a_Workman_on_the_Framework_of_the_Empire_State_Building_-_NARA_-_518290.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Lead a 45-minute design interview: agree on the scope, estimate, draw, go deep, and finish on time.',
+      vi: 'Dẫn dắt một buổi thiết kế 45 phút: chốt phạm vi, ước lượng, vẽ, đi sâu, và kết thúc đúng giờ.',
+    },
+    {
+      en: 'Compare two or three options for the hard part and say what your choice costs.',
+      vi: 'So hai, ba phương án cho phần khó và nói được lựa chọn của mình phải trả giá gì.',
+    },
+    {
+      en: 'Say what breaks first when a server, a cache or a database fails, and limit the damage.',
+      vi: 'Nói được cái gì hỏng trước khi server, cache hay database gặp sự cố, và chặn bớt thiệt hại.',
+    },
+  ],
+  acts: [
+    {
+      id: 'rounds',
+      label: { en: 'Practice rounds', vi: 'Các buổi luyện tập' },
+      blurb: { en: 'One system per round, always against the clock.', vi: 'Mỗi buổi một hệ thống, luôn có tính giờ.' },
+    },
+  ],
+  parts: [
+    {
+      slug: 'sd-interview-url-shortener',
+      topic: { en: 'Round 1: a link shortener', vi: 'Buổi 1: rút gọn link' },
+      hook: {
+        en: 'Six billion links, 20,000 opens a second, and a cache that goes down at the worst time.',
+        vi: 'Sáu tỷ link, 20.000 lượt mở mỗi giây, và một cache sập đúng lúc không nên sập.',
+      },
+      act: 'rounds',
+      builds: [],
+    },
+  ],
+  paths: [
+    { id: 'full', label: { en: 'All rounds', vi: 'Tất cả các buổi' }, order: ['sd-interview-url-shortener'] },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -2980,6 +3057,7 @@ export const SERIES: Record<string, Series> = {
   [net.id]: net,
   [dsa.id]: dsa,
   [db.id]: db,
+  [systemDesign.id]: systemDesign,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 
