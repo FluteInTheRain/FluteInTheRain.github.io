@@ -25,10 +25,13 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
 
   // timed rounds only: seconds go to the open question, so a topic's time is the sum of its turns
   const timer = $('.iv-clock');
+  const startBtn = $('[data-iv-start]');
   const idsIn = (t: HTMLElement) => $$('[data-iv-turn]', t).map((el) => el.dataset.ivTurn!);
   let started = Object.keys(state.spent).length > 0;
   function showClock() {
     if (!timer) return;
+    startBtn!.hidden = started;
+    timer.hidden = !started;
     const { visited } = pathOf(all, state.picks);
     const topic = turns.get(visited[visited.length - 1])!.closest<HTMLElement>('[data-iv-topic]')!;
     const put = (el: HTMLElement, seconds: number, minutes: number) => {
@@ -91,12 +94,9 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
   }
 
   for (const [id, el] of turns) {
-    const input = $<HTMLTextAreaElement>('[data-iv-input]', el)!;
     const hintBtn = $('[data-iv-hint]', el);
     const hint = $('.iv-hint', el);
     if (hint) hint.hidden = true;
-    input.value = state.text[id] ?? '';
-    input.addEventListener('input', () => { state.text[id] = input.value; persist(); });
 
     const reveal = () => {
       if (!state.shown.includes(id)) state.shown.push(id);
@@ -105,9 +105,6 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
       const s = $('.iv-sample summary', el)!;
       goTo(s);
     };
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !state.shown.includes(id)) { e.preventDefault(); reveal(); }
-    });
     $('[data-iv-done]', el)!.addEventListener('click', reveal);
     hintBtn?.addEventListener('click', () => {
       hint!.hidden = !hint!.hidden;
@@ -128,7 +125,6 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
     state = empty();
     started = false;
     persist();
-    for (const i of $$<HTMLTextAreaElement>('[data-iv-input]')) i.value = '';
     for (const h of $$('.iv-hint')) h.hidden = true;
     for (const h of $$('[data-iv-hint]')) h.setAttribute('aria-expanded', 'false');
     render();
@@ -136,12 +132,13 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
   });
 
   if (timer) {
-    // the clock starts with the reader's first move in the round and rests while the tab is hidden
-    const start = (e: Event) => {
-      const el = e.target as HTMLElement;
-      if (e.type === 'focusin' ? el.matches('[data-iv-input]') : !el.closest('[data-iv-reset]')) started = true;
-    };
-    for (const type of ['input', 'click', 'focusin']) root.addEventListener(type, start);
+    // the clock starts with its button, or with the reader's first move in the round, and rests while the tab is hidden
+    root.addEventListener('click', (e) => {
+      if (started || (e.target as HTMLElement).closest('[data-iv-reset]')) return;
+      started = true;
+      showClock();
+    });
+    startBtn!.addEventListener('click', () => goTo($('.iv-ask', turns.get(all[0].id)!)!));
     let last = Date.now();
     let ticks = 0;
     window.setInterval(() => {

@@ -6,7 +6,7 @@ import type { Block, Interview, L10n, RatingLevel, Turn } from '../data/intervie
 export const LEVELS: RatingLevel[] = ['good', 'partial', 'missed'];
 export type Picks = Record<string, RatingLevel>;
 /** `spent` is seconds per turn, filled only in timed rounds */
-export interface Saved { picks: Picks; shown: string[]; text: Record<string, string>; spent: Record<string, number> }
+export interface Saved { picks: Picks; shown: string[]; spent: Record<string, number> }
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** The part of a turn the path needs; the page keeps it in data attributes. */
@@ -101,7 +101,7 @@ export function validateInterview(iv: Interview, anchorsOf: (post: string) => Se
   return out;
 }
 
-export const empty = (): Saved => ({ picks: {}, shown: [], text: {}, spent: {} });
+export const empty = (): Saved => ({ picks: {}, shown: [], spent: {} });
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 /** Saved state of a round; anything missing, damaged or left over from an older script is dropped. */
@@ -114,7 +114,6 @@ export function loadSaved(store: Store | null, key: string, ids: string[]): Save
     Object.fromEntries(Object.entries(isRecord(o) ? o : {}).filter((e): e is [string, T] => known.has(e[0]) && ok(e[1])));
   return {
     picks: pick(raw.picks, (v): v is RatingLevel => LEVELS.includes(v as RatingLevel)),
-    text: pick(raw.text, (v): v is string => typeof v === 'string'),
     spent: pick(raw.spent, (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0),
     shown: Array.isArray(raw.shown) ? raw.shown.filter((x): x is string => known.has(x as string)) : [],
   };
