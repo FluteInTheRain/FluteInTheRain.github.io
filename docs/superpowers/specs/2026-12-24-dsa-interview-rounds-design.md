@@ -11,6 +11,7 @@ questions. Round 15 follows it (slug `dsa-interview-arrays-hashing`). Rounds 16-
 `docs/superpowers/plans/2026-12-24-dsa-interview-rounds-16-20.md`. Further decisions by Khang that day:
 
 - every turn also teaches how to answer (`tip`, shown as "How to answer / Cách trả lời");
+- every round shows the clock (`timed: true`), about 30 minutes for rounds 15-19 and 45 for round 20;
 - no answer boxes: the reader answers aloud or on paper;
 - no intro paragraph about length or how to play. Round 15 keeps only the table answer, reason, example, limit.
 
