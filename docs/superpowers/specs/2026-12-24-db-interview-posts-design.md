@@ -26,6 +26,8 @@ This section overrides "Shape" and the quiz lines below; topics, slugs, Vietname
   interview technique for that kind of question, not database facts. Round 20 sets `timed: true` for a clock per part.
 - **No intro paragraph** (Khang, 2026-12-24): the post opens straight on the interview; the description and the series hook name the
   situation only, never the questions to come. Round 15 keeps the small answer-shape table.
+- **No answer boxes** (Khang, 2026-12-24): the reader answers aloud or on paper; the page has only Hint and "I have answered".
+  A timed round starts its clock from a button.
 - Pilot is round 15 alone; the rest wait for Khang's review.
 
 ## Intent
