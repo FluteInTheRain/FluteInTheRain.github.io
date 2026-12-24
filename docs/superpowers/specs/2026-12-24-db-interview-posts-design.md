@@ -24,6 +24,8 @@ This section overrides "Shape" and the quiz lines below; topics, slugs, Vietname
 - Round 15 is `db-interview-duplicate-signups` (was `db-interview-sql-problems` with five problems).
 - **Teach how to answer** (Khang, 2026-12-24): every turn has a `tip`, shown as "How to answer / Cách trả lời" under the sample:
   interview technique for that kind of question, not database facts. Round 20 sets `timed: true` for a clock per part.
+- **No intro paragraph** (Khang, 2026-12-24): the post opens straight on the interview; the description and the series hook name the
+  situation only, never the questions to come. Round 15 keeps the small answer-shape table.
 - Pilot is round 15 alone; the rest wait for Khang's review.
 
 ## Intent
