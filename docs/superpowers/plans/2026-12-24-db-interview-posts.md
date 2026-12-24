@@ -12,6 +12,9 @@
 
 **Execution (preset by Khang for this series):** one Sonnet writer per post, no reviewer agents, lead checks.
 
+> **Changed 2026-12-24:** posts are played interview rounds (see "Change of format" in the spec). Tasks 2-3 are replaced by: the player
+> (branch `feat/interview-player`, cut from `main`) and pilot round 15 on `feat/db-interview-rounds`. No quiz steps. Task 5 writes rounds 16-20 as JSON scripts.
+
 ## Global Constraints
 
 - Branch `feat/db-interview`; posts stay `draft: true`; no new dependencies; shared mdx components are not edited.

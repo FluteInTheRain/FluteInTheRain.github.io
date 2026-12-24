@@ -3,6 +3,25 @@
 Date: 2026-12-24. Status: **approved by Khang in chat** (six-post design; one added requirement: the Vietnamese must read smoothly).
 Extends `2026-12-21-db-series-design.md`; everything there still holds unless this file changes it.
 
+## Change of format (Khang, 2026-12-24, after the first approval)
+
+Khang wants to be interviewed, not to read solutions: the interviewer asks, the reader answers, then gets pushed further.
+He picked the scripted version on the blog (free, open to every visitor, cannot read what was typed).
+This section overrides "Shape" and the quiz lines below; topics, slugs, Vietnamese rules and rollout order stay.
+
+- Every post 15-20 is one interview round played by the shared player: `<Interview slug>` with the script in
+  `src/data/interviews/<slug>.json` (type and rules: `types.ts` there, `src/utils/interview.ts`). The DSA series uses the same player.
+- A turn: the interviewer asks → the reader types or says an answer → optional hint → sample answer → the reader picks the
+  line closest to their answer (three, said concretely) → the interviewer's reply and the next question depend on it.
+- 3-5 turns per problem; a short helper turn catches weak answers and rejoins the main line.
+- Each topic ends with a short debrief; the round ends with what to read again, then `Remember this / Cần nhớ`, both
+  hidden until then because they give answers away.
+- **No 25-question quiz** for posts 15-20: the round is the practice (AI's call, same as the DSA design).
+- SQL and output in the script are checked against `demo-db/` by `scripts/db/codecheck.ts`.
+- Round 15 has five problems (duplicates, no match, Nth highest, top N per group, consecutive days). Running total,
+  latest row per group and pivot are left for the mock round.
+- Pilot is round 15 alone; the rest wait for Khang's review.
+
 ## Intent
 
 Posts 1-14 end with 70 `<InterviewQ>`, almost all concept questions ("What is MVCC?"). Middle-level interviews also ask
