@@ -1,0 +1,861 @@
+---
+title: "Concurrency: locks, deadlocks and MVCC"
+title_vi: "Concurrency: lock, deadlock và MVCC"
+description: "How a database lets many transactions share rows: shared and exclusive locks, two-phase locking, row locks, deadlocks, MVCC, write skew, optimistic versus pessimistic."
+description_vi: "Cách database cho nhiều transaction dùng chung dòng: lock shared và exclusive, two-phase locking, row lock, deadlock, MVCC, write skew, lạc quan và bi quan."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "concurrency", "locking", "mvcc", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Zero-downtime Postgres migrations - the hard parts", author: "GoCardless engineering", url: "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/" }
+  - { title: "PostgreSQL 17 documentation: Explicit Locking", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/explicit-locking.html" }
+  - { title: "PostgreSQL 17 documentation: Concurrency Control", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/mvcc.html" }
+  - { title: "PostgreSQL 17 documentation: Transaction Isolation", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/transaction-iso.html" }
+  - { title: "PostgreSQL 17 documentation: Routine Vacuuming", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/routine-vacuuming.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db13Alone from '../../components/mdx/Db13Alone.astro';
+import Db13Choice from '../../components/mdx/Db13Choice.astro';
+import Db13Compat from '../../components/mdx/Db13Compat.astro';
+import Db13Dead from '../../components/mdx/Db13Dead.astro';
+import Db13Deadlock from '../../components/mdx/Db13Deadlock.astro';
+import Db13Lost from '../../components/mdx/Db13Lost.astro';
+import Db13Mvcc from '../../components/mdx/Db13Mvcc.astro';
+import Db13Order from '../../components/mdx/Db13Order.astro';
+import Db13Queue from '../../components/mdx/Db13Queue.astro';
+import Db13RowLock from '../../components/mdx/Db13RowLock.astro';
+import Db13Skew from '../../components/mdx/Db13Skew.astro';
+import Db13TwoPl from '../../components/mdx/Db13TwoPl.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Two programs at a brokerage move money out of account 101 at the same moment. Post 12 said what a transaction promises and which anomalies the isolation levels allow. This post opens the part of the engine that keeps the promise: the transaction manager, with its locks and its row versions.
+
+| Idea | The problem it removes |
+|---|---|
+| **Lock** | Two writers changing the same row at once. |
+| **Two-phase locking** | A schedule of locks that gives the same result as running one at a time. |
+| **Row lock, `FOR UPDATE`** | A read-modify-write that works on a stale value. |
+| **Lock queue** | One waiting schema change freezing every query on a table. |
+| **Deadlock** | Two transactions each waiting for the other, forever. |
+| **MVCC** | Readers and writers blocking each other. |
+| **Write skew** | Two correct transactions that together break a rule. |
+| **Optimistic and pessimistic** | Choosing between waiting for a lock and retrying. |
+
+<Db01Engine highlight="tx" />
+
+<Db13Alone />
+
+## 1. Locks: who may touch a row now
+
+Suppose two programs read account 101, both see 50,000.00, and each writes back its own result. The second write replaces the first, and one withdrawal is gone. The simplest cure is to let only one transaction at a time work on a row, and make the others wait. The engine does that with locks.
+
+A **lock** is a note on a thing, a row or a whole table, that says who is using it and how. There are two basic kinds. A **shared** lock means "I am reading this", and any number of transactions can hold one together. An **exclusive** lock means "I am changing this", and it needs the thing to itself. A request that conflicts with a lock already held has to wait until that lock is released.
+
+<Db13Compat />
+
+The lock manager is a part of the transaction manager from post 1. It keeps the table of who holds what and who is waiting, and PostgreSQL shows it in the `pg_locks` view. Locks make writers safe, and they have a price: every wait is time a user does not get back, so the interesting question is always how few locks, held how briefly, are enough.
+
+> **Say it in an interview:** A shared lock lets many readers in, an exclusive lock admits one writer alone, and a conflicting request waits.
+
+## 2. Two-phase locking: the rule that makes locks correct
+
+Taking and releasing locks at random is not enough. Transaction A could lock a row, change it, release it, and then lock another; in between, B slips in and sees half of A's work. The classic rule that closes this gap is **two-phase locking** (2PL). A transaction has two phases: in the growing phase it only takes locks, and from the moment it releases its first lock it is in the shrinking phase and may not take any more. The moment of the last lock is the lock point.
+
+<Db13TwoPl />
+
+A schedule produced under that rule is always serializable (post 12): it gives the same result as running the transactions one after another, in the order of their lock points. That is the proof that locks can give the illusion of being alone. Real systems use the **strict** form: write locks are held until commit or rollback. Then nobody can read or overwrite a value that may still be rolled back, which stops dirty reads and cascading aborts.
+
+The cost is waiting, plus a risk that two transactions wait for each other (section 5). PostgreSQL does not use 2PL for everything. A writer holds its row locks until the transaction ends, which is the strict rule, but a plain `SELECT` takes no row lock at all and uses row versions instead (section 6).
+
+> **Say it in an interview:** Two-phase locking means a transaction never takes a lock after releasing one; with write locks held to commit (strict 2PL), the result is serializable.
+
+## 3. Row locks in PostgreSQL
+
+In PostgreSQL an `UPDATE` locks each row it changes, and the lock stays until the transaction commits or rolls back. A second writer of the same row waits. Reads are not blocked. In the demo, A subtracts 1,000 from account 101 and has not committed; B reads the account and gets the old value at once, then B's own `UPDATE` waits.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Session A holds the row lock; B reads the old value, then waits. pg_stat_activity shows B waiting on a transaction id.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 1000 WHERE id = 101;
+B> BEGIN;
+B> SELECT id, cash_balance FROM account WHERE id = 101 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  101 |     50000.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = cash_balance - 500 WHERE id = 101;
+A> SELECT wait_event_type, wait_event, query FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND pid <> pg_backend_pid() ORDER BY query;
+A|  wait_event_type |  wait_event   |                                query                                 
+A| -----------------+---------------+----------------------------------------------------------------------
+A|  Lock            | transactionid | UPDATE account SET cash_balance = cash_balance - 500 WHERE id = 101;
+A| (1 row)
+A| 
+A> COMMIT;
+B> SELECT id, cash_balance FROM account WHERE id = 101 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  101 |     48500.00
+B| (1 row)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+<Db13RowLock />
+
+The `pg_stat_activity` row shows what B is waiting for: a lock on a transaction id, which is how PostgreSQL says "waiting for another transaction to finish". When A commits, B's update goes through and applies to the new balance, 49,000.00, giving 48,500.00.
+
+An application often reads a value, decides, and writes. With a plain `SELECT` two sessions can read the same balance and decide on stale data. `SELECT … FOR UPDATE` takes the row lock at the read, so the second session waits at its read and gets the value after the first has finished. Here A locks account 103 and B asks for the same lock. B is stuck until A commits, and then B reads 50,000.00, not the 80,000.00 that was there when it asked.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="B's SELECT … FOR UPDATE waits for A. Once A commits, B reads 50000.00 and goes on.">
+```text
+A> BEGIN;
+A> SELECT cash_balance FROM account WHERE id = 103 FOR UPDATE;
+A|  cash_balance 
+A| --------------
+A|      80000.00
+A| (1 row)
+A| 
+B> BEGIN;
+B> SELECT cash_balance FROM account WHERE id = 103 FOR UPDATE;
+A> UPDATE account SET cash_balance = cash_balance - 30000 WHERE id = 103;
+A> COMMIT;
+B|  cash_balance 
+B| --------------
+B|      50000.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = cash_balance - 20000 WHERE id = 103;
+B> COMMIT;
+```
+</TerminalOutput>
+
+<Db13Lost />
+
+The row lock is not kept in a memory table. PostgreSQL writes it into the row's header (the `xmax` field of section 6). A million locked rows cost no lock memory, but taking a row lock does write to the page.
+
+A job queue is a special case. Several workers each want the next unclaimed job, and if they all lock the first one, all but one wait. Adding `SKIP LOCKED`, as in `SELECT id FROM job ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, makes a worker pass over rows that are already locked, so each worker gets a different job without waiting. The price is that a skipped row is invisible to that query, so it is for queues, not for exact totals.
+
+> **Say it in an interview:** `UPDATE` locks the row until commit; to read-modify-write safely, lock at the read with `SELECT … FOR UPDATE`, and use `SKIP LOCKED` for a work queue.
+
+## 4. Table locks and the queue behind them
+
+Every statement also takes a lock on the table. A `SELECT` takes a weak one that only conflicts with the strongest mode, an `UPDATE` a slightly stronger one, and most `ALTER TABLE` forms take `ACCESS EXCLUSIVE`, which conflicts with everything, reads included. Lock requests wait in a queue in order of arrival.
+
+GoCardless, a payments company, described what that queue did to its API. A planned migration added a foreign key to a table. The migration asked for the exclusive lock, but a long-running read query was using the table, so it had to wait for the read to end. Every API query that arrived after the migration queued behind it, because the waiting exclusive lock blocks later requests too. Requests piled up and clients timed out. The API was down for about 15 seconds. When the same migration was rerun against a backup, it finished in a few hundred milliseconds. The migration was never slow; it was only in a queue.
+
+<Db13Queue />
+
+Two habits follow from this. Keep transactions short, because a forgotten long read holds a lock that a later schema change must wait for. And before a migration set `lock_timeout` to a pause the application can tolerate: the migration then gives up with an error instead of queueing, and you retry it later. The demo runs its one `ALTER TABLE` in section 8 on an idle table, so it finishes at once.
+
+> **Say it in an interview:** A waiting `ACCESS EXCLUSIVE` lock blocks every later query on the table, so a schema change behind a long read can freeze a service; set `lock_timeout` and keep transactions short.
+
+## 5. Deadlock: waiting in a circle
+
+Locks create a new danger. A moves money from 101 to 102, and B moves money from 102 to 101. A locks 101, B locks 102. Then A asks for 102 and B asks for 101. Each waits for a lock the other holds, and neither can ever continue. That is a **deadlock**.
+
+<Db13Deadlock />
+
+PostgreSQL does not wait forever. A session that has been waiting for `deadlock_timeout` (1 second by default) looks at who waits for whom, and if it finds a circle it ends one of the transactions with an error. The other transaction then gets its lock and finishes. In the demo each step pauses 1.5 seconds, longer than the timeout, so the detection can happen between steps. B's second `UPDATE` is the one that is ended, and B rolls back.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="A and B take 101 and 102 in opposite order. PostgreSQL ends B's statement with deadlock detected; A finishes.">
+```text
+A> BEGIN;
+B> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 100 WHERE id = 101;
+B> UPDATE account SET cash_balance = cash_balance - 200 WHERE id = 102;
+A> UPDATE account SET cash_balance = cash_balance + 100 WHERE id = 102;
+B> UPDATE account SET cash_balance = cash_balance + 200 WHERE id = 101;
+B| ERROR:  deadlock detected
+B> ROLLBACK;
+A> COMMIT;
+```
+</TerminalOutput>
+
+The error is `deadlock detected` (SQLSTATE 40P01), and the application must catch it and run the transaction again, like a serialization failure from post 12. The fix that removes the cause is to lock in one fixed order, for example the lower account id first. Then nobody holds 102 while waiting for 101, so no circle can form. <Db13Order />
+
+Run the same two transfers with that rule and B simply waits for A:
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Both lock 101 and 102 in id order. B waits at its first lock and then runs; no deadlock.">
+```text
+A> BEGIN;
+A> SELECT id FROM account WHERE id IN (101, 102) ORDER BY id FOR UPDATE;
+A|  id  
+A| -----
+A|  101
+A|  102
+A| (2 rows)
+A| 
+B> BEGIN;
+B> SELECT id FROM account WHERE id IN (101, 102) ORDER BY id FOR UPDATE;
+A> UPDATE account SET cash_balance = cash_balance - 100 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance + 100 WHERE id = 102;
+A> COMMIT;
+B|  id  
+B| -----
+B|  101
+B|  102
+B| (2 rows)
+B| 
+B> UPDATE account SET cash_balance = cash_balance - 200 WHERE id = 102;
+B> UPDATE account SET cash_balance = cash_balance + 200 WHERE id = 101;
+B> COMMIT;
+```
+</TerminalOutput>
+
+The `psql` lines `\set VERBOSITY terse` at the top of the capture hide the `DETAIL` lines, which contain process ids that change on every run.
+
+> **Say it in an interview:** A deadlock is a circle of waits; PostgreSQL detects it after `deadlock_timeout` and aborts one transaction, so retry it, and prevent it by locking rows in one fixed order.
+
+## 6. MVCC: readers do not wait for writers
+
+Locking readers is safe but slow. If readers took shared locks, every reader would wait for every writer, and a long report would stop every trade on the rows it touches. PostgreSQL avoids that with **multiversion concurrency control** (MVCC): an update does not overwrite the row, it writes a new version (post 8). Old and new versions exist side by side, and each transaction looks at the versions that fit its snapshot.
+
+Each version carries two transaction ids in its header. `xmin` is the transaction that created it. `xmax` is the transaction that replaced or deleted it, or locked it, and 0 means no one has. A **snapshot** is the list of transactions that had committed at the moment the snapshot was taken. A version is visible to a snapshot when its `xmin` is in the snapshot and its `xmax` is not. A `READ COMMITTED` transaction takes a new snapshot for every statement; a `REPEATABLE READ` one takes a single snapshot at its first statement and keeps it.
+
+<Db13Mvcc />
+
+In the demo, B starts a `REPEATABLE READ` transaction and reads account 107: 5,000.00. Then A updates the balance to 6,000.00 and commits. The real ids are numbers that differ on every run, so the queries print `insert` and `update` for them, and `0` for an `xmax` that is not set. A sees the new version at a new address. B, in the same transaction, still sees the old one, and its `xmax` has now been stamped by A's update. After B commits, its next query sees 6,000.00.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="A new row has xmin insert and xmax 0. After A's update, B (snapshot from before) still sees the old version, now stamped with xmax update.">
+```text
+A> INSERT INTO account (id, customer_id, cash_balance) VALUES (107, 5, 5000.00);
+A> SELECT xmin::text::bigint AS t1 FROM account WHERE id = 107 \gset
+A> SELECT CASE WHEN xmin::text::bigint = :t1 THEN 'insert' ELSE 'update' END AS xmin, CASE WHEN xmax::text::bigint = 0 THEN '0' ELSE 'update' END AS xmax, ctid, id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+A|   xmin  | xmax |  ctid  | id  | cash_balance 
+A| --------+------+--------+-----+--------------
+A|  insert | 0    | (0,18) | 107 |      5000.00
+A| (1 row)
+A| 
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT xmin::text::bigint AS t1 FROM account WHERE id = 107 \gset
+B> SELECT id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  107 |      5000.00
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = 6000 WHERE id = 107;
+A> SELECT CASE WHEN xmin::text::bigint = :t1 THEN 'insert' ELSE 'update' END AS xmin, CASE WHEN xmax::text::bigint = 0 THEN '0' ELSE 'update' END AS xmax, ctid, id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+A|   xmin  | xmax |  ctid  | id  | cash_balance 
+A| --------+------+--------+-----+--------------
+A|  update | 0    | (0,19) | 107 |      6000.00
+A| (1 row)
+A| 
+B> SELECT CASE WHEN xmin::text::bigint = :t1 THEN 'insert' ELSE 'update' END AS xmin, CASE WHEN xmax::text::bigint = 0 THEN '0' ELSE 'update' END AS xmax, ctid, id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+B|   xmin  |  xmax  |  ctid  | id  | cash_balance 
+B| --------+--------+--------+-----+--------------
+B|  insert | update | (0,18) | 107 |      5000.00
+B| (1 row)
+B| 
+B> COMMIT;
+B> SELECT id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  107 |      6000.00
+B| (1 row)
+B| 
+```
+</TerminalOutput>
+
+<Db13Dead />
+
+No one waited: A's write did not wait for B's read, and B's read did not wait for A's write. The price is the old versions. A version that no snapshot can see any more is dead, and it still takes space until **VACUUM** reclaims it (autovacuum does this in the background). A transaction left open for hours keeps old versions alive, so tables grow. Keep transactions short here as well.
+
+> **Say it in an interview:** MVCC keeps several versions of a row with `xmin` and `xmax`, and each transaction reads the version its snapshot allows, so readers and writers do not block each other; VACUUM removes the dead versions.
+
+## 7. Snapshot isolation and write skew
+
+`REPEATABLE READ` in PostgreSQL is **snapshot isolation**: each transaction works on one frozen snapshot. If two transactions change the same row, the second one is stopped. But if they change different rows after reading the same data, nothing stops them, and the result can break a rule that no single transaction broke. That is **write skew**.
+
+The demo rule is that at least one trader must be on duty. Both An and Binh are on duty. A and B each check that two are on duty, then A takes An off duty and B takes Binh off duty. Different rows, so no lock conflict and no wait. Both commit.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Both sessions read 2 on duty and clear a different row; both commit and nobody is on duty.">
+```text
+A> CREATE TABLE duty (trader text PRIMARY KEY, on_duty boolean NOT NULL);
+A> INSERT INTO duty (trader, on_duty) VALUES ('An', true), ('Binh', true);
+A> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+A> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+A|  on_duty 
+A| ---------
+A|        2
+A| (1 row)
+A| 
+B> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+B|  on_duty 
+B| ---------
+B|        2
+B| (1 row)
+B| 
+A> UPDATE duty SET on_duty = false WHERE trader = 'An';
+B> UPDATE duty SET on_duty = false WHERE trader = 'Binh';
+A> COMMIT;
+B> COMMIT;
+A> SELECT trader, on_duty FROM duty ORDER BY trader;
+A|  trader | on_duty 
+A| --------+---------
+A|  An     | f
+A|  Binh   | f
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+Nobody is on duty. Each transaction was right about the snapshot it saw. Reset the table and run it again at `SERIALIZABLE`. PostgreSQL now remembers who read what, notices that A and B each read something the other wrote, and lets only one commit. The other gets `could not serialize access due to read/write dependencies among transactions` and has to run again, and on the retry it sees one trader on duty and stops.
+
+<Db13Skew />
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Same steps at SERIALIZABLE: A commits, B's COMMIT fails, and one trader is still on duty.">
+```text
+A> UPDATE duty SET on_duty = true;
+A> BEGIN ISOLATION LEVEL SERIALIZABLE;
+B> BEGIN ISOLATION LEVEL SERIALIZABLE;
+A> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+A|  on_duty 
+A| ---------
+A|        2
+A| (1 row)
+A| 
+B> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+B|  on_duty 
+B| ---------
+B|        2
+B| (1 row)
+B| 
+A> UPDATE duty SET on_duty = false WHERE trader = 'An';
+B> UPDATE duty SET on_duty = false WHERE trader = 'Binh';
+A> COMMIT;
+B> COMMIT;
+B| ERROR:  could not serialize access due to read/write dependencies among transactions
+A> SELECT trader, on_duty FROM duty ORDER BY trader;
+A|  trader | on_duty 
+A| --------+---------
+A|  An     | f
+A|  Binh   | t
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+`SERIALIZABLE` costs retries, and a few of them are not needed, because the check is cautious. The other cure is to take a lock yourself: `SELECT … FOR UPDATE` on the rows that the rule is about, so the two transactions meet at a lock. Choose by how often the conflict happens.
+
+> **Say it in an interview:** Snapshot isolation stops two writers of one row but not write skew across different rows; SERIALIZABLE aborts one of the pair, and the application retries.
+
+## 8. Optimistic or pessimistic
+
+Two ways to handle a conflict. **Pessimistic** locking assumes conflicts will happen, so it locks first with `SELECT … FOR UPDATE` and makes the others wait. **Optimistic** locking assumes they are rare, so it reads without a lock, and checks at write time that nobody changed the row in between. The usual check is a `version` column: the `UPDATE` carries `WHERE version = n` and raises the version. If it changes 0 rows, someone else got there first, so re-read and try again.
+
+<Db13Choice />
+
+In the demo A and B both read account 105 at version 0. A's update changes one row. B's update finds the version already 1, changes nothing, and gets back 0 rows, which is the signal to re-read and retry.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Both read version 0. A's update changes one row; B's finds version 1 and returns 0 rows.">
+```text
+A> ALTER TABLE account ADD COLUMN version integer NOT NULL DEFAULT 0;
+A> SELECT cash_balance, version FROM account WHERE id = 105 ORDER BY id;
+A|  cash_balance | version 
+A| --------------+---------
+A|      20000.00 |       0
+A| (1 row)
+A| 
+B> SELECT cash_balance, version FROM account WHERE id = 105 ORDER BY id;
+B|  cash_balance | version 
+B| --------------+---------
+B|      20000.00 |       0
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = 19000, version = version + 1 WHERE id = 105 AND version = 0 RETURNING id, version;
+A|  id  | version 
+A| -----+---------
+A|  105 |       1
+A| (1 row)
+A| 
+B> UPDATE account SET cash_balance = 18500, version = version + 1 WHERE id = 105 AND version = 0 RETURNING id, version;
+B|  id | version 
+B| ----+---------
+B| (0 rows)
+B| 
+```
+</TerminalOutput>
+
+Pessimistic fits rows that many sessions fight over, and short work between the read and the write: waiting is cheaper than a stream of failed tries. Optimistic fits rare conflicts, and long gaps, such as a form a person edits for minutes, where a lock would block everyone else. Avoid it on a hot row, where most attempts lose and retry. Avoid pessimistic locks that are held while waiting for a user or another service.
+
+> **Say it in an interview:** Pessimistic locks with `FOR UPDATE` and makes others wait; optimistic checks a version at write and retries on 0 rows. Pick pessimistic for hot rows and short work, optimistic for rare conflicts.
+
+## Remember this
+
+| Term | One line |
+|---|---|
+| **Shared, exclusive lock** | Many readers together; one writer alone. |
+| **Two-phase locking** | Grow with locks, then shrink; never lock after releasing. |
+| **Strict 2PL** | Write locks held until commit. |
+| **Row lock** | Taken by `UPDATE` and `SELECT … FOR UPDATE`, held until the transaction ends. |
+| **Deadlock** | A circle of waits; PostgreSQL aborts one transaction. |
+| **MVCC** | Several row versions; each reader sees the one its snapshot allows. |
+| **`xmin`, `xmax`** | The transaction that created a version; the one that replaced or locked it. |
+| **Write skew** | Two transactions, different rows, one broken rule. |
+
+1. To change a value you just read, lock it at the read with `SELECT … FOR UPDATE`.
+2. Lock rows in one fixed order, and catch `deadlock detected` and `could not serialize access` with a retry.
+3. Keep transactions short: they hold locks, hold back VACUUM, and queue schema changes.
+4. Set `lock_timeout` before a migration, so it gives up instead of queueing.
+5. A rule across several rows needs `SERIALIZABLE` or an explicit lock.
+6. Optimistic for rare conflicts, pessimistic for hot rows.
+
+## Asked in interviews
+
+<InterviewQ q="How does a database let two transactions work on the same row without corrupting it?" label="Hint for the answer">
+- Locks: a writer takes an exclusive row lock held until commit, and a conflicting request waits.
+- Two-phase locking (grow, then shrink; strict holds write locks to commit) makes the result serializable.
+- PostgreSQL adds row versions so readers take no locks.
+</InterviewQ>
+
+<InterviewQ q="Two sessions run SELECT balance, then UPDATE balance with a new value. What can go wrong and how do you fix it?" label="Hint for the answer">
+- Both read the same value, and the second write overwrites the first: a lost update.
+- Lock at the read with `SELECT … FOR UPDATE`, or do the arithmetic in one `UPDATE`.
+- Or use a version column and retry on 0 rows.
+</InterviewQ>
+
+<InterviewQ q="What is a deadlock, how is it detected, and how do you prevent it?" label="Hint for the answer">
+- A circle of waits: A holds 101 and wants 102, B holds 102 and wants 101.
+- PostgreSQL checks after `deadlock_timeout` and aborts one transaction with `deadlock detected`; the application retries.
+- Prevent it by locking rows in one fixed order and keeping transactions short.
+</InterviewQ>
+
+<InterviewQ q="What is MVCC, and why do readers not block writers in PostgreSQL?" label="Hint for the answer">
+- An update writes a new row version; each version has `xmin` and `xmax`.
+- A reader uses a snapshot and sees the versions that fit it, so it needs no lock.
+- Old versions are removed by VACUUM; long transactions delay that.
+</InterviewQ>
+
+<InterviewQ q="Explain write skew and how to prevent it." label="Hint for the answer">
+- Two transactions read the same data and change different rows; each passes the check, together they break the rule (two traders both go off duty).
+- Snapshot isolation allows it.
+- Use `SERIALIZABLE` and retry, or lock the rows the rule depends on.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Hai chương trình ở một công ty môi giới cùng lúc rút tiền khỏi account 101. Bài 12 nói transaction hứa điều gì và các isolation level cho phép những anomaly nào. Bài này mở phần của engine giữ lời hứa đó: transaction manager, với lock và các phiên bản dòng.
+
+| Ý tưởng | Vấn đề nó loại bỏ |
+|---|---|
+| **Lock** | Hai bên ghi cùng lúc vào một dòng. |
+| **Two-phase locking** | Một lịch lock cho kết quả giống như chạy lần lượt từng cái. |
+| **Row lock, `FOR UPDATE`** | Đọc-sửa-ghi dựa trên giá trị đã cũ. |
+| **Hàng đợi lock** | Một thay đổi schema đang chờ làm đứng mọi truy vấn trên bảng. |
+| **Deadlock** | Hai transaction chờ nhau mãi mãi. |
+| **MVCC** | Người đọc và người ghi chặn nhau. |
+| **Write skew** | Hai transaction đều đúng mà cộng lại phá luật. |
+| **Lạc quan và bi quan** | Chọn giữa chờ lock và thử lại. |
+
+<Db01Engine highlight="tx" />
+
+<Db13Alone />
+
+## 1. Lock: ai được chạm vào dòng lúc này
+
+Giả sử hai chương trình cùng đọc account 101, cùng thấy 50.000,00, rồi mỗi bên ghi lại kết quả của mình. Lần ghi thứ hai đè lần ghi đầu, và một lần rút tiền biến mất. Cách chữa đơn giản nhất là mỗi lúc chỉ cho một transaction làm việc trên một dòng, các transaction khác phải chờ. Engine làm việc đó bằng lock.
+
+**Lock** là một ghi chú đặt trên một thứ, một dòng hoặc cả bảng, nói ai đang dùng nó và dùng kiểu gì. Có hai loại cơ bản. Lock **shared** nghĩa là "tôi đang đọc", và nhiều transaction có thể cùng giữ. Lock **exclusive** nghĩa là "tôi đang sửa", và nó cần cả thứ đó cho riêng mình. Một yêu cầu xung đột với lock đang được giữ phải chờ tới khi lock đó được thả.
+
+<Db13Compat />
+
+Lock manager là một phần của transaction manager ở bài 1. Nó giữ bảng ai đang giữ gì và ai đang chờ, và PostgreSQL cho xem qua view `pg_locks`. Lock làm cho việc ghi an toàn, và có cái giá: mỗi lần chờ là thời gian người dùng không lấy lại được, nên câu hỏi đáng quan tâm luôn là cần ít lock tới mức nào, giữ ngắn tới mức nào thì đủ.
+
+> **Nói khi phỏng vấn:** Lock shared cho nhiều người đọc cùng vào, lock exclusive chỉ nhận một người ghi một mình, và yêu cầu xung đột phải chờ.
+
+## 2. Two-phase locking: luật làm cho lock đúng
+
+Xin và thả lock tùy ý thì chưa đủ. Transaction A có thể khóa một dòng, sửa, thả nó, rồi mới khóa dòng khác; giữa chừng B chen vào và thấy một nửa việc của A. Luật kinh điển bịt khe hở này là **two-phase locking** (2PL). Một transaction có hai pha: ở pha tăng nó chỉ xin lock, và từ lúc thả lock đầu tiên nó ở pha giảm và không được xin thêm lock nào. Thời điểm của lock cuối cùng gọi là lock point.
+
+<Db13TwoPl />
+
+Lịch chạy sinh ra theo luật đó luôn serializable (bài 12): cho kết quả giống như chạy các transaction lần lượt, theo thứ tự lock point của chúng. Đó là chứng minh rằng lock có thể tạo ảo giác chạy một mình. Hệ thống thật dùng dạng **strict**: lock ghi được giữ tới khi commit hoặc rollback. Khi đó không ai đọc hay ghi đè một giá trị có thể còn bị rollback, nên không có dirty read và abort dây chuyền.
+
+Cái giá là việc chờ, cộng với nguy cơ hai transaction chờ nhau (mục 5). PostgreSQL không dùng 2PL cho mọi thứ. Bên ghi giữ row lock tới khi transaction kết thúc, đúng luật strict, nhưng `SELECT` thường không lấy row lock nào mà dùng phiên bản dòng (mục 6).
+
+> **Nói khi phỏng vấn:** Two-phase locking nghĩa là transaction không bao giờ xin lock sau khi đã thả một lock; với lock ghi giữ tới commit (strict 2PL), kết quả serializable.
+
+## 3. Row lock trong PostgreSQL
+
+Trong PostgreSQL, `UPDATE` khóa từng dòng nó đổi, và lock giữ tới khi transaction commit hoặc rollback. Bên ghi thứ hai vào cùng dòng phải chờ. Việc đọc không bị chặn. Trong demo, A trừ 1.000 khỏi account 101 và chưa commit; B đọc account và nhận giá trị cũ ngay, rồi `UPDATE` của B thì chờ.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Session A giữ row lock; B đọc giá trị cũ rồi chờ. pg_stat_activity cho thấy B chờ một transaction id.">
+```text
+A> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 1000 WHERE id = 101;
+B> BEGIN;
+B> SELECT id, cash_balance FROM account WHERE id = 101 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  101 |     50000.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = cash_balance - 500 WHERE id = 101;
+A> SELECT wait_event_type, wait_event, query FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND pid <> pg_backend_pid() ORDER BY query;
+A|  wait_event_type |  wait_event   |                                query                                 
+A| -----------------+---------------+----------------------------------------------------------------------
+A|  Lock            | transactionid | UPDATE account SET cash_balance = cash_balance - 500 WHERE id = 101;
+A| (1 row)
+A| 
+A> COMMIT;
+B> SELECT id, cash_balance FROM account WHERE id = 101 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  101 |     48500.00
+B| (1 row)
+B| 
+B> COMMIT;
+```
+</TerminalOutput>
+
+<Db13RowLock />
+
+Dòng của `pg_stat_activity` cho thấy B đang chờ gì: một lock trên transaction id, là cách PostgreSQL nói "đang chờ một transaction khác kết thúc". Khi A commit, update của B chạy tiếp và áp lên số dư mới, 49.000,00, ra 48.500,00.
+
+Ứng dụng thường đọc một giá trị, quyết định, rồi ghi. Với `SELECT` thường, hai session có thể đọc cùng một số dư và quyết định dựa trên dữ liệu cũ. `SELECT … FOR UPDATE` lấy row lock ngay lúc đọc, nên session thứ hai chờ ở bước đọc và nhận giá trị sau khi session đầu xong. Ở đây A khóa account 103 và B xin cùng lock đó. B bị kẹt tới khi A commit, rồi B đọc được 50.000,00, không phải 80.000,00 lúc nó xin.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="SELECT … FOR UPDATE của B chờ A. Khi A commit, B đọc 50000.00 và đi tiếp.">
+```text
+A> BEGIN;
+A> SELECT cash_balance FROM account WHERE id = 103 FOR UPDATE;
+A|  cash_balance 
+A| --------------
+A|      80000.00
+A| (1 row)
+A| 
+B> BEGIN;
+B> SELECT cash_balance FROM account WHERE id = 103 FOR UPDATE;
+A> UPDATE account SET cash_balance = cash_balance - 30000 WHERE id = 103;
+A> COMMIT;
+B|  cash_balance 
+B| --------------
+B|      50000.00
+B| (1 row)
+B| 
+B> UPDATE account SET cash_balance = cash_balance - 20000 WHERE id = 103;
+B> COMMIT;
+```
+</TerminalOutput>
+
+<Db13Lost />
+
+Row lock không nằm trong một bảng ở bộ nhớ. PostgreSQL ghi nó vào header của dòng (trường `xmax` ở mục 6). Một triệu dòng bị khóa không tốn bộ nhớ cho lock, nhưng lấy row lock thì có ghi vào page.
+
+Hàng đợi công việc là một trường hợp đặc biệt. Nhiều worker cùng muốn job chưa ai nhận kế tiếp, và nếu tất cả khóa job đầu tiên thì chỉ một người chạy, còn lại chờ. Thêm `SKIP LOCKED`, như `SELECT id FROM job ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, khiến worker bỏ qua các dòng đã bị khóa, nên mỗi worker nhận một job khác nhau mà không chờ. Cái giá là dòng bị bỏ qua vô hình với truy vấn đó, nên nó dành cho hàng đợi, không dành cho tổng chính xác.
+
+> **Nói khi phỏng vấn:** `UPDATE` khóa dòng tới khi commit; để đọc-sửa-ghi an toàn, khóa ngay lúc đọc bằng `SELECT … FOR UPDATE`, và dùng `SKIP LOCKED` cho hàng đợi công việc.
+
+## 4. Lock bảng và hàng đợi phía sau
+
+Mỗi câu lệnh còn lấy một lock trên bảng. `SELECT` lấy loại yếu, chỉ xung đột với loại mạnh nhất, `UPDATE` lấy loại mạnh hơn một chút, và hầu hết dạng `ALTER TABLE` lấy `ACCESS EXCLUSIVE`, xung đột với mọi thứ, kể cả đọc. Các yêu cầu lock xếp hàng chờ theo thứ tự đến.
+
+GoCardless, một công ty thanh toán, đã mô tả hàng đợi đó làm gì với API của họ. Một migration đã được lên lịch thêm foreign key vào một bảng. Migration xin lock exclusive, nhưng một truy vấn đọc chạy lâu đang dùng bảng, nên nó phải chờ truy vấn đọc xong. Mọi truy vấn API đến sau migration đều xếp hàng sau nó, vì lock exclusive đang chờ cũng chặn các yêu cầu đến sau. Yêu cầu dồn lại và client bị timeout. API ngừng khoảng 15 giây. Khi chạy lại đúng migration đó trên một bản backup, nó xong trong vài trăm mili giây. Migration không hề chậm; nó chỉ phải đứng trong hàng đợi.
+
+<Db13Queue />
+
+Từ đó có hai thói quen. Giữ transaction ngắn, vì một truy vấn đọc dài bị bỏ quên giữ một lock mà thay đổi schema đến sau phải chờ. Và trước migration hãy đặt `lock_timeout` bằng khoảng chờ mà ứng dụng chịu được: migration sẽ bỏ cuộc với một lỗi thay vì xếp hàng, và bạn chạy lại sau. Demo chạy `ALTER TABLE` duy nhất ở mục 8 trên bảng rảnh, nên nó xong ngay.
+
+> **Nói khi phỏng vấn:** Một lock `ACCESS EXCLUSIVE` đang chờ chặn mọi truy vấn đến sau trên bảng, nên thay đổi schema đứng sau một truy vấn đọc dài có thể làm đứng cả dịch vụ; đặt `lock_timeout` và giữ transaction ngắn.
+
+## 5. Deadlock: chờ nhau thành vòng tròn
+
+Lock tạo ra một nguy hiểm mới. A chuyển tiền từ 101 sang 102, còn B chuyển tiền từ 102 sang 101. A khóa 101, B khóa 102. Rồi A xin 102 và B xin 101. Mỗi bên chờ lock mà bên kia đang giữ, và không bên nào tiếp tục được. Đó là **deadlock**.
+
+<Db13Deadlock />
+
+PostgreSQL không chờ mãi. Một session đã chờ quá `deadlock_timeout` (mặc định 1 giây) sẽ xem ai đang chờ ai, và nếu thấy vòng tròn thì kết thúc một transaction bằng một lỗi. Transaction còn lại nhận được lock và chạy xong. Trong demo mỗi bước nghỉ 1,5 giây, dài hơn timeout, để việc phát hiện xảy ra giữa các bước. `UPDATE` thứ hai của B là bên bị kết thúc, và B rollback.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="A và B lấy 101 và 102 theo thứ tự ngược nhau. PostgreSQL kết thúc câu lệnh của B bằng deadlock detected; A chạy xong.">
+```text
+A> BEGIN;
+B> BEGIN;
+A> UPDATE account SET cash_balance = cash_balance - 100 WHERE id = 101;
+B> UPDATE account SET cash_balance = cash_balance - 200 WHERE id = 102;
+A> UPDATE account SET cash_balance = cash_balance + 100 WHERE id = 102;
+B> UPDATE account SET cash_balance = cash_balance + 200 WHERE id = 101;
+B| ERROR:  deadlock detected
+B> ROLLBACK;
+A> COMMIT;
+```
+</TerminalOutput>
+
+Lỗi là `deadlock detected` (SQLSTATE 40P01), và ứng dụng phải bắt nó rồi chạy lại transaction, giống lỗi serialization ở bài 12. Cách chữa đúng nguyên nhân là khóa theo một thứ tự cố định, ví dụ account id nhỏ trước. Khi đó không ai giữ 102 mà chờ 101, nên không vòng tròn nào hình thành. <Db13Order />
+
+Chạy lại hai lần chuyển tiền đó với luật này thì B chỉ chờ A:
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Cả hai khóa 101 rồi 102 theo thứ tự id. B chờ ở lock đầu rồi chạy; không deadlock.">
+```text
+A> BEGIN;
+A> SELECT id FROM account WHERE id IN (101, 102) ORDER BY id FOR UPDATE;
+A|  id  
+A| -----
+A|  101
+A|  102
+A| (2 rows)
+A| 
+B> BEGIN;
+B> SELECT id FROM account WHERE id IN (101, 102) ORDER BY id FOR UPDATE;
+A> UPDATE account SET cash_balance = cash_balance - 100 WHERE id = 101;
+A> UPDATE account SET cash_balance = cash_balance + 100 WHERE id = 102;
+A> COMMIT;
+B|  id  
+B| -----
+B|  101
+B|  102
+B| (2 rows)
+B| 
+B> UPDATE account SET cash_balance = cash_balance - 200 WHERE id = 102;
+B> UPDATE account SET cash_balance = cash_balance + 200 WHERE id = 101;
+B> COMMIT;
+```
+</TerminalOutput>
+
+Các dòng `\set VERBOSITY terse` của `psql` ở đầu bản capture ẩn các dòng `DETAIL`, vì chúng chứa process id đổi mỗi lần chạy.
+
+> **Nói khi phỏng vấn:** Deadlock là một vòng chờ; PostgreSQL phát hiện sau `deadlock_timeout` và hủy một transaction, nên hãy retry, và phòng bằng cách khóa các dòng theo một thứ tự cố định.
+
+## 6. MVCC: người đọc không chờ người ghi
+
+Khóa cả người đọc thì an toàn nhưng chậm. Nếu người đọc lấy lock shared, mọi người đọc sẽ chờ mọi người ghi, và một báo cáo dài sẽ dừng mọi giao dịch trên các dòng nó chạm tới. PostgreSQL tránh điều đó bằng **multiversion concurrency control** (MVCC): update không ghi đè dòng mà ghi một phiên bản mới (bài 8). Bản cũ và bản mới tồn tại cạnh nhau, và mỗi transaction nhìn các phiên bản hợp với snapshot của nó.
+
+Mỗi phiên bản mang hai transaction id trong header. `xmin` là transaction đã tạo ra nó. `xmax` là transaction đã thay thế hoặc xóa nó, hoặc khóa nó, và 0 nghĩa là chưa ai làm. **Snapshot** là danh sách các transaction đã commit tại lúc lấy snapshot. Một phiên bản thấy được với snapshot khi `xmin` của nó nằm trong snapshot còn `xmax` thì không. Transaction `READ COMMITTED` lấy snapshot mới cho mỗi câu lệnh; transaction `REPEATABLE READ` chỉ lấy một snapshot ở câu lệnh đầu và giữ nó.
+
+<Db13Mvcc />
+
+Trong demo, B bắt đầu một transaction `REPEATABLE READ` và đọc account 107: 5.000,00. Rồi A update số dư thành 6.000,00 và commit. Các id thật là những số đổi mỗi lần chạy, nên truy vấn in `insert` và `update` thay cho chúng, và `0` cho `xmax` chưa được đặt. A thấy phiên bản mới ở địa chỉ mới. B, trong cùng transaction, vẫn thấy bản cũ, và `xmax` của nó giờ đã được update của A đóng dấu. Sau khi B commit, truy vấn kế tiếp của B thấy 6.000,00.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Dòng mới có xmin insert và xmax 0. Sau update của A, B (snapshot từ trước) vẫn thấy bản cũ, nay đã có xmax update.">
+```text
+A> INSERT INTO account (id, customer_id, cash_balance) VALUES (107, 5, 5000.00);
+A> SELECT xmin::text::bigint AS t1 FROM account WHERE id = 107 \gset
+A> SELECT CASE WHEN xmin::text::bigint = :t1 THEN 'insert' ELSE 'update' END AS xmin, CASE WHEN xmax::text::bigint = 0 THEN '0' ELSE 'update' END AS xmax, ctid, id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+A|   xmin  | xmax |  ctid  | id  | cash_balance 
+A| --------+------+--------+-----+--------------
+A|  insert | 0    | (0,18) | 107 |      5000.00
+A| (1 row)
+A| 
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> SELECT xmin::text::bigint AS t1 FROM account WHERE id = 107 \gset
+B> SELECT id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  107 |      5000.00
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = 6000 WHERE id = 107;
+A> SELECT CASE WHEN xmin::text::bigint = :t1 THEN 'insert' ELSE 'update' END AS xmin, CASE WHEN xmax::text::bigint = 0 THEN '0' ELSE 'update' END AS xmax, ctid, id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+A|   xmin  | xmax |  ctid  | id  | cash_balance 
+A| --------+------+--------+-----+--------------
+A|  update | 0    | (0,19) | 107 |      6000.00
+A| (1 row)
+A| 
+B> SELECT CASE WHEN xmin::text::bigint = :t1 THEN 'insert' ELSE 'update' END AS xmin, CASE WHEN xmax::text::bigint = 0 THEN '0' ELSE 'update' END AS xmax, ctid, id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+B|   xmin  |  xmax  |  ctid  | id  | cash_balance 
+B| --------+--------+--------+-----+--------------
+B|  insert | update | (0,18) | 107 |      5000.00
+B| (1 row)
+B| 
+B> COMMIT;
+B> SELECT id, cash_balance FROM account WHERE id = 107 ORDER BY id;
+B|  id  | cash_balance 
+B| -----+--------------
+B|  107 |      6000.00
+B| (1 row)
+B| 
+```
+</TerminalOutput>
+
+<Db13Dead />
+
+Không ai phải chờ: lần ghi của A không chờ lần đọc của B, và lần đọc của B không chờ lần ghi của A. Cái giá là các phiên bản cũ. Một phiên bản mà không snapshot nào còn thấy được là phiên bản chết, và nó vẫn chiếm chỗ tới khi **VACUUM** thu hồi (autovacuum làm việc này ở nền). Một transaction bị bỏ mở hàng giờ giữ các phiên bản cũ sống, nên bảng phình ra. Ở đây cũng phải giữ transaction ngắn.
+
+> **Nói khi phỏng vấn:** MVCC giữ nhiều phiên bản của một dòng với `xmin` và `xmax`, và mỗi transaction đọc phiên bản mà snapshot của nó cho phép, nên người đọc và người ghi không chặn nhau; VACUUM dọn các phiên bản chết.
+
+## 7. Snapshot isolation và write skew
+
+`REPEATABLE READ` trong PostgreSQL là **snapshot isolation**: mỗi transaction làm việc trên một snapshot đóng băng. Nếu hai transaction đổi cùng một dòng, cái thứ hai bị chặn. Nhưng nếu chúng đổi các dòng khác nhau sau khi đọc cùng một dữ liệu thì không gì chặn được, và kết quả có thể phá một luật mà không transaction nào đơn lẻ phá. Đó là **write skew**.
+
+Luật trong demo là phải có ít nhất một trader đang trực. An và Binh đều đang trực. A và B mỗi bên kiểm tra thấy hai người đang trực, rồi A cho An nghỉ trực và B cho Binh nghỉ trực. Hai dòng khác nhau, nên không xung đột lock và không chờ. Cả hai commit.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Cả hai session đọc thấy 2 người trực và mỗi bên cho một dòng nghỉ; cả hai commit và không còn ai trực.">
+```text
+A> CREATE TABLE duty (trader text PRIMARY KEY, on_duty boolean NOT NULL);
+A> INSERT INTO duty (trader, on_duty) VALUES ('An', true), ('Binh', true);
+A> BEGIN ISOLATION LEVEL REPEATABLE READ;
+B> BEGIN ISOLATION LEVEL REPEATABLE READ;
+A> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+A|  on_duty 
+A| ---------
+A|        2
+A| (1 row)
+A| 
+B> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+B|  on_duty 
+B| ---------
+B|        2
+B| (1 row)
+B| 
+A> UPDATE duty SET on_duty = false WHERE trader = 'An';
+B> UPDATE duty SET on_duty = false WHERE trader = 'Binh';
+A> COMMIT;
+B> COMMIT;
+A> SELECT trader, on_duty FROM duty ORDER BY trader;
+A|  trader | on_duty 
+A| --------+---------
+A|  An     | f
+A|  Binh   | f
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+Không còn ai trực. Mỗi transaction đúng với snapshot nó thấy. Đặt lại bảng và chạy lại ở `SERIALIZABLE`. Lần này PostgreSQL nhớ ai đã đọc gì, nhận ra A và B mỗi bên đã đọc thứ mà bên kia ghi, và chỉ cho một bên commit. Bên còn lại nhận `could not serialize access due to read/write dependencies among transactions` và phải chạy lại, và khi chạy lại nó thấy một trader đang trực và dừng.
+
+<Db13Skew />
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Cùng các bước ở SERIALIZABLE: A commit, COMMIT của B lỗi, và vẫn còn một trader trực.">
+```text
+A> UPDATE duty SET on_duty = true;
+A> BEGIN ISOLATION LEVEL SERIALIZABLE;
+B> BEGIN ISOLATION LEVEL SERIALIZABLE;
+A> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+A|  on_duty 
+A| ---------
+A|        2
+A| (1 row)
+A| 
+B> SELECT count(*) AS on_duty FROM duty WHERE on_duty;
+B|  on_duty 
+B| ---------
+B|        2
+B| (1 row)
+B| 
+A> UPDATE duty SET on_duty = false WHERE trader = 'An';
+B> UPDATE duty SET on_duty = false WHERE trader = 'Binh';
+A> COMMIT;
+B> COMMIT;
+B| ERROR:  could not serialize access due to read/write dependencies among transactions
+A> SELECT trader, on_duty FROM duty ORDER BY trader;
+A|  trader | on_duty 
+A| --------+---------
+A|  An     | f
+A|  Binh   | t
+A| (2 rows)
+A| 
+```
+</TerminalOutput>
+
+`SERIALIZABLE` tốn các lần retry, và một số lần không cần thiết vì phép kiểm tra thận trọng. Cách chữa khác là tự lấy lock: `SELECT … FOR UPDATE` trên các dòng mà luật nói tới, để hai transaction gặp nhau ở một lock. Chọn theo mức độ xung đột xảy ra thường xuyên tới đâu.
+
+> **Nói khi phỏng vấn:** Snapshot isolation chặn hai bên ghi cùng một dòng nhưng không chặn write skew giữa các dòng khác nhau; SERIALIZABLE hủy một trong hai, và ứng dụng retry.
+
+## 8. Lạc quan hay bi quan
+
+Có hai cách xử lý xung đột. Khóa **bi quan** cho rằng xung đột sẽ xảy ra, nên khóa trước bằng `SELECT … FOR UPDATE` và bắt bên khác chờ. Khóa **lạc quan** cho rằng xung đột hiếm, nên đọc không lock, và kiểm tra lúc ghi xem có ai đổi dòng ở giữa không. Cách kiểm thường dùng là cột `version`: `UPDATE` mang `WHERE version = n` và tăng version. Nếu nó đổi 0 dòng, ai đó đã tới trước, nên đọc lại và thử lại.
+
+<Db13Choice />
+
+Trong demo, A và B cùng đọc account 105 ở version 0. Update của A đổi một dòng. Update của B thấy version đã là 1, không đổi gì, và nhận về 0 dòng, là tín hiệu để đọc lại và thử lại.
+
+<TerminalOutput command="two psql sessions, A and B" label="PostgreSQL 17 · psql" caption="Cả hai đọc version 0. Update của A đổi một dòng; update của B thấy version 1 và trả về 0 dòng.">
+```text
+A> ALTER TABLE account ADD COLUMN version integer NOT NULL DEFAULT 0;
+A> SELECT cash_balance, version FROM account WHERE id = 105 ORDER BY id;
+A|  cash_balance | version 
+A| --------------+---------
+A|      20000.00 |       0
+A| (1 row)
+A| 
+B> SELECT cash_balance, version FROM account WHERE id = 105 ORDER BY id;
+B|  cash_balance | version 
+B| --------------+---------
+B|      20000.00 |       0
+B| (1 row)
+B| 
+A> UPDATE account SET cash_balance = 19000, version = version + 1 WHERE id = 105 AND version = 0 RETURNING id, version;
+A|  id  | version 
+A| -----+---------
+A|  105 |       1
+A| (1 row)
+A| 
+B> UPDATE account SET cash_balance = 18500, version = version + 1 WHERE id = 105 AND version = 0 RETURNING id, version;
+B|  id | version 
+B| ----+---------
+B| (0 rows)
+B| 
+```
+</TerminalOutput>
+
+Bi quan hợp với các dòng nhiều session tranh nhau, và việc ngắn giữa đọc và ghi: chờ rẻ hơn một chuỗi lần thử thất bại. Lạc quan hợp khi xung đột hiếm và khoảng cách dài, như một biểu mẫu người dùng sửa hàng phút mà lock sẽ chặn mọi người khác. Tránh nó trên dòng nóng, nơi đa số lần thử thua rồi retry. Tránh lock bi quan bị giữ trong lúc chờ người dùng hoặc một dịch vụ khác.
+
+> **Nói khi phỏng vấn:** Bi quan khóa bằng `FOR UPDATE` và bắt bên khác chờ; lạc quan kiểm version lúc ghi và retry khi 0 dòng. Chọn bi quan cho dòng nóng và việc ngắn, lạc quan cho xung đột hiếm.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Lock shared, exclusive** | Nhiều người đọc cùng nhau; một người ghi một mình. |
+| **Two-phase locking** | Tăng lock rồi giảm; không bao giờ xin lock sau khi đã thả. |
+| **Strict 2PL** | Lock ghi giữ tới khi commit. |
+| **Row lock** | Do `UPDATE` và `SELECT … FOR UPDATE` lấy, giữ tới khi transaction kết thúc. |
+| **Deadlock** | Vòng chờ; PostgreSQL hủy một transaction. |
+| **MVCC** | Nhiều phiên bản dòng; mỗi người đọc thấy bản mà snapshot cho phép. |
+| **`xmin`, `xmax`** | Transaction đã tạo một phiên bản; transaction đã thay thế hoặc khóa nó. |
+| **Write skew** | Hai transaction, hai dòng khác nhau, một luật bị phá. |
+
+1. Muốn đổi một giá trị vừa đọc, khóa nó ngay lúc đọc bằng `SELECT … FOR UPDATE`.
+2. Khóa các dòng theo một thứ tự cố định, và bắt `deadlock detected` và `could not serialize access` bằng retry.
+3. Giữ transaction ngắn: chúng giữ lock, giữ chân VACUUM, và làm thay đổi schema phải xếp hàng.
+4. Đặt `lock_timeout` trước migration, để nó bỏ cuộc thay vì xếp hàng.
+5. Luật trải qua nhiều dòng cần `SERIALIZABLE` hoặc lock tường minh.
+6. Lạc quan cho xung đột hiếm, bi quan cho dòng nóng.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Database cho hai transaction làm việc trên cùng một dòng mà không làm hỏng dữ liệu bằng cách nào?" label="Gợi ý trả lời">
+- Lock: bên ghi lấy row lock exclusive giữ tới commit, và yêu cầu xung đột phải chờ.
+- Two-phase locking (tăng rồi giảm; strict giữ lock ghi tới commit) làm kết quả serializable.
+- PostgreSQL thêm phiên bản dòng để người đọc không lấy lock.
+</InterviewQ>
+
+<InterviewQ q="Hai session chạy SELECT balance rồi UPDATE balance với giá trị mới. Điều gì có thể sai và sửa thế nào?" label="Gợi ý trả lời">
+- Cả hai đọc cùng một giá trị, và lần ghi thứ hai đè lần đầu: lost update.
+- Khóa ngay lúc đọc bằng `SELECT … FOR UPDATE`, hoặc tính ngay trong một câu `UPDATE`.
+- Hoặc dùng cột version và retry khi 0 dòng.
+</InterviewQ>
+
+<InterviewQ q="Deadlock là gì, được phát hiện thế nào, và phòng ra sao?" label="Gợi ý trả lời">
+- Một vòng chờ: A giữ 101 và muốn 102, B giữ 102 và muốn 101.
+- PostgreSQL kiểm tra sau `deadlock_timeout` và hủy một transaction với `deadlock detected`; ứng dụng retry.
+- Phòng bằng cách khóa các dòng theo một thứ tự cố định và giữ transaction ngắn.
+</InterviewQ>
+
+<InterviewQ q="MVCC là gì, và vì sao trong PostgreSQL người đọc không chặn người ghi?" label="Gợi ý trả lời">
+- Update ghi một phiên bản dòng mới; mỗi phiên bản có `xmin` và `xmax`.
+- Người đọc dùng snapshot và thấy các phiên bản hợp với nó, nên không cần lock.
+- Phiên bản cũ do VACUUM dọn; transaction dài làm việc đó chậm lại.
+</InterviewQ>
+
+<InterviewQ q="Giải thích write skew và cách phòng." label="Gợi ý trả lời">
+- Hai transaction đọc cùng dữ liệu và đổi các dòng khác nhau; mỗi bên qua được phép kiểm, cộng lại phá luật (hai trader cùng nghỉ trực).
+- Snapshot isolation cho phép điều đó.
+- Dùng `SERIALIZABLE` và retry, hoặc khóa các dòng mà luật phụ thuộc vào.
+</InterviewQ>
+
+</Vi>

@@ -1,0 +1,1135 @@
+---
+title: "Query processing: how a database runs a query"
+title_vi: "Xử lý truy vấn: database chạy một câu SQL như thế nào"
+description: "What a database does after a SQL query arrives: the plan as a tree of operators, how to read EXPLAIN ANALYZE, three join algorithms, and sorts that spill to disk."
+description_vi: "Database làm gì sau khi một câu SQL đến: plan là cây các operator, cách đọc EXPLAIN ANALYZE, ba thuật toán join, và sort tràn xuống đĩa."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "sql", "query-plan", "explain", "join", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "2021-03-09 High number of database statement timeouts (production issue 3875)", author: "GitLab Infrastructure Team", url: "https://gitlab.com/gitlab-com/gl-infra/production/-/work_items/3875" }
+  - { title: "PostgreSQL 17 documentation: Using EXPLAIN", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/using-explain.html" }
+  - { title: "PostgreSQL 17 documentation: Planner cost constants", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/runtime-config-query.html#RUNTIME-CONFIG-QUERY-CONSTANTS" }
+  - { title: "PostgreSQL 17 documentation: Resource consumption (work_mem)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/runtime-config-resource.html" }
+  - { title: "PostgreSQL 17 documentation: Overview of PostgreSQL internals, the path of a query", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/query-path.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db10Agg from '../../components/mdx/Db10Agg.astro';
+import Db10Cost from '../../components/mdx/Db10Cost.astro';
+import Db10Costs from '../../components/mdx/Db10Costs.astro';
+import Db10Hash from '../../components/mdx/Db10Hash.astro';
+import Db10Merge from '../../components/mdx/Db10Merge.astro';
+import Db10Nested from '../../components/mdx/Db10Nested.astro';
+import Db10Paths from '../../components/mdx/Db10Paths.astro';
+import Db10Read from '../../components/mdx/Db10Read.astro';
+import Db10Sort from '../../components/mdx/Db10Sort.astro';
+import Db10Tree from '../../components/mdx/Db10Tree.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+A brokerage app sends the database a line of SQL such as `SELECT * FROM orders WHERE account_id = 10042`. The text says which rows it wants and nothing about how to find them. This post follows a query from the moment its text arrives: the plan the database builds, how to read that plan with `EXPLAIN`, and the algorithms it uses to join tables, sort rows and group them.
+
+| Idea | The problem it removes |
+|---|---|
+| **Parser, planner, executor** | A statement that says what to return and not how. |
+| **Query plan** | One question that can be answered in many ways. |
+| **EXPLAIN, EXPLAIN ANALYZE** | Guessing how a query really runs. |
+| **Nested loop, hash join, merge join** | Joining two large tables the slow way. |
+| **Sort and work_mem** | A sort that quietly spills to disk. |
+| **HashAggregate, GroupAggregate** | Grouping rows that arrive in no useful order. |
+
+<Db01Engine highlight="executor" />
+
+## 1. From SQL text to rows
+
+On 9 March 2021, GitLab.com returned error pages to every user for about two and a half hours, and CI jobs stalled; traffic fell by about 65%. GitLab's own incident review says a large number of expensive queries were running badly on the primary database, with query times from milliseconds to over two minutes. The fix was one command, `ANALYZE namespaces`, which gave the planner fresh statistics about the table. The review ties the bad plans to stale statistics and to a PostgreSQL 11 planner bug with `IN (…)` subqueries that return more than 200 rows, fixed in version 12. The incident was about how the database chose to run queries, not about the SQL text.
+
+SQL says which rows to return and never how to find them. Between the text and the rows, three parts of the engine from post 1 work in turn. The **parser** reads the text, checks the grammar and checks that every table and column exists. The **planner** takes the checked statement and works out how to run it: scan or index lookup, which join algorithm, in which order. One query has many possible plans at very different cost, so the planner estimates each and keeps the cheapest. The **executor** then runs that plan against storage, the pages of post 8, and sends rows back to the client.
+
+<Db10Paths />
+
+This post opens the executor, because the plan is its instruction sheet: every line `EXPLAIN` prints is a step the executor will take, and you can measure how each step went. Why the planner chooses one plan over another is the subject of post 11. The figure uses the demo's `orders` table, which holds 1,000,030 rows. For the orders of one customer with two accounts, the planner can look up each account's orders through an index, scored at 5,608, or scan all of `orders` and match rows in memory, scored at 22,011. Section 2 explains what those scores are.
+
+> **Say it in an interview:** SQL says what to return; the parser checks it, the planner picks the cheapest of many ways to run it, and the executor runs that plan, which `EXPLAIN` shows.
+
+## 2. A plan is a tree of operators
+
+To the executor a plan is a tree. Each node, called an **operator**, does one small job: read a table, filter rows, join two inputs, sort, aggregate. A node takes rows from its child nodes and hands rows to its parent, and the root hands them to the client. The executor works by pulling: it asks the root for a row, the root asks a child, and so on down to the leaves, which read pages from storage. Rows travel up one at a time, so a filter can pass a row on before its input is finished. A few operators, such as a sort or the building of a hash table, must take in all their input before they can give out a first row.
+
+`EXPLAIN` prints the tree for a statement without running it. The simplest plan is a filter on a column that has no index:
+
+```sql
+EXPLAIN SELECT * FROM orders WHERE qty = 1000;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A plan with one node. Seq Scan reads the whole table and keeps the rows where qty is 1000.">
+```text
+                          QUERY PLAN                           
+---------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=20106 width=41)
+   Filter: (qty = 1000)
+(2 rows)
+```
+</TerminalOutput>
+
+`Seq Scan` is a **sequential scan**: the operator reads every page of the table in order and keeps the rows that pass the filter. The numbers in the first parentheses are the planner's estimates. `cost=0.00..21855.38` is the cost before the first row comes out and the cost of all rows, `rows=20106` is how many rows it expects to return, and `width=41` is the average row size in bytes.
+
+A cost has no unit like milliseconds. It is the planner's own score, built from prices kept in settings, and it exists so that plans can be compared. This one can be rebuilt by hand from the page count of `orders` and three prices:
+
+```sql
+SELECT relpages, reltuples::bigint AS reltuples FROM pg_class WHERE relname = 'orders';
+SELECT name, setting FROM pg_settings WHERE name IN ('seq_page_cost', 'cpu_tuple_cost', 'cpu_operator_cost') ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="9,355 pages, 1,000,030 rows, and the three prices the cost is made from.">
+```text
+ relpages | reltuples 
+----------+-----------
+     9355 |   1000030
+(1 row)
+
+       name        | setting 
+-------------------+---------
+ cpu_operator_cost | 0.0025
+ cpu_tuple_cost    | 0.01
+ seq_page_cost     | 1
+(3 rows)
+```
+</TerminalOutput>
+
+<Db10Cost />
+
+Reading a page costs 1, handling a row 0.01 and testing the filter on a row 0.0025: 9,355 × 1 + 1,000,030 × 0.01 + 1,000,030 × 0.0025 = 21,855.375, which prints as 21,855.38. The plan's number is nothing but pages and rows times three prices.
+
+A join gives the tree a second child. The join examples in this post use an index on `orders (account_id)`, and a `trade` for every filled bulk order, which section 4 adds. The index is created like this:
+
+```sql
+CREATE INDEX orders_account_idx ON orders (account_id);
+CREATE INDEX trade_order_idx ON trade (order_id);
+```
+
+The next statement lists the orders of one customer by joining `account` to `orders`. `COSTS OFF` hides the numbers so that only the shape shows:
+
+```sql
+EXPLAIN (COSTS OFF)
+SELECT a.id, o.id, o.symbol
+FROM account a
+JOIN orders o ON o.account_id = a.id
+WHERE a.customer_id = 1500;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The plan as a tree: a Nested Loop with two children, the second of which has a child of its own.">
+```text
+                     QUERY PLAN                      
+-----------------------------------------------------
+ Nested Loop
+   ->  Seq Scan on account a
+         Filter: (customer_id = 1500)
+   ->  Bitmap Heap Scan on orders o
+         Recheck Cond: (a.id = account_id)
+         ->  Bitmap Index Scan on orders_account_idx
+               Index Cond: (account_id = a.id)
+(7 rows)
+```
+</TerminalOutput>
+
+<Db10Tree />
+
+Indentation is depth and each `->` is a child. The root is a Nested Loop with two children. The Seq Scan on `account` is the first; the Bitmap Heap Scan on `orders` is the second, and it has a child of its own: the Bitmap Index Scan finds row addresses through `orders_account_idx` (post 9) and the Bitmap Heap Scan above it reads those rows from the table.
+
+> **Say it in an interview:** A plan is a tree of operators; the executor pulls rows up from the leaves, and cost is the planner's own score, built from the pages and rows a plan touches.
+
+## 3. Reading EXPLAIN and EXPLAIN ANALYZE
+
+`EXPLAIN` stops at the estimates. `EXPLAIN ANALYZE` runs the query and adds what really happened, so the two can be compared line by line. Because it runs the statement, an `INSERT`, `UPDATE` or `DELETE` under `EXPLAIN ANALYZE` changes data; wrap it in `BEGIN` and `ROLLBACK` to look and then undo. The options `TIMING OFF` and `SUMMARY OFF` drop the timings so that this post's output is the same on every run; on your own machine leave them out to see the time spent in each node.
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF) SELECT * FROM orders WHERE qty = 1000;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The same Seq Scan, run for real: 20,106 rows expected and 20,106 returned.">
+```text
+                                        QUERY PLAN                                         
+-------------------------------------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=20106 width=41) (actual rows=20106 loops=1)
+   Filter: (qty = 1000)
+   Rows Removed by Filter: 979924
+(3 rows)
+```
+</TerminalOutput>
+
+Every node line has the same parts, taken apart below: the operator, the estimated cost and rows, and in a second pair of parentheses the real row count and `loops`. Here the planner expected 20,106 rows and got 20,106; the demo reads every row when it gathers statistics, so this estimate is exact. The line `Rows Removed by Filter: 979924` says the scan read 1,000,030 rows and threw away all but 20,106. That is a lot of work to throw away.
+
+<Db10Read />
+
+The join of section 2 shows what `loops` means. This time it is for customer 1, who has two accounts:
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF)
+SELECT a.id, o.id, o.symbol
+FROM account a
+JOIN orders o ON o.account_id = a.id
+WHERE a.customer_id = 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The join for customer 1: the inner Bitmap Heap Scan ran twice (loops=2) and returned 5 rows per run.">
+```text
+                                                    QUERY PLAN                                                    
+------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=12.13..5608.44 rows=1988 width=12) (actual rows=10 loops=1)
+   ->  Seq Scan on account a  (cost=0.00..19.58 rows=2 width=4) (actual rows=2 loops=1)
+         Filter: (customer_id = 1)
+         Rows Removed by Filter: 1004
+   ->  Bitmap Heap Scan on orders o  (cost=12.13..2784.49 rows=994 width=12) (actual rows=5 loops=2)
+         Recheck Cond: (a.id = account_id)
+         Heap Blocks: exact=2
+         ->  Bitmap Index Scan on orders_account_idx  (cost=0.00..11.88 rows=994 width=0) (actual rows=5 loops=2)
+               Index Cond: (account_id = a.id)
+(9 rows)
+```
+</TerminalOutput>
+
+Read it from the leaves up. The Seq Scan on `account` returned 2 rows, accounts 101 and 106, and removed 1,004. The Bitmap Heap Scan on `orders` ran twice, `loops=2`, once for each account. Its `actual rows=5` is the average per run, so it returned 5 × 2 = 10 rows, which matches the Nested Loop's `actual rows=10`. Always multiply `actual rows` by `loops` before comparing a node with its parent.
+
+Now compare `rows=994` with `actual rows=5`. The planner expected about 994 orders per account, the average over all 1,006 accounts; these two accounts have 6 and 4. The Nested Loop's own estimate, 1,988 rows, is off by the same factor. A gap this large means the planner guessed wrong about the data. Here the plan is still fine; in other queries a wrong guess leads to a slow plan. Where such guesses come from is a subject of its own.
+
+| Look at | It tells you |
+|---|---|
+| `actual rows` times `loops` | How many rows the node really produced. |
+| `rows` against `actual rows` | Whether the planner guessed right about the data. |
+| `Rows Removed by Filter` | Rows read and thrown away; a large number next to a small `actual rows` is a scan reading much to keep little. |
+| `Sort Method`, `Batches` | Whether a sort or a hash spilled to disk (sections 4 and 5). |
+
+> **Say it in an interview:** EXPLAIN shows the plan with estimates; EXPLAIN ANALYZE runs it and adds actual rows and loops. Multiply rows by loops and compare with the estimate: a big gap shows where the planner guessed wrong.
+
+## 4. Three ways to join
+
+A join pairs rows of two tables that satisfy a condition, here an `orders` row with its `account` row. The executor has three algorithms for it. They return the same rows but do very different amounts of work, and each one wins in a different situation.
+
+| Algorithm | How it works | Wins when | Limits |
+|---|---|---|---|
+| **Nested loop** | For each row of the outer input, look up its matches in the inner input. | The outer side is small and the inner side has an index on the join column. | Work is outer rows times one inner lookup; works for any join condition. |
+| **Hash join** | Build a hash table from one input, then probe it with each row of the other. | Both inputs are large and unsorted. | Equality only; the table should fit in memory. |
+| **Merge join** | Walk two inputs, both sorted on the join column, side by side. | Both inputs already arrive sorted, or the result must be sorted. | Equality only; needs sorted input. |
+
+The plan of section 3 is a **nested loop**. The outer input produced 2 accounts, and for each one the inner side made one index lookup. The work is the number of outer rows times the cost of one lookup, so it is the best choice while the outer side is small.
+
+<Db10Nested />
+
+To see what the planner turned down, the next statement switches nested loops off for a single statement, inside `BEGIN` and `ROLLBACK` (`SET LOCAL` lasts only until the block ends):
+
+```sql
+BEGIN;
+SET LOCAL enable_nestloop = off;
+EXPLAIN
+SELECT a.id, o.id, o.symbol
+FROM account a
+JOIN orders o ON o.account_id = a.id
+WHERE a.customer_id = 1;
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With nested loops off, the planner falls back to a hash join that reads all 1,000,030 orders: cost 22,011 against 5,608.">
+```text
+                               QUERY PLAN                                
+-------------------------------------------------------------------------
+ Hash Join  (cost=19.60..22011.04 rows=1988 width=12)
+   Hash Cond: (o.account_id = a.id)
+   ->  Seq Scan on orders o  (cost=0.00..19355.30 rows=1000030 width=12)
+   ->  Hash  (cost=19.58..19.58 rows=2 width=4)
+         ->  Seq Scan on account a  (cost=0.00..19.58 rows=2 width=4)
+               Filter: (customer_id = 1)
+(6 rows)
+```
+</TerminalOutput>
+
+The second-best plan reads all 1,000,030 orders to serve two accounts. The `enable_*` settings are for experiments like this one; they do not belong in application code.
+
+Now change the question: the total quantity ordered through the 111 accounts with a cash balance over 90,000. That is 111 outer rows, and a nested loop would make 111 lookups of about 1,000 orders each. The sum also needs `qty`, a column the index does not hold, so each lookup would visit the table too. The planner picks a **hash join**:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT count(*), sum(o.qty)
+FROM orders o
+JOIN account a ON a.id = o.account_id
+WHERE a.cash_balance > 90000;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A hash join: the Hash node builds a table of 111 accounts, and 1,000,030 orders probe it.">
+```text
+                            QUERY PLAN                             
+-------------------------------------------------------------------
+ Aggregate (actual rows=1 loops=1)
+   ->  Hash Join (actual rows=111514 loops=1)
+         Hash Cond: (o.account_id = a.id)
+         ->  Seq Scan on orders o (actual rows=1000030 loops=1)
+         ->  Hash (actual rows=111 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 12kB
+               ->  Seq Scan on account a (actual rows=111 loops=1)
+                     Filter: (cash_balance > '90000'::numeric)
+                     Rows Removed by Filter: 895
+(9 rows)
+```
+</TerminalOutput>
+
+The Hash node builds a hash table from the 111 accounts (`Buckets: 1024  Batches: 1  Memory Usage: 12kB`). The Hash Join then reads `orders` once; for each order it hashes `account_id` and looks for it in the table. The cost per order is one hash lookup instead of one index lookup. The planner builds the table on the side that makes the smaller table, here the 111 accounts, so that it stays small. A hash of a value says nothing about order, so a hash join cannot serve a `<` or `BETWEEN` condition.
+
+<Db10Hash />
+
+The third algorithm needs sorted input. The bulk data has no trades, so the demo adds one for each filled order:
+
+```sql
+INSERT INTO trade (id, order_id, qty, price, executed_at)
+SELECT 1000 + row_number() OVER (ORDER BY id), id, qty, price, created_at + interval '1 minute'
+FROM orders
+WHERE status = 'filled' AND id > 1000
+ORDER BY id;
+```
+
+```sql
+SELECT (SELECT count(*) FROM orders) AS orders, (SELECT count(*) FROM trade) AS trades;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The demo's trade table now holds 899,487 rows.">
+```text
+ orders  | trades 
+---------+--------
+ 1000030 | 899487
+(1 row)
+```
+</TerminalOutput>
+
+Joining `orders` to `trade`, sorted by order id, gives a **merge join**:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, t.id
+FROM orders o
+JOIN trade t ON t.order_id = o.id
+ORDER BY o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A merge join: both inputs come out of an index already sorted by order id.">
+```text
+                                    QUERY PLAN                                     
+-----------------------------------------------------------------------------------
+ Merge Join (actual rows=899487 loops=1)
+   Merge Cond: (o.id = t.order_id)
+   ->  Index Only Scan using orders_pkey on orders o (actual rows=1000030 loops=1)
+         Heap Fetches: 0
+   ->  Index Scan using trade_order_idx on trade t (actual rows=899487 loops=1)
+(5 rows)
+```
+</TerminalOutput>
+
+Both inputs arrive sorted on the join key: `orders_pkey` gives the orders by id and `trade_order_idx` gives the trades by `order_id`. So the join is one pass over both with two pointers, and it needs no sort and no hash table. Because the output is sorted by `o.id`, the `ORDER BY` costs nothing extra either. A hash join would have to build a table of 1,000,030 rows and then sort its output; the planner priced that at 168,169 against 69,710.
+
+<Db10Merge />
+
+To compare the three fairly, a small helper in the demo file, `plan_cost()`, asks the planner for the total cost of a query with two of the algorithms switched off. The last column is the cost of the plan the planner picks when all three are allowed:
+
+```sql
+WITH q(name, sql) AS (VALUES
+  ('A: one customer, 2 accounts',
+   $q$SELECT a.id, o.id, o.symbol FROM account a JOIN orders o ON o.account_id = a.id WHERE a.customer_id = 1$q$),
+  ('B: 111 accounts, sum of qty',
+   $q$SELECT count(*), sum(o.qty) FROM orders o JOIN account a ON a.id = o.account_id WHERE a.cash_balance > 90000$q$),
+  ('C: orders with trades, sorted',
+   $q$SELECT o.id, t.id FROM orders o JOIN trade t ON t.order_id = o.id ORDER BY o.id$q$))
+SELECT name,
+       round(plan_cost(sql, true, false, false)) AS nested_loop,
+       round(plan_cost(sql, false, true, false)) AS hash_join,
+       round(plan_cost(sql, false, false, true)) AS merge_join,
+       round(plan_cost(sql, true, true, true))   AS planner_picks
+FROM q
+ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Three queries, each priced with one join algorithm at a time. The planner's pick is always the cheapest.">
+```text
+             name              | nested_loop | hash_join | merge_join | planner_picks 
+-------------------------------+-------------+-----------+------------+---------------
+ A: one customer, 2 accounts   |        5608 |     22011 |      58537 |          5608
+ B: 111 accounts, sum of qty   |       39418 |     22564 |      60172 |         22564
+ C: orders with trades, sorted |      438989 |    168169 |      69710 |         69710
+(3 rows)
+```
+</TerminalOutput>
+
+<Db10Costs />
+
+Each query has a different winner. Nested loop grows with the number of outer rows, hash join with the size of its inputs, and merge join with the cost of getting both inputs sorted, which is zero when an index already does it. What decides is how many rows the outer side gives, whether an index or a sorted order is already there, and whether the hash table fits in memory.
+
+> **Say it in an interview:** Nested loop wins with a small outer side and an index on the inner side, hash join with two large unsorted inputs and an equality condition, and merge join when both inputs already come sorted. Work grows differently in each.
+
+## 5. Sort and the work_mem limit
+
+Sorting appears in `ORDER BY`, in merge joins and in grouping. A Sort node cannot return its first row until it has read all its input. It sorts in memory while the rows fit within `work_mem`, a setting that caps the memory of one sort or one hash table in a plan; the default is 4 MB. Here is a sort of all 1,000,030 orders by price:
+
+```sql
+SHOW work_mem;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, price FROM orders ORDER BY price, id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The sort does not fit in 4 MB: it writes about 20 MB of sorted runs to temporary files.">
+```text
+ work_mem 
+----------
+ 4MB
+(1 row)
+
+                       QUERY PLAN                       
+--------------------------------------------------------
+ Sort (actual rows=1000030 loops=1)
+   Sort Key: price, id
+   Sort Method: external merge  Disk: 20608kB
+   ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(4 rows)
+```
+</TerminalOutput>
+
+`Sort Method: external merge  Disk: 20608kB` means the rows did not fit. The sort cut the input into chunks, sorted each chunk in memory, wrote each one to a temporary file as a sorted run, and merged the runs. It finishes, but it pays to write and read the disk. With more memory for this one block:
+
+```sql
+BEGIN;
+SET LOCAL work_mem = '256MB';
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, price FROM orders ORDER BY price, id;
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With work_mem at 256 MB the same sort stays in memory.">
+```text
+                       QUERY PLAN                       
+--------------------------------------------------------
+ Sort (actual rows=1000030 loops=1)
+   Sort Key: price, id
+   Sort Method: quicksort  Memory: 55827kB
+   ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(4 rows)
+```
+</TerminalOutput>
+
+<Db10Sort />
+
+Now it is `quicksort  Memory: 55827kB`: the whole sort in memory. The memory and disk figures measure different things, so do not compare them with each other. If the query needs only the first few rows, the sort never has to hold them all:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, price FROM orders ORDER BY price, id LIMIT 10;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="With LIMIT 10 the sort keeps only the best 10 rows seen so far.">
+```text
+                          QUERY PLAN                          
+--------------------------------------------------------------
+ Limit (actual rows=10 loops=1)
+   ->  Sort (actual rows=10 loops=1)
+         Sort Key: price, id
+         Sort Method: top-N heapsort  Memory: 25kB
+         ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(5 rows)
+```
+</TerminalOutput>
+
+`work_mem` applies to each sort or hash table in a plan, not to a whole query or connection. A plan with several sorts and hashes can use several times `work_mem`, and many connections multiply that. So raise it for one session or one statement, as `SET LOCAL` did above, rather than for the whole server. Hash tables get a larger limit, `work_mem` times `hash_mem_multiplier`, which is 2 by default: 8 MB here. This plan runs the merge join of section 4 as a hash join, so both limits show:
+
+```sql
+SHOW hash_mem_multiplier;
+BEGIN;
+SET LOCAL enable_mergejoin = off;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, t.id
+FROM orders o
+JOIN trade t ON t.order_id = o.id
+ORDER BY o.id;
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The hash did not fit in 8 MB and was split into 8 batches; the Sort on top spilled as well.">
+```text
+ hash_mem_multiplier 
+---------------------
+ 2
+(1 row)
+
+                              QUERY PLAN                              
+----------------------------------------------------------------------
+ Sort (actual rows=899487 loops=1)
+   Sort Key: o.id
+   Sort Method: external merge  Disk: 15912kB
+   ->  Hash Join (actual rows=899487 loops=1)
+         Hash Cond: (t.order_id = o.id)
+         ->  Seq Scan on trade t (actual rows=899487 loops=1)
+         ->  Hash (actual rows=1000030 loops=1)
+               Buckets: 262144  Batches: 8  Memory Usage: 6446kB
+               ->  Seq Scan on orders o (actual rows=1000030 loops=1)
+(9 rows)
+```
+</TerminalOutput>
+
+The hash table on `orders` kept only its `id` column and still did not fit, so it was split into 8 batches, written to disk and joined batch by batch (`Batches: 8`). The Sort above it spilled too. The cheapest sort is none at all: the merge join of section 4 got its order from an index, and so would an `ORDER BY id` read through `orders_pkey`.
+
+> **Say it in an interview:** A sort or a hash table stays in memory up to `work_mem` and spills to temporary files beyond it; the plan says `external merge Disk` or `Batches` above 1. Raise `work_mem` for one session, not for everyone.
+
+## 6. Aggregation: hash or sorted
+
+Grouping, as in `GROUP BY` with `count` or `sum`, must bring the rows of each group together. PostgreSQL has two ways. `HashAggregate` keeps a hash table with one entry per group and updates the right entry as each row arrives, so the rows may come in any order:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT status, count(*) FROM orders GROUP BY status;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Three statuses, three hash table entries, 24 kB.">
+```text
+                       QUERY PLAN                       
+--------------------------------------------------------
+ HashAggregate (actual rows=3 loops=1)
+   Group Key: status
+   Batches: 1  Memory Usage: 24kB
+   ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(4 rows)
+```
+</TerminalOutput>
+
+The memory it needs grows with the number of groups, not with the number of rows. `GroupAggregate` needs its input sorted by the group key, so that the rows of a group sit together; it keeps one running group and emits a result row when the key changes:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT account_id, count(*) FROM orders GROUP BY account_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The index hands out account_id in order, so the grouping needs no sort and no hash table.">
+```text
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ GroupAggregate (actual rows=1006 loops=1)
+   Group Key: account_id
+   ->  Index Only Scan using orders_account_idx on orders (actual rows=1000030 loops=1)
+         Heap Fetches: 0
+(4 rows)
+```
+</TerminalOutput>
+
+<Db10Agg />
+
+Here the sorted input is free: the Index Only Scan on `orders_account_idx` returns `account_id` in order, so there is no Sort and no hash table. Without such an index the planner would have to sort first, at the price of section 5, or use a hash table, and it takes the cheaper. A hash aggregate with very many groups can itself spill to disk when its table passes the memory limit; the plan then shows `Batches` above 1.
+
+> **Say it in an interview:** HashAggregate keeps one hash entry per group and needs no order; GroupAggregate needs sorted input and keeps one running group, so it is cheap when an index already gives the order.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Parser, planner, executor** | Check the text; choose the cheapest plan; run it. |
+| **Plan, operator** | A tree of operators; each takes rows from its children and hands rows to its parent. |
+| **Seq Scan** | Reads every page of the table and keeps the rows that pass the filter. |
+| **Cost** | The planner's own score: pages and rows touched times fixed prices. Not seconds. |
+| **EXPLAIN, EXPLAIN ANALYZE** | The plan with estimates; the plan run for real, with actual rows and loops. |
+| **loops** | How many times a node ran; multiply it by `actual rows`. |
+| **Nested loop** | One inner lookup per outer row; best with a small outer side and an index on the inner side. |
+| **Hash join** | Build a hash table on one side, probe it with the other; equality only. |
+| **Merge join** | Walk two sorted inputs together in one pass. |
+| **work_mem** | The memory cap of one sort or hash table; beyond it the work spills to disk. |
+| **HashAggregate, GroupAggregate** | Group with a hash table; group over input sorted by the key. |
+
+1. To see how a query runs, put `EXPLAIN` in front of it; to see what really happened, use `EXPLAIN ANALYZE`, and wrap a write in `BEGIN` and `ROLLBACK`.
+2. Read from the leaves up. Multiply `actual rows` by `loops` and compare with `rows`; a big gap means the planner guessed wrong about the data.
+3. `Rows Removed by Filter` far above `actual rows` means the scan reads a lot to keep a little.
+4. A small outer side with an index on the inner join column suits a nested loop, two large inputs suit a hash join, and two inputs that are already sorted suit a merge join.
+5. `Sort Method: external merge Disk`, or `Batches` above 1, means the work spilled past `work_mem`. Fix the query first; raise `work_mem` for one session second.
+
+## Asked in interviews
+
+<InterviewQ q="What happens between a SQL statement arriving at the database and the rows coming back?">
+- The parser checks the text, the tables and the columns.
+- The planner prices many ways to run it and keeps the cheapest plan.
+- The executor runs that plan against storage and sends rows to the client.
+</InterviewQ>
+
+<InterviewQ q="What is a query plan, and how do you read EXPLAIN ANALYZE?">
+- A plan is a tree of operators; each takes rows from its children and hands rows up.
+- EXPLAIN ANALYZE runs the query and shows actual rows and loops next to the estimates.
+- Multiply rows by loops, compare with the estimate, and check Rows Removed by Filter: a big gap or a big discard shows where to look.
+</InterviewQ>
+
+<InterviewQ q="Compare nested loop, hash join and merge join. When does each win?">
+- Nested loop: one inner lookup per outer row; best with a small outer side and an index on the inner side.
+- Hash join: build a table on the smaller side, probe with the other; best with two large unsorted inputs and an equality condition.
+- Merge join: one pass over two inputs sorted on the join key; best when an index already gives the order, or the result must be sorted.
+</InterviewQ>
+
+<InterviewQ q="A plan shows Sort Method: external merge Disk. What does it mean and what do you do?">
+- The sort did not fit in work_mem, so it wrote sorted runs to temporary files and merged them.
+- First ask whether the sort is needed: an index that gives the order removes it, and LIMIT shrinks it.
+- Then raise work_mem for that session or statement, not for the whole server, because it applies per sort and hash.
+</InterviewQ>
+
+<InterviewQ q="When does the database group with a HashAggregate and when with a GroupAggregate?">
+- HashAggregate keeps one hash entry per group; it needs no order and its memory grows with the number of groups.
+- GroupAggregate needs input sorted by the group key and keeps one running group.
+- It is cheap when an index already gives the order; otherwise the planner compares sorting first with hashing.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Một app môi giới gửi cho database một dòng SQL như `SELECT * FROM orders WHERE account_id = 10042`. Câu chữ đó nói nó muốn những dòng nào và không nói gì về cách tìm. Bài này đi theo một câu truy vấn từ lúc câu chữ tới nơi: plan mà database dựng ra, cách đọc plan đó bằng `EXPLAIN`, và các thuật toán nó dùng để join bảng, sắp xếp dòng và gom nhóm chúng.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Parser, planner, executor** | Một câu lệnh nói trả về gì mà không nói trả về bằng cách nào. |
+| **Query plan** | Một câu hỏi có thể trả lời bằng nhiều cách. |
+| **EXPLAIN, EXPLAIN ANALYZE** | Đoán xem câu truy vấn thật sự chạy ra sao. |
+| **Nested loop, hash join, merge join** | Join hai bảng lớn theo cách chậm. |
+| **Sort và work_mem** | Một lần sort âm thầm tràn xuống đĩa. |
+| **HashAggregate, GroupAggregate** | Gom nhóm các dòng đến theo thứ tự chẳng có ích. |
+
+<Db01Engine highlight="executor" />
+
+## 1. Từ câu SQL tới các dòng kết quả
+
+Ngày 9/3/2021, GitLab.com trả trang lỗi cho mọi người dùng trong khoảng hai tiếng rưỡi, và các job CI bị kẹt; lưu lượng giảm khoảng 65%. Bản đánh giá sự cố của chính GitLab nói rằng rất nhiều truy vấn đắt đang chạy tệ trên database chính, với thời gian từ vài mili giây tới hơn hai phút. Cách sửa là một lệnh, `ANALYZE namespaces`, giúp planner có thống kê mới về bảng. Bản đánh giá gắn các plan tệ với thống kê cũ và với một lỗi planner của PostgreSQL 11 với truy vấn con `IN (…)` trả về hơn 200 dòng, đã sửa ở bản 12. Sự cố nằm ở cách database chọn chạy truy vấn, không nằm ở câu chữ SQL.
+
+SQL nói trả về những dòng nào và không bao giờ nói tìm chúng bằng cách nào. Giữa câu chữ và các dòng, ba phần của engine ở bài 1 làm việc lần lượt. **Parser** đọc câu chữ, kiểm tra ngữ pháp và kiểm tra mọi bảng, cột đều tồn tại. **Planner** nhận câu lệnh đã được kiểm tra và tìm cách chạy nó: quét hay tra bằng index, dùng thuật toán join nào, theo thứ tự nào. Một truy vấn có nhiều plan khả dĩ với chi phí rất khác nhau, nên planner ước tính từng plan và giữ plan rẻ nhất. **Executor** rồi chạy plan đó trên storage, các trang của bài 8, và gửi dòng về cho client.
+
+<Db10Paths />
+
+Bài này mở executor, vì plan là tờ hướng dẫn của nó: mỗi dòng `EXPLAIN` in ra là một bước executor sẽ làm, và bạn đo được từng bước chạy ra sao. Vì sao planner chọn plan này mà không chọn plan kia là chủ đề của bài 11. Hình dùng bảng `orders` của demo, có 1.000.030 dòng. Với các lệnh của một customer có hai account, planner có thể tra các lệnh của từng account qua index, chấm 5.608, hoặc quét cả `orders` rồi ghép dòng trong bộ nhớ, chấm 22.011. Mục 2 giải thích các điểm số đó là gì.
+
+> **Nói khi phỏng vấn:** SQL nói trả về gì; parser kiểm tra nó, planner chọn cách rẻ nhất trong nhiều cách chạy, và executor chạy plan đó, thứ mà `EXPLAIN` hiển thị.
+
+## 2. Plan là một cây các operator
+
+Với executor, plan là một cây. Mỗi node, gọi là **operator**, làm một việc nhỏ: đọc một bảng, lọc dòng, join hai đầu vào, sort, gom nhóm. Một node nhận dòng từ các node con và đưa dòng cho node cha, còn gốc đưa chúng cho client. Executor làm việc theo kiểu kéo: nó xin gốc một dòng, gốc xin một node con, cứ thế xuống tới các lá, nơi đọc trang từ storage. Dòng đi lên từng dòng một, nên một bộ lọc có thể chuyển dòng đi trước khi đầu vào của nó đọc xong. Một số operator, như sort hay việc dựng hash table, phải nhận hết đầu vào rồi mới đưa ra được dòng đầu tiên.
+
+`EXPLAIN` in cái cây của một câu lệnh mà không chạy nó. Plan đơn giản nhất là bộ lọc trên một cột không có index:
+
+```sql
+EXPLAIN SELECT * FROM orders WHERE qty = 1000;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một plan chỉ có một node. Seq Scan đọc cả bảng và giữ các dòng có qty bằng 1000.">
+```text
+                          QUERY PLAN                           
+---------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=20106 width=41)
+   Filter: (qty = 1000)
+(2 rows)
+```
+</TerminalOutput>
+
+`Seq Scan` là **sequential scan** (quét tuần tự): operator đọc mọi trang của bảng theo thứ tự và giữ các dòng qua được bộ lọc. Các số trong cặp ngoặc đầu là ước tính của planner. `cost=0.00..21855.38` là chi phí trước khi dòng đầu ra và chi phí của tất cả dòng, `rows=20106` là số dòng nó dự kiến trả về, còn `width=41` là kích thước dòng trung bình tính bằng byte.
+
+Cost không có đơn vị như mili giây. Nó là điểm số riêng của planner, dựng từ các đơn giá nằm trong setting, và tồn tại để so sánh các plan. Con số này dựng lại bằng tay được từ số trang của `orders` và ba đơn giá:
+
+```sql
+SELECT relpages, reltuples::bigint AS reltuples FROM pg_class WHERE relname = 'orders';
+SELECT name, setting FROM pg_settings WHERE name IN ('seq_page_cost', 'cpu_tuple_cost', 'cpu_operator_cost') ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="9.355 trang, 1.000.030 dòng, và ba đơn giá tạo nên cost.">
+```text
+ relpages | reltuples 
+----------+-----------
+     9355 |   1000030
+(1 row)
+
+       name        | setting 
+-------------------+---------
+ cpu_operator_cost | 0.0025
+ cpu_tuple_cost    | 0.01
+ seq_page_cost     | 1
+(3 rows)
+```
+</TerminalOutput>
+
+<Db10Cost />
+
+Đọc một trang tốn 1, xử lý một dòng tốn 0,01 và kiểm tra bộ lọc trên một dòng tốn 0,0025: 9.355 × 1 + 1.000.030 × 0,01 + 1.000.030 × 0,0025 = 21.855,375, in ra là 21.855,38. Con số của plan chẳng là gì ngoài số trang và số dòng nhân với ba đơn giá.
+
+Một phép join cho cái cây thêm một node con. Các ví dụ join trong bài dùng một index trên `orders (account_id)`, và một `trade` cho mỗi order đã khớp trong dữ liệu bulk, phần mục 4 sẽ thêm. Index được tạo như sau:
+
+```sql
+CREATE INDEX orders_account_idx ON orders (account_id);
+CREATE INDEX trade_order_idx ON trade (order_id);
+```
+
+Câu lệnh kế tiếp liệt kê các lệnh của một customer bằng cách join `account` với `orders`. `COSTS OFF` ẩn các con số để chỉ còn lại hình dạng:
+
+```sql
+EXPLAIN (COSTS OFF)
+SELECT a.id, o.id, o.symbol
+FROM account a
+JOIN orders o ON o.account_id = a.id
+WHERE a.customer_id = 1500;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Plan dưới dạng cây: một Nested Loop có hai node con, node thứ hai lại có một node con riêng.">
+```text
+                     QUERY PLAN                      
+-----------------------------------------------------
+ Nested Loop
+   ->  Seq Scan on account a
+         Filter: (customer_id = 1500)
+   ->  Bitmap Heap Scan on orders o
+         Recheck Cond: (a.id = account_id)
+         ->  Bitmap Index Scan on orders_account_idx
+               Index Cond: (account_id = a.id)
+(7 rows)
+```
+</TerminalOutput>
+
+<Db10Tree />
+
+Thụt lề là độ sâu và mỗi `->` là một node con. Gốc là một Nested Loop có hai node con. Seq Scan on `account` là node thứ nhất; Bitmap Heap Scan on `orders` là node thứ hai, và nó có một node con riêng: Bitmap Index Scan tìm địa chỉ dòng qua `orders_account_idx` (bài 9), còn Bitmap Heap Scan phía trên nó đọc các dòng đó từ bảng.
+
+> **Nói khi phỏng vấn:** Plan là một cây các operator; executor kéo dòng lên từ các lá, và cost là điểm số riêng của planner, dựng từ số trang và số dòng mà plan chạm tới.
+
+## 3. Đọc EXPLAIN và EXPLAIN ANALYZE
+
+`EXPLAIN` dừng ở các ước tính. `EXPLAIN ANALYZE` chạy truy vấn và thêm vào điều thực sự xảy ra, nên có thể so hai thứ từng dòng một. Vì nó chạy câu lệnh thật, một `INSERT`, `UPDATE` hay `DELETE` dưới `EXPLAIN ANALYZE` sẽ đổi dữ liệu; hãy bọc nó trong `BEGIN` và `ROLLBACK` để xem rồi hoàn tác. Các tùy chọn `TIMING OFF` và `SUMMARY OFF` bỏ phần thời gian để kết quả trong bài giống nhau ở mọi lần chạy; trên máy bạn, hãy bỏ chúng đi để thấy thời gian tốn ở từng node.
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF) SELECT * FROM orders WHERE qty = 1000;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Chính Seq Scan đó, chạy thật: dự kiến 20.106 dòng và trả về 20.106 dòng.">
+```text
+                                        QUERY PLAN                                         
+-------------------------------------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..21855.38 rows=20106 width=41) (actual rows=20106 loops=1)
+   Filter: (qty = 1000)
+   Rows Removed by Filter: 979924
+(3 rows)
+```
+</TerminalOutput>
+
+Mỗi dòng node có cùng các phần, tách ra ở hình dưới: operator, cost và số dòng ước tính, và trong cặp ngoặc thứ hai là số dòng thật và `loops`. Ở đây planner dự kiến 20.106 dòng và nhận 20.106; demo đọc mọi dòng khi thu thập thống kê, nên ước tính này chính xác. Dòng `Rows Removed by Filter: 979924` nói rằng phép quét đã đọc 1.000.030 dòng và vứt hết trừ 20.106 dòng. Đó là rất nhiều việc để rồi vứt đi.
+
+<Db10Read />
+
+Phép join ở mục 2 cho thấy `loops` nghĩa là gì. Lần này là cho customer 1, người có hai account:
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF, SUMMARY OFF)
+SELECT a.id, o.id, o.symbol
+FROM account a
+JOIN orders o ON o.account_id = a.id
+WHERE a.customer_id = 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Phép join cho customer 1: Bitmap Heap Scan phía trong chạy hai lần (loops=2) và mỗi lần trả 5 dòng.">
+```text
+                                                    QUERY PLAN                                                    
+------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=12.13..5608.44 rows=1988 width=12) (actual rows=10 loops=1)
+   ->  Seq Scan on account a  (cost=0.00..19.58 rows=2 width=4) (actual rows=2 loops=1)
+         Filter: (customer_id = 1)
+         Rows Removed by Filter: 1004
+   ->  Bitmap Heap Scan on orders o  (cost=12.13..2784.49 rows=994 width=12) (actual rows=5 loops=2)
+         Recheck Cond: (a.id = account_id)
+         Heap Blocks: exact=2
+         ->  Bitmap Index Scan on orders_account_idx  (cost=0.00..11.88 rows=994 width=0) (actual rows=5 loops=2)
+               Index Cond: (account_id = a.id)
+(9 rows)
+```
+</TerminalOutput>
+
+Hãy đọc từ lá lên. Seq Scan on `account` trả về 2 dòng, account 101 và 106, và loại 1.004 dòng. Bitmap Heap Scan on `orders` chạy hai lần, `loops=2`, mỗi account một lần. `actual rows=5` của nó là trung bình mỗi lần chạy, nên nó trả về 5 × 2 = 10 dòng, khớp với `actual rows=10` của Nested Loop. Luôn nhân `actual rows` với `loops` trước khi so một node với node cha.
+
+Giờ so `rows=994` với `actual rows=5`. Planner dự kiến khoảng 994 order mỗi account, trung bình trên cả 1.006 account; hai account này có 6 và 4. Ước tính của chính Nested Loop, 1.988 dòng, lệch cùng một hệ số. Khoảng cách lớn thế này nghĩa là planner đã đoán sai về dữ liệu. Ở đây plan vẫn ổn; ở các truy vấn khác, một lần đoán sai dẫn tới plan chậm. Những dự đoán đó đến từ đâu là một chủ đề riêng.
+
+| Nhìn vào | Nó cho bạn biết |
+|---|---|
+| `actual rows` nhân `loops` | Node thật sự tạo ra bao nhiêu dòng. |
+| `rows` so với `actual rows` | Planner có đoán đúng về dữ liệu hay không. |
+| `Rows Removed by Filter` | Số dòng đọc rồi vứt; số lớn cạnh một `actual rows` nhỏ nghĩa là phép quét đọc nhiều để giữ ít. |
+| `Sort Method`, `Batches` | Sort hay hash có tràn xuống đĩa không (mục 4 và 5). |
+
+> **Nói khi phỏng vấn:** EXPLAIN cho thấy plan kèm ước tính; EXPLAIN ANALYZE chạy nó và thêm actual rows và loops. Nhân rows với loops rồi so với ước tính: khoảng cách lớn cho thấy planner đoán sai ở đâu.
+
+## 4. Ba cách join
+
+Phép join ghép các dòng của hai bảng thỏa một điều kiện, ở đây là một dòng `orders` với dòng `account` của nó. Executor có ba thuật toán cho việc này. Chúng trả về cùng các dòng nhưng làm lượng việc rất khác nhau, và mỗi cái thắng trong một tình huống khác nhau.
+
+| Thuật toán | Cách làm | Thắng khi | Giới hạn |
+|---|---|---|---|
+| **Nested loop** | Với mỗi dòng của đầu vào ngoài, tra các dòng khớp trong đầu vào trong. | Phía ngoài nhỏ và phía trong có index trên cột join. | Công việc là số dòng ngoài nhân một lần tra phía trong; dùng được cho mọi điều kiện join. |
+| **Hash join** | Dựng hash table từ một đầu vào, rồi probe nó bằng từng dòng của đầu vào kia. | Cả hai đầu vào đều lớn và chưa sắp xếp. | Chỉ điều kiện bằng; bảng nên vừa trong bộ nhớ. |
+| **Merge join** | Đi dọc hai đầu vào, cả hai đã sắp xếp theo cột join, cạnh nhau. | Cả hai đầu vào đã đến theo thứ tự, hoặc kết quả cần được sắp xếp. | Chỉ điều kiện bằng; cần đầu vào đã sắp xếp. |
+
+Plan ở mục 3 là một **nested loop**. Đầu vào ngoài cho ra 2 account, và với mỗi account, phía trong tra index một lần. Công việc là số dòng ngoài nhân chi phí một lần tra, nên nó là lựa chọn tốt nhất khi phía ngoài còn nhỏ.
+
+<Db10Nested />
+
+Để thấy planner đã từ chối cái gì, câu lệnh kế tiếp tắt nested loop cho đúng một câu lệnh, bên trong `BEGIN` và `ROLLBACK` (`SET LOCAL` chỉ kéo dài tới hết khối):
+
+```sql
+BEGIN;
+SET LOCAL enable_nestloop = off;
+EXPLAIN
+SELECT a.id, o.id, o.symbol
+FROM account a
+JOIN orders o ON o.account_id = a.id
+WHERE a.customer_id = 1;
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Khi tắt nested loop, planner quay sang hash join đọc cả 1.000.030 order: chi phí 22.011 so với 5.608.">
+```text
+                               QUERY PLAN                                
+-------------------------------------------------------------------------
+ Hash Join  (cost=19.60..22011.04 rows=1988 width=12)
+   Hash Cond: (o.account_id = a.id)
+   ->  Seq Scan on orders o  (cost=0.00..19355.30 rows=1000030 width=12)
+   ->  Hash  (cost=19.58..19.58 rows=2 width=4)
+         ->  Seq Scan on account a  (cost=0.00..19.58 rows=2 width=4)
+               Filter: (customer_id = 1)
+(6 rows)
+```
+</TerminalOutput>
+
+Plan tốt thứ hai đọc cả 1.000.030 order để phục vụ hai account. Các setting `enable_*` dành cho thí nghiệm như thế này; chúng không thuộc về code ứng dụng.
+
+Giờ đổi câu hỏi: tổng số lượng đã đặt qua 111 account có số dư tiền mặt trên 90.000. Đó là 111 dòng ngoài, và nested loop sẽ phải tra 111 lần, mỗi lần khoảng 1.000 order. Phép tổng còn cần `qty`, một cột mà index không chứa, nên mỗi lần tra còn phải ghé bảng. Planner chọn **hash join**:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT count(*), sum(o.qty)
+FROM orders o
+JOIN account a ON a.id = o.account_id
+WHERE a.cash_balance > 90000;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một hash join: node Hash dựng bảng gồm 111 account, và 1.000.030 order probe vào đó.">
+```text
+                            QUERY PLAN                             
+-------------------------------------------------------------------
+ Aggregate (actual rows=1 loops=1)
+   ->  Hash Join (actual rows=111514 loops=1)
+         Hash Cond: (o.account_id = a.id)
+         ->  Seq Scan on orders o (actual rows=1000030 loops=1)
+         ->  Hash (actual rows=111 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 12kB
+               ->  Seq Scan on account a (actual rows=111 loops=1)
+                     Filter: (cash_balance > '90000'::numeric)
+                     Rows Removed by Filter: 895
+(9 rows)
+```
+</TerminalOutput>
+
+Node Hash dựng một hash table từ 111 account (`Buckets: 1024  Batches: 1  Memory Usage: 12kB`). Hash Join rồi đọc `orders` một lần; với mỗi order nó băm `account_id` và tìm nó trong bảng. Chi phí mỗi order là một lần tra hash thay vì một lần tra index. Planner dựng bảng ở phía cho ra bảng nhỏ hơn, ở đây là 111 account, để nó nhỏ. Giá trị băm không nói gì về thứ tự, nên hash join không phục vụ được điều kiện `<` hay `BETWEEN`.
+
+<Db10Hash />
+
+Thuật toán thứ ba cần đầu vào đã sắp xếp. Dữ liệu bulk không có trade, nên demo thêm một trade cho mỗi order đã khớp:
+
+```sql
+INSERT INTO trade (id, order_id, qty, price, executed_at)
+SELECT 1000 + row_number() OVER (ORDER BY id), id, qty, price, created_at + interval '1 minute'
+FROM orders
+WHERE status = 'filled' AND id > 1000
+ORDER BY id;
+```
+
+```sql
+SELECT (SELECT count(*) FROM orders) AS orders, (SELECT count(*) FROM trade) AS trades;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Bảng trade của demo giờ có 899.487 dòng.">
+```text
+ orders  | trades 
+---------+--------
+ 1000030 | 899487
+(1 row)
+```
+</TerminalOutput>
+
+Join `orders` với `trade`, sắp xếp theo id order, cho ra một **merge join**:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, t.id
+FROM orders o
+JOIN trade t ON t.order_id = o.id
+ORDER BY o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một merge join: cả hai đầu vào ra khỏi index đã sắp xếp theo id order.">
+```text
+                                    QUERY PLAN                                     
+-----------------------------------------------------------------------------------
+ Merge Join (actual rows=899487 loops=1)
+   Merge Cond: (o.id = t.order_id)
+   ->  Index Only Scan using orders_pkey on orders o (actual rows=1000030 loops=1)
+         Heap Fetches: 0
+   ->  Index Scan using trade_order_idx on trade t (actual rows=899487 loops=1)
+(5 rows)
+```
+</TerminalOutput>
+
+Cả hai đầu vào đến đã sắp xếp theo khóa join: `orders_pkey` cho các order theo id và `trade_order_idx` cho các trade theo `order_id`. Nên phép join là một lượt qua cả hai với hai con trỏ, không cần sort, không cần hash table. Vì đầu ra đã sắp theo `o.id`, `ORDER BY` cũng không tốn thêm gì. Một hash join sẽ phải dựng bảng 1.000.030 dòng rồi sort đầu ra của nó; planner chấm cách đó 168.169 so với 69.710.
+
+<Db10Merge />
+
+Để so ba thuật toán cho công bằng, một hàm phụ trong file demo, `plan_cost()`, hỏi planner tổng chi phí của một truy vấn khi hai trong ba thuật toán bị tắt. Cột cuối là chi phí của plan mà planner chọn khi được dùng cả ba:
+
+```sql
+WITH q(name, sql) AS (VALUES
+  ('A: one customer, 2 accounts',
+   $q$SELECT a.id, o.id, o.symbol FROM account a JOIN orders o ON o.account_id = a.id WHERE a.customer_id = 1$q$),
+  ('B: 111 accounts, sum of qty',
+   $q$SELECT count(*), sum(o.qty) FROM orders o JOIN account a ON a.id = o.account_id WHERE a.cash_balance > 90000$q$),
+  ('C: orders with trades, sorted',
+   $q$SELECT o.id, t.id FROM orders o JOIN trade t ON t.order_id = o.id ORDER BY o.id$q$))
+SELECT name,
+       round(plan_cost(sql, true, false, false)) AS nested_loop,
+       round(plan_cost(sql, false, true, false)) AS hash_join,
+       round(plan_cost(sql, false, false, true)) AS merge_join,
+       round(plan_cost(sql, true, true, true))   AS planner_picks
+FROM q
+ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ba truy vấn, mỗi cái được định giá với một thuật toán join mỗi lần. Plan planner chọn luôn là cái rẻ nhất.">
+```text
+             name              | nested_loop | hash_join | merge_join | planner_picks 
+-------------------------------+-------------+-----------+------------+---------------
+ A: one customer, 2 accounts   |        5608 |     22011 |      58537 |          5608
+ B: 111 accounts, sum of qty   |       39418 |     22564 |      60172 |         22564
+ C: orders with trades, sorted |      438989 |    168169 |      69710 |         69710
+(3 rows)
+```
+</TerminalOutput>
+
+<Db10Costs />
+
+Mỗi truy vấn có một người thắng khác nhau. Nested loop tăng theo số dòng ngoài, hash join theo kích thước đầu vào, còn merge join theo chi phí để có cả hai đầu vào đã sắp xếp, bằng không khi một index đã làm việc đó. Điều quyết định là phía ngoài cho bao nhiêu dòng, đã có index hay thứ tự sắp xếp sẵn chưa, và hash table có vừa trong bộ nhớ không.
+
+> **Nói khi phỏng vấn:** Nested loop thắng khi phía ngoài nhỏ và phía trong có index, hash join khi có hai đầu vào lớn chưa sắp xếp và điều kiện bằng, còn merge join khi cả hai đầu vào đã đến theo thứ tự. Công việc tăng theo cách khác nhau ở mỗi cái.
+
+## 5. Sort và giới hạn work_mem
+
+Sort xuất hiện trong `ORDER BY`, trong merge join và trong gom nhóm. Node Sort không thể trả dòng đầu tiên cho tới khi đọc hết đầu vào. Nó sort trong bộ nhớ khi các dòng vừa trong `work_mem`, một setting giới hạn bộ nhớ của một lần sort hoặc một hash table trong plan; mặc định là 4 MB. Đây là một lần sort cả 1.000.030 order theo price:
+
+```sql
+SHOW work_mem;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, price FROM orders ORDER BY price, id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lần sort không vừa 4 MB: nó ghi khoảng 20 MB các đoạn đã sắp xếp vào file tạm.">
+```text
+ work_mem 
+----------
+ 4MB
+(1 row)
+
+                       QUERY PLAN                       
+--------------------------------------------------------
+ Sort (actual rows=1000030 loops=1)
+   Sort Key: price, id
+   Sort Method: external merge  Disk: 20608kB
+   ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(4 rows)
+```
+</TerminalOutput>
+
+`Sort Method: external merge  Disk: 20608kB` nghĩa là các dòng không vừa. Sort cắt đầu vào thành từng phần, sắp từng phần trong bộ nhớ, ghi mỗi phần ra một file tạm thành một đoạn đã sắp, rồi trộn các đoạn. Nó vẫn xong, nhưng phải trả giá ghi và đọc đĩa. Với nhiều bộ nhớ hơn cho riêng khối này:
+
+```sql
+BEGIN;
+SET LOCAL work_mem = '256MB';
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, price FROM orders ORDER BY price, id;
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Với work_mem 256 MB, cùng lần sort đó nằm trọn trong bộ nhớ.">
+```text
+                       QUERY PLAN                       
+--------------------------------------------------------
+ Sort (actual rows=1000030 loops=1)
+   Sort Key: price, id
+   Sort Method: quicksort  Memory: 55827kB
+   ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(4 rows)
+```
+</TerminalOutput>
+
+<Db10Sort />
+
+Giờ là `quicksort  Memory: 55827kB`: cả lần sort nằm trong bộ nhớ. Số bộ nhớ và số đĩa đo hai thứ khác nhau, nên đừng so chúng với nhau. Nếu truy vấn chỉ cần vài dòng đầu, sort không cần giữ hết:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, price FROM orders ORDER BY price, id LIMIT 10;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Với LIMIT 10, sort chỉ giữ 10 dòng tốt nhất thấy được cho tới giờ.">
+```text
+                          QUERY PLAN                          
+--------------------------------------------------------------
+ Limit (actual rows=10 loops=1)
+   ->  Sort (actual rows=10 loops=1)
+         Sort Key: price, id
+         Sort Method: top-N heapsort  Memory: 25kB
+         ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(5 rows)
+```
+</TerminalOutput>
+
+`work_mem` áp dụng cho từng lần sort hoặc từng hash table trong plan, không phải cho cả truy vấn hay cả connection. Một plan có nhiều sort và hash có thể dùng nhiều lần `work_mem`, và nhiều connection nhân con số đó lên. Vì vậy hãy tăng nó cho một session hay một câu lệnh, như `SET LOCAL` ở trên, thay vì cho cả server. Hash table có giới hạn lớn hơn, `work_mem` nhân `hash_mem_multiplier`, mặc định là 2: ở đây là 8 MB. Plan này chạy merge join của mục 4 dưới dạng hash join, nên cả hai giới hạn đều lộ ra:
+
+```sql
+SHOW hash_mem_multiplier;
+BEGIN;
+SET LOCAL enable_mergejoin = off;
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT o.id, t.id
+FROM orders o
+JOIN trade t ON t.order_id = o.id
+ORDER BY o.id;
+ROLLBACK;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hash không vừa 8 MB và bị chia thành 8 batch; Sort phía trên cũng tràn.">
+```text
+ hash_mem_multiplier 
+---------------------
+ 2
+(1 row)
+
+                              QUERY PLAN                              
+----------------------------------------------------------------------
+ Sort (actual rows=899487 loops=1)
+   Sort Key: o.id
+   Sort Method: external merge  Disk: 15912kB
+   ->  Hash Join (actual rows=899487 loops=1)
+         Hash Cond: (t.order_id = o.id)
+         ->  Seq Scan on trade t (actual rows=899487 loops=1)
+         ->  Hash (actual rows=1000030 loops=1)
+               Buckets: 262144  Batches: 8  Memory Usage: 6446kB
+               ->  Seq Scan on orders o (actual rows=1000030 loops=1)
+(9 rows)
+```
+</TerminalOutput>
+
+Hash table trên `orders` chỉ giữ cột `id` của nó mà vẫn không vừa, nên bị chia thành 8 batch, ghi xuống đĩa rồi join từng batch (`Batches: 8`). Sort phía trên cũng tràn. Lần sort rẻ nhất là không sort: merge join ở mục 4 lấy thứ tự từ một index, và một `ORDER BY id` đọc qua `orders_pkey` cũng vậy.
+
+> **Nói khi phỏng vấn:** Một lần sort hay một hash table nằm trong bộ nhớ tới `work_mem` và tràn ra file tạm khi vượt; plan hiện `external merge Disk` hoặc `Batches` lớn hơn 1. Hãy tăng `work_mem` cho một session, không phải cho mọi người.
+
+## 6. Gom nhóm: bằng hash hay bằng sắp xếp
+
+Gom nhóm, như `GROUP BY` với `count` hay `sum`, phải đưa các dòng của mỗi nhóm về cùng nhau. PostgreSQL có hai cách. `HashAggregate` giữ một hash table với một mục cho mỗi nhóm và cập nhật đúng mục khi mỗi dòng đến, nên các dòng có thể đến theo thứ tự bất kỳ:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT status, count(*) FROM orders GROUP BY status;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ba status, ba mục trong hash table, 24 kB.">
+```text
+                       QUERY PLAN                       
+--------------------------------------------------------
+ HashAggregate (actual rows=3 loops=1)
+   Group Key: status
+   Batches: 1  Memory Usage: 24kB
+   ->  Seq Scan on orders (actual rows=1000030 loops=1)
+(4 rows)
+```
+</TerminalOutput>
+
+Bộ nhớ nó cần tăng theo số nhóm, không theo số dòng. `GroupAggregate` cần đầu vào đã sắp xếp theo khóa nhóm, để các dòng của một nhóm nằm cạnh nhau; nó giữ một nhóm đang chạy và xuất một dòng kết quả khi khóa đổi:
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT account_id, count(*) FROM orders GROUP BY account_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Index trả account_id theo thứ tự, nên việc gom nhóm không cần sort và không cần hash table.">
+```text
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ GroupAggregate (actual rows=1006 loops=1)
+   Group Key: account_id
+   ->  Index Only Scan using orders_account_idx on orders (actual rows=1000030 loops=1)
+         Heap Fetches: 0
+(4 rows)
+```
+</TerminalOutput>
+
+<Db10Agg />
+
+Ở đây đầu vào đã sắp xếp là miễn phí: Index Only Scan trên `orders_account_idx` trả `account_id` theo thứ tự, nên không có Sort và không có hash table. Không có index như vậy thì planner phải sort trước, với giá của mục 5, hoặc dùng hash table, và nó lấy cách rẻ hơn. Một hash aggregate có rất nhiều nhóm cũng có thể tự tràn xuống đĩa khi bảng của nó vượt giới hạn bộ nhớ; lúc đó plan hiện `Batches` lớn hơn 1.
+
+> **Nói khi phỏng vấn:** HashAggregate giữ một mục hash cho mỗi nhóm và không cần thứ tự; GroupAggregate cần đầu vào đã sắp xếp và giữ một nhóm đang chạy, nên rẻ khi một index đã cho sẵn thứ tự.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Parser, planner, executor** | Kiểm tra câu chữ; chọn plan rẻ nhất; chạy nó. |
+| **Plan, operator** | Một cây các operator; mỗi cái nhận dòng từ node con và đưa dòng cho node cha. |
+| **Seq Scan** | Đọc mọi trang của bảng và giữ các dòng qua được bộ lọc. |
+| **Cost** | Điểm số riêng của planner: số trang và dòng chạm tới nhân với các đơn giá cố định. Không phải giây. |
+| **EXPLAIN, EXPLAIN ANALYZE** | Plan kèm ước tính; plan chạy thật, kèm actual rows và loops. |
+| **loops** | Số lần một node chạy; nhân nó với `actual rows`. |
+| **Nested loop** | Một lần tra phía trong cho mỗi dòng ngoài; tốt nhất khi phía ngoài nhỏ và phía trong có index. |
+| **Hash join** | Dựng hash table ở một phía, probe bằng phía kia; chỉ điều kiện bằng. |
+| **Merge join** | Đi dọc hai đầu vào đã sắp xếp cùng lúc trong một lượt. |
+| **work_mem** | Giới hạn bộ nhớ của một lần sort hay một hash table; vượt thì công việc tràn xuống đĩa. |
+| **HashAggregate, GroupAggregate** | Gom nhóm bằng hash table; gom nhóm trên đầu vào đã sắp theo khóa. |
+
+1. Để xem một truy vấn chạy ra sao, đặt `EXPLAIN` trước nó; để xem điều thực sự xảy ra, dùng `EXPLAIN ANALYZE`, và bọc lệnh ghi trong `BEGIN` và `ROLLBACK`.
+2. Đọc từ lá lên. Nhân `actual rows` với `loops` rồi so với `rows`; khoảng cách lớn nghĩa là planner đoán sai về dữ liệu.
+3. `Rows Removed by Filter` lớn hơn nhiều so với `actual rows` nghĩa là phép quét đọc nhiều để giữ ít.
+4. Phía ngoài nhỏ và có index trên cột join phía trong hợp với nested loop, hai đầu vào lớn hợp với hash join, và hai đầu vào đã sắp xếp sẵn hợp với merge join.
+5. `Sort Method: external merge Disk`, hoặc `Batches` lớn hơn 1, nghĩa là công việc đã tràn qua `work_mem`. Sửa truy vấn trước; tăng `work_mem` cho một session là bước hai.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Điều gì xảy ra giữa lúc một câu SQL tới database và lúc các dòng được trả về?" label="Gợi ý trả lời">
+- Parser kiểm tra câu chữ, các bảng và các cột.
+- Planner định giá nhiều cách chạy và giữ plan rẻ nhất.
+- Executor chạy plan đó trên storage và gửi dòng về cho client.
+</InterviewQ>
+
+<InterviewQ q="Query plan là gì, và bạn đọc EXPLAIN ANALYZE ra sao?" label="Gợi ý trả lời">
+- Plan là một cây các operator; mỗi cái nhận dòng từ node con và đưa dòng lên trên.
+- EXPLAIN ANALYZE chạy truy vấn và hiện actual rows và loops cạnh các ước tính.
+- Nhân rows với loops, so với ước tính, và xem Rows Removed by Filter: khoảng cách lớn hay lượng vứt bỏ lớn chỉ ra chỗ cần nhìn.
+</InterviewQ>
+
+<InterviewQ q="So sánh nested loop, hash join và merge join. Mỗi cái thắng khi nào?" label="Gợi ý trả lời">
+- Nested loop: một lần tra phía trong cho mỗi dòng ngoài; tốt nhất khi phía ngoài nhỏ và phía trong có index.
+- Hash join: dựng bảng ở phía nhỏ hơn, probe bằng phía kia; tốt nhất với hai đầu vào lớn chưa sắp xếp và điều kiện bằng.
+- Merge join: một lượt qua hai đầu vào đã sắp xếp theo khóa join; tốt nhất khi một index đã cho sẵn thứ tự, hoặc kết quả cần được sắp xếp.
+</InterviewQ>
+
+<InterviewQ q="Một plan hiện Sort Method: external merge Disk. Nó nghĩa là gì và bạn làm gì?" label="Gợi ý trả lời">
+- Lần sort không vừa work_mem, nên nó ghi các đoạn đã sắp xếp ra file tạm rồi trộn lại.
+- Trước hết hỏi xem có cần sort không: index cho sẵn thứ tự thì bỏ được nó, và LIMIT làm nó nhỏ đi.
+- Sau đó tăng work_mem cho session hay câu lệnh đó, không phải cho cả server, vì nó áp dụng cho từng sort và hash.
+</InterviewQ>
+
+<InterviewQ q="Khi nào database gom nhóm bằng HashAggregate và khi nào bằng GroupAggregate?" label="Gợi ý trả lời">
+- HashAggregate giữ một mục hash cho mỗi nhóm; không cần thứ tự và bộ nhớ tăng theo số nhóm.
+- GroupAggregate cần đầu vào đã sắp xếp theo khóa nhóm và giữ một nhóm đang chạy.
+- Nó rẻ khi một index đã cho sẵn thứ tự; không thì planner so sánh giữa sort trước và hash.
+</InterviewQ>
+
+</Vi>
