@@ -37,15 +37,15 @@
 
 **Files:** Modify `scripts/db/ladder.ts`, `scripts/db/ladder.test.ts`, `src/data/series.ts`
 
-**Interfaces:** Produces ladder slugs and `DB` keys `sqlProblems, schemaDesign, incidents, reviewSql, reviewEngine, mock`; act id `interview`.
+**Interfaces:** Produces ladder slugs and `DB` keys `duplicateSignups, schemaDesign, incidents, reviewSql, reviewEngine, mock`; act id `interview`.
 
 - [ ] Extend the slug-order test to the 20 slugs; run `node --test scripts/db/ladder.test.ts` → FAIL.
 - [ ] Append the six posts with `terms: []`; run → PASS.
 - [ ] Add the act and six parts to `series.ts`; "14" becomes "20" in the kicker; `node --test` and `npm run build` clean; commit.
 
-### Task 2: Pilot post 15 `db-interview-sql-problems`
+### Task 2: Pilot post 15 `db-interview-duplicate-signups`
 
-**Files:** Create `src/content/blog/db-interview-sql-problems.mdx`, `src/components/mdx/Db15*.astro`, `demo-db/15-interview-sql-problems.sql`, `demo-db/out/15.txt`, `src/data/quiz/db-interview-sql-problems/set-0{1..5}.json`, `src/components/quiz/figures/DbQ15Set{3,4,5}.astro`
+**Files:** Create `src/content/blog/db-interview-duplicate-signups.mdx`, `src/components/mdx/Db15*.astro`, `demo-db/15-interview-sql-problems.sql`, `demo-db/out/15.txt`, `src/data/quiz/db-interview-sql-problems/set-0{1..5}.json`, `src/components/quiz/figures/DbQ15Set{3,4,5}.astro`
 
 - [ ] Write the SQL with a tie and a NULL case; `bash demo-db/capture.sh 15` twice → identical output.
 - [ ] Write the post and figures, then the Vietnamese as its own pass, then the quiz.

@@ -2597,7 +2597,7 @@ const DB = {
   tx: 'db-transactions',
   concurrency: 'db-concurrency',
   recovery: 'db-recovery',
-  sqlProblems: 'db-interview-sql-problems',
+  duplicateSignups: 'db-interview-duplicate-signups',
   schemaDesign: 'db-interview-schema-design',
   incidents: 'db-interview-incidents',
   reviewSql: 'db-interview-review-sql-design',
@@ -2826,14 +2826,14 @@ const db: Series = {
       builds: [DB.concurrency, DB.storage],
     },
     {
-      slug: DB.sqlProblems,
-      topic: { en: 'SQL problems', vi: 'Viết SQL tại chỗ' },
+      slug: DB.duplicateSignups,
+      topic: { en: 'Duplicate signups', vi: 'Đăng ký trùng' },
       hook: {
-        en: 'Ten problems interviewers like to ask, from duplicates to consecutive days, and how to think before you type.',
-        vi: 'Mười đề hay gặp, từ tìm dòng trùng đến chuỗi ngày liên tiếp, và cách nghĩ trước khi gõ.',
+        en: 'An interview on one table: find the duplicates, then explain the race, the index and the recovery behind them.',
+        vi: 'Phỏng vấn quanh một bảng: tìm dòng trùng, rồi giải thích race condition, index và cách khôi phục dữ liệu.',
       },
       act: 'interview',
-      builds: [DB.joins, DB.sql],
+      builds: [DB.joins, DB.indexes, DB.concurrency, DB.recovery],
     },
     {
       slug: DB.schemaDesign,

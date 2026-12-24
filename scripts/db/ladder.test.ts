@@ -33,7 +33,7 @@ test('LADDER has the 20 slugs in spec order', () => {
     'db-relational-model', 'db-sql-basics', 'db-joins-aggregates', 'db-constraints-views', 'db-sql-from-code',
     'db-er-design', 'db-normalization', 'db-storage-pages', 'db-indexes', 'db-query-processing',
     'db-query-optimization', 'db-transactions', 'db-concurrency', 'db-recovery',
-    'db-interview-sql-problems', 'db-interview-schema-design', 'db-interview-incidents',
+    'db-interview-duplicate-signups', 'db-interview-schema-design', 'db-interview-incidents',
     'db-interview-review-sql-design', 'db-interview-review-engine', 'db-mock-interview',
   ]);
 });

@@ -5,8 +5,8 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 ## 2026-12-24 — Database: buổi phỏng vấn tương tác, bài mẫu 15 (nhánh `feat/db-interview-rounds`, khung ở `feat/interview-player`)
 
-- **Đã làm:** khung phỏng vấn dùng chung (`src/components/interview/`, `src/scripts/interview.ts`, `src/utils/interview.ts`, kịch bản JSON ở `src/data/interviews/`): người phỏng vấn hỏi, người đọc trả lời, xem câu mẫu, tự chọn mức gần nhất, câu hỏi tiếp rẽ theo mức đó; cuối buổi gợi ý phần nên đọc lại. Bài mẫu 15 `db-interview-sql-problems`: 5 đề, 20 lượt hỏi, SQL chạy thật trên `demo-db`. Đăng ký bài 15–20 vào ladder và series (phần "Luyện phỏng vấn"). `codecheck.ts` kiểm cả SQL trong kịch bản.
-- **Ai quyết:** Khang: 6 bài (3 thực hành, 3 tổng hợp), dạng phỏng vấn hỏi xoáy, kịch bản có sẵn trên blog, tiếng Việt phải mượt. AI: bỏ quiz 25 câu cho bài 15–20, 5 đề của bài mẫu, dùng chung khung với series DSA.
+- **Đã làm:** khung phỏng vấn dùng chung (`src/components/interview/`, `src/scripts/interview.ts`, `src/utils/interview.ts`, kịch bản JSON ở `src/data/interviews/`): người phỏng vấn hỏi, người đọc trả lời, xem câu mẫu, tự chọn mức gần nhất, câu hỏi tiếp rẽ theo mức đó; cuối buổi gợi ý phần nên đọc lại. Bài mẫu 15 `db-interview-duplicate-signups`: một đề (đăng ký trùng) hỏi lan sang lý thuyết: khóa, race condition, isolation, index, WAL, khôi phục; 18 lượt hỏi, SQL và demo hai phiên chạy thật trên `demo-db`. Đăng ký bài 15–20 vào ladder và series (phần "Luyện phỏng vấn"). `codecheck.ts` kiểm cả SQL trong kịch bản.
+- **Ai quyết:** Khang: 6 bài (3 thực hành, 3 tổng hợp), dạng phỏng vấn hỏi xoáy, kịch bản có sẵn trên blog, mỗi buổi một đề và lồng lý thuyết như phỏng vấn thật, tiếng Việt phải mượt. AI: bỏ quiz 25 câu cho bài 15–20, chọn đề đăng ký trùng, dùng chung khung với series DSA.
 - **Chưa chốt:** Khang chưa duyệt bài mẫu; bài 16–20 chưa viết. Đồng hồ đếm giờ cho vòng phỏng vấn thử chưa làm. Bài vẫn `draft: true`.
 
 ## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)

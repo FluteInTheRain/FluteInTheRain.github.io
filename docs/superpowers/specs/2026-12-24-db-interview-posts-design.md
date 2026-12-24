@@ -18,8 +18,10 @@ This section overrides "Shape" and the quiz lines below; topics, slugs, Vietname
   hidden until then because they give answers away.
 - **No 25-question quiz** for posts 15-20: the round is the practice (AI's call, same as the DSA design).
 - SQL and output in the script are checked against `demo-db/` by `scripts/db/codecheck.ts`.
-- Round 15 has five problems (duplicates, no match, Nth highest, top N per group, consecutive days). Running total,
-  latest row per group and pivot are left for the mock round.
+- **One problem per round, with theory woven in** (Khang, 2026-12-24, after the first pilot): "like a real interview". A round takes one
+  table or one case, asks for a little hands-on work, then follows it into theory: warm-up → problem → why → inside the
+  database → on a live system. About 15 turns on the main line. This also applies to rounds 16-20.
+- Round 15 is `db-interview-duplicate-signups` (was `db-interview-sql-problems` with five problems).
 - Pilot is round 15 alone; the rest wait for Khang's review.
 
 ## Intent
@@ -46,7 +48,7 @@ Khang asked for the general interview posts on top of A (2026-12-24).
 
 | # | Slug | Kind | Content |
 |---|---|---|---|
-| 15 | `db-interview-sql-problems` | practice | ~10 problems, easy to hard: duplicates, rows with no match, Nth highest, top N per group, latest row per group, running total, share of total, day-over-day change, consecutive days (gaps and islands), pivot by condition. First a method: ask about grain, ties, NULL, then write |
+| 15 | `db-interview-duplicate-signups` | practice | (superseded, see "Change of format") ~10 problems, easy to hard: duplicates, rows with no match, Nth highest, top N per group, latest row per group, running total, share of total, day-over-day change, consecutive days (gaps and islands), pivot by condition. First a method: ask about grain, ties, NULL, then write |
 | 16 | `db-interview-schema-design` | practice | 3 prompts: ticket booking, wallet, online shop orders. Each: questions to ask back, ER figure, DDL that runs, the rule the database enforces (shown by a rejected write), indexes for the main queries, the interviewer's follow-ups |
 | 17 | `db-interview-incidents` | practice | Slow query (real plan before/after), money lost to an overwrite, deadlock, connections exhausted, rows deleted by mistake. Each: symptom, what to look at first, cause, fix now, prevention |
 | 18 | `db-interview-review-sql-design` | general | Posts 1-7 as ~12 question chains |

@@ -27,7 +27,7 @@ export const LADDER: LadderPost[] = [
   { slug: 'db-concurrency', terms: t('two-phase locking', '2PL', 'deadlocks?', 'MVCC', 'snapshot isolation', 'write skew', 'FOR UPDATE') },
   { slug: 'db-recovery', terms: t('WAL', 'write-ahead log(?:ging)?', 'checkpoints?', 'fsync', 'point-in-time recovery') },
   // Interview posts (docs/superpowers/specs/2026-12-24-db-interview-posts-design.md) own no terms: they may use all of the above.
-  { slug: 'db-interview-sql-problems', terms: [] },
+  { slug: 'db-interview-duplicate-signups', terms: [] },
   { slug: 'db-interview-schema-design', terms: [] },
   { slug: 'db-interview-incidents', terms: [] },
   { slug: 'db-interview-review-sql-design', terms: [] },
