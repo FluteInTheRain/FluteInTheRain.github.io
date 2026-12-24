@@ -18,8 +18,10 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
   let state = loadSaved(store, key, all.map((s) => s.id));
   const persist = () => save(store, key, state);
 
-  // a debrief closes its topic
+  // a debrief closes its topic; the "end" one closes the round and stays hidden until then, it gives answers away
+  const closing = $$('[data-iv-debrief="end"]');
   for (const d of $$('[data-iv-debrief]')) topics.find((t) => t.dataset.ivTopic === d.dataset.ivDebrief)?.append(d);
+  summary.after(...closing);
 
   function render() {
     const { visited, done } = pathOf(all, state.picks);
@@ -59,6 +61,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
       }
     });
     summary.hidden = !done;
+    for (const d of closing) d.hidden = !done;
   }
 
   function goTo(el: HTMLElement) {
