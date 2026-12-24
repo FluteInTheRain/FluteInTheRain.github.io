@@ -26,7 +26,7 @@ export const LADDER: LadderPost[] = [
   { slug: 'dsa-tries', terms: t('trie', 'autocomplete', 'prefix trees?') },
   { slug: 'dsa-graphs', terms: t('graphs?', 'vertex', 'vertices', 'edges?', 'BFS', 'DFS', 'breadth-first', 'depth-first', 'Dijkstra') },
   { slug: 'dsa-space-and-optimization', terms: t('space complexity', 'auxiliary space') },
-  { slug: 'dsa-interview-arrays-strings', terms: t('sliding window', 'prefix sums?') },
+  { slug: 'dsa-interview-arrays-hashing', terms: [] },
 ];
 
 const body = (mdx: string): string => mdx.replace(/^---[\s\S]*?\n---\n/, '').replace(/^import .*$/gm, '');

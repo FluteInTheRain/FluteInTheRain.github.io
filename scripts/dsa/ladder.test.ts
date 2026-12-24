@@ -35,15 +35,11 @@ test('LADDER has 15 posts in spec order, all with dsa- slugs', () => {
   assert.equal(LADDER.length, 15);
   assert.equal(LADDER[0].slug, 'dsa-arrays-sets-binary-search');
   assert.equal(LADDER[13].slug, 'dsa-space-and-optimization');
-  assert.equal(LADDER[14].slug, 'dsa-interview-arrays-strings');
+  assert.equal(LADDER[14].slug, 'dsa-interview-arrays-hashing');
   assert.ok(LADDER.every((p) => p.slug.startsWith('dsa-')));
 });
 
 test('sectionsMatch compares numbered headings across halves and ignores the end block', () => {
   assert.equal(sectionsMatch(wrap('## 1. A\n\n## Remember this', '## 1. A\n\n## Cần nhớ')), true);
   assert.equal(sectionsMatch(wrap('## 1. A\n\n## 2. B', '## 1. A')), false);
-});
-
-test('interview patterns belong to the interview post', () => {
-  assert.deepEqual(ladderHits('dsa-hash-tables', wrap('Use a sliding window.')), [{ term: 'sliding window', owner: 'dsa-interview-arrays-strings', count: 1 }]);
 });

@@ -3,6 +3,14 @@
 Date: 2026-12-24. Status: **approved by Khang (2026-12-24)**, including the split: the shared player is built on `feat/interview-player`
 Extends `2026-12-18-dsa-series-design.md`. Sister work: the db interview posts 15-20 (branch `feat/db-interview`).
 
+## Change after the pilot (Khang, 2026-12-24)
+
+**One coding problem per round, mixed with theory, like a real interview.** This replaces the "Problems" column below.
+A round is about 30 minutes: warm-up theory, one problem, theory about the tools the reader just used, closing judgement
+questions. Round 15 follows it (slug `dsa-interview-arrays-hashing`). The topics of rounds 16-20 are to be agreed again,
+since theory now runs through every round and a theory-only round 19 may not be needed. The three problems removed from
+round 15 (sliding window, prefix sums, binary search on the answer) are in git at `85a61786`, ready for other rounds.
+
 ## Intent
 
 Khang wants interview practice where an interviewer plays their part: they ask, the reader answers, they push further.

@@ -5,10 +5,10 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 ## 2026-12-24 — DSA: buổi phỏng vấn thử đầu tiên, bài 15 (nhánh `feat/dsa-interview`, bản chơi thử)
 
-- **Đã làm:** bài `dsa-interview-arrays-strings`: người phỏng vấn hỏi, người đọc trả lời rồi mới xem câu mẫu, tự chọn mức, câu tiếp theo rẽ theo mức đó. 4 đề (two pointers, sliding window, prefix sum, binary search trên đáp án), 24 lượt hỏi, 4 hình, phần giảng lại sau mỗi đề. Code Python có test trong `demo-dsa/p15_arrays_strings.py`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON lời thoại. Series thêm phần "5. Luyện phỏng vấn". Trình chạy buổi phỏng vấn lấy từ nhánh `feat/interview-player`, dùng chung với series Database. Spec: `docs/superpowers/specs/2026-12-24-dsa-interview-rounds-design.md`, plan: `docs/superpowers/plans/2026-12-24-dsa-interview-round-15.md`.
-- **Cổng:** test, build, ladder, codecheck sạch; chơi thử tự động trong Chrome đủ 3 kiểu trả lời × EN/VI × 1000 và 360px, tải lại giữa chừng, làm lại từ đầu, tắt JavaScript.
-- **Ai quyết:** Khang chọn kiểu người phỏng vấn đóng vai, kịch bản viết sẵn trên blog, duyệt thiết kế và 4 đề. AI: không có quiz 25 câu cho các bài này; phần giảng lại chỉ trích đoạn code chính.
-- **Chưa chốt:** Khang chơi thử rồi mới làm bài 16–20. Chưa thử với trình đọc màn hình. Bài đang `draft: true`.
+- **Đã làm:** bài `dsa-interview-arrays-hashing`: người phỏng vấn hỏi, người đọc trả lời rồi mới xem câu mẫu, tự chọn mức, câu tiếp theo rẽ theo mức đó. Khoảng 30 phút, 17 lượt hỏi (14 trên đường chính): khởi động lý thuyết (mảng, Big O), một đề code (hai món cộng lại bằng số tiền trên thẻ quà tặng), hỏi sâu về dict, câu kết (chọn cấu trúc, dữ liệu lớn hơn bộ nhớ, kiểm thử). Code Python có test trong `demo-dsa/p15_arrays_hashing.py`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON lời thoại. Series thêm phần "5. Luyện phỏng vấn". Trình chạy lấy từ nhánh `feat/interview-player`, dùng chung với series Database. Spec: `docs/superpowers/specs/2026-12-24-dsa-interview-rounds-design.md`.
+- **Đổi sau bản thử đầu:** bản đầu có 4 đề code; Khang muốn mỗi buổi một đề, xen lý thuyết cho giống phỏng vấn thật. Ba đề bỏ ra còn trong git ở `85a61786` để dùng cho buổi khác.
+- **Ai quyết:** Khang chọn kiểu đóng vai, kịch bản viết sẵn, một đề mỗi buổi có xen lý thuyết. AI: giữ đề nào, không có quiz 25 câu cho các bài này.
+- **Chưa chốt:** Khang chơi thử lại; chủ đề các buổi 16–20 cần chốt lại. Chưa thử với trình đọc màn hình. Bài đang `draft: true`.
 
 ## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)
 

@@ -2341,7 +2341,7 @@ const DS = {
   tries: 'dsa-tries',
   graphs: 'dsa-graphs',
   space: 'dsa-space-and-optimization',
-  ivArrays: 'dsa-interview-arrays-strings',
+  ivArrays: 'dsa-interview-arrays-hashing',
 };
 
 const dsa: Series = {
@@ -2582,10 +2582,10 @@ const dsa: Series = {
     },
     {
       slug: DS.ivArrays,
-      topic: { en: 'Round 1: arrays & strings', vi: 'Buổi 1: mảng & chuỗi' },
+      topic: { en: 'Round 1: arrays & hashing', vi: 'Buổi 1: mảng & hash table' },
       hook: {
-        en: 'Four problems, asked the way an interviewer asks them: two pointers, sliding window, prefix sums, binary search on a condition.',
-        vi: 'Bốn đề, hỏi đúng kiểu người phỏng vấn: two pointers, sliding window, prefix sum, binary search theo điều kiện.',
+        en: 'About 30 minutes: warm-up theory, one coding problem, then questions about the tools you just used.',
+        vi: 'Khoảng 30 phút: khởi động bằng lý thuyết, một đề code, rồi hỏi sâu vào chính những thứ bạn vừa dùng.',
       },
       act: 'interview',
       builds: [DS.arrays, DS.hash, DS.space],
