@@ -1,0 +1,630 @@
+---
+title: "Recovery: the write-ahead log, checkpoints and backups"
+title_vi: "Recovery: write-ahead log, checkpoint và backup"
+description: "How a database keeps committed data after a crash: the write-ahead log, redo, checkpoints, fsync, backups with point-in-time recovery, and why a replica is no backup."
+description_vi: "Database giữ dữ liệu đã commit sau khi sập thế nào: write-ahead log, redo, checkpoint, fsync, backup với point-in-time recovery, và vì sao replica không phải backup."
+date: 2026-12-21
+category: "system-design"
+tags: ["database", "recovery", "wal", "backup", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Postmortem of database outage of January 31 (GitLab, 10 Feb 2017)", author: "GitLab", url: "https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/" }
+  - { title: "PostgreSQL 17 documentation: Reliability and the Write-Ahead Log", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/wal.html" }
+  - { title: "PostgreSQL 17 documentation: Asynchronous Commit", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/wal-async-commit.html" }
+  - { title: "PostgreSQL 17 documentation: WAL Configuration (checkpoints)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/wal-configuration.html" }
+  - { title: "PostgreSQL 17 documentation: Continuous Archiving and Point-in-Time Recovery (PITR)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/continuous-archiving.html" }
+  - { title: "PostgreSQL 17 documentation: pg_waldump", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/pgwaldump.html" }
+draft: true
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db14Checkpoint from '../../components/mdx/Db14Checkpoint.astro';
+import Db14Commit from '../../components/mdx/Db14Commit.astro';
+import Db14Failures from '../../components/mdx/Db14Failures.astro';
+import Db14Gap from '../../components/mdx/Db14Gap.astro';
+import Db14Gitlab from '../../components/mdx/Db14Gitlab.astro';
+import Db14Interval from '../../components/mdx/Db14Interval.astro';
+import Db14Order from '../../components/mdx/Db14Order.astro';
+import Db14Pitr from '../../components/mdx/Db14Pitr.astro';
+import Db14Redo from '../../components/mdx/Db14Redo.astro';
+import Db14Replica from '../../components/mdx/Db14Replica.astro';
+import Db14Seq from '../../components/mdx/Db14Seq.astro';
+import Db14Undo from '../../components/mdx/Db14Undo.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+When the brokerage's database says "trade committed", the customer has been promised that it will still be there tomorrow, even if the power fails one second later. This post shows how a database keeps that promise, using the demo database and a real crash: what is written to disk before COMMIT may answer, how the database rebuilds its state after a restart, and which failures no restart can fix.
+
+| Idea | The problem it removes |
+|---|---|
+| **Write-ahead log (WAL)** | A crash wipes changes that were only in memory. |
+| **Redo and undo** | After a restart, deciding what to keep and what to forget. |
+| **Checkpoint** | A restart that has to replay the log from the beginning of time. |
+| **fsync, synchronous_commit** | Not knowing when "committed" really means "on disk". |
+| **Backup and point-in-time recovery** | A disk loss, or a mistake the database carried out faithfully. |
+
+<Db01Engine highlight="tx" />
+
+## 1. What can go wrong
+
+A brokerage database meets four different kinds of trouble, and each one needs a different answer. A transaction can fail on its own: a rule is broken, a deadlock is detected, the program calls rollback. Only that transaction is lost; the server and every other request carry on. The server can crash: power is cut, the operating system panics, the process is killed. Memory is gone, the disk is intact. A disk can die or a data file can be damaged, and then the files themselves are gone. And a person can run a valid command that is wrong, such as a DELETE without a WHERE. Nothing is broken; the database obeyed.
+
+<Db14Failures />
+
+The first two are the database's own job and are handled by the transaction manager together with storage, the stage that owns pages and the buffer pool. The database restores a consistent state without anyone's help, and it does so in the order of the next sections. The last two need copies of the data kept outside the running server, and a person who decides to use them. Sections 7 and 8 cover those.
+
+> **Say it in an interview:** I separate four failures: a transaction error, a crash that loses memory, a lost disk, and human error. The database handles the first two itself; the last two need backups.
+
+## 2. The promise and the gap
+
+A commit makes two promises: all of the transaction's changes, or none (atomicity), and once it returns, the changes survive a crash (durability). The trouble is where changes live. Post 8 showed that the executor never edits the table file directly. It edits a page in the buffer pool, a block of memory, marks it dirty, and the page reaches the disk later, whenever the pool needs room or a timer fires. A dirty page can sit in memory for minutes.
+
+<Db14Gap />
+
+So at the moment COMMIT returns, the new value may exist only in memory. A crash then loses a change the client was told was safe. The obvious fix, writing every changed page to disk before COMMIT returns, is too slow. A single order insert changes a page of the table and a page of each lookup structure, at scattered places in the files, and a commit would wait for all of them. It also does not help with a transaction that was half written when the power went.
+
+What the database needs is something small and cheap to write at commit time, from which the pages can be rebuilt if memory is lost. That is the log.
+
+> **Say it in an interview:** Changes are made in memory and written to the table files later, so a crash can lose a change that was already committed. Writing every page at commit would be too slow, so the database writes a small log instead.
+
+## 3. The write-ahead log
+
+The **write-ahead log** (WAL) is a file the database only appends to. Before it changes a page, it writes a record that says what the change is: "insert this row into this page of this table". The rule that gives the log its name: the record must reach the disk before the changed page does, and before COMMIT returns to the client. The page can follow whenever it likes, because the log already holds enough to redo the change.
+
+<Db14Order />
+
+Appending is cheap because it is sequential. The log is one file that grows at its end, so each flush writes next to the previous one. The pages a commit changed are spread over the table files, so writing them would be several writes in several places (post 8). The log record is also small: the row insert below is 68 bytes of log, against an 8 kB page. One clause of honesty: the first change to a page after a checkpoint (section 5) also writes a copy of the whole page into the log, a safeguard against a page that was only half written at the moment of a crash. This demo did not hit that case.
+
+<Db14Seq />
+
+PostgreSQL keeps the log as 16 MB files in the `pg_wal` directory. A position in the log is an LSN (log sequence number), a byte offset that only grows. This demo takes the position before and after one INSERT, asks for the file that holds it, and measures how much log the statement wrote.
+
+```sql
+SELECT pg_current_wal_lsn() AS before_lsn \gset
+INSERT INTO account (id, customer_id, cash_balance) VALUES (107, 1, 1000.00);
+SELECT pg_current_wal_lsn() AS after_lsn \gset
+SELECT pg_walfile_name(:'after_lsn') AS wal_file,
+       pg_wal_lsn_diff(:'after_lsn', :'before_lsn') AS wal_bytes;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One INSERT wrote 232 bytes of log, all in the first log file.">
+```text
+         wal_file         | wal_bytes 
+--------------------------+-----------
+ 000000010000000000000001 |       232
+(1 row)
+```
+</TerminalOutput>
+
+`pg_waldump` reads the log in the container. It shows what those 232 bytes are, with the position and transaction number of each record. The script trims the columns that vary and the commit timestamp, and nothing else.
+
+<TerminalOutput command="pg_waldump -p $PGDATA/pg_wal -s <before> -e <after> 000000010000000000000001" label="PostgreSQL 17 · shell in the container" caption="Four records for one INSERT. The Heap and Btree records hold the change; the Transaction COMMIT record is what makes it permanent.">
+```text
+rmgr: Heap len=68, tx:        750, lsn: 0/01956EC0, desc: INSERT off: 7, blkref #0: rel 1663/16384/16394 blk 0
+rmgr: Btree len=64, tx:        750, lsn: 0/01956F08, desc: INSERT_LEAF off: 7, blkref #0: rel 1663/16384/16398 blk 1
+rmgr: Heap len=54, tx:        750, lsn: 0/01956F48, desc: LOCK xmax: 750, off: 1, infobits: [LOCK_ONLY, KEYSHR_LOCK], blkref #0: rel 1663/16384/16385 blk 0
+rmgr: Transaction len=34, tx:        750, lsn: 0/01956F80, desc: COMMIT <timestamp>
+```
+</TerminalOutput>
+
+The first record puts the row into the table page. The second puts its key into the primary key's lookup structure (post 9), the third is the lock taken by the foreign key check on customer 1 (post 13), and the last says that transaction 750 committed. COMMIT returns only after that last record is on disk. Nothing in it says the table page itself was written.
+
+> **Say it in an interview:** Before changing a page the database appends a log record, and it flushes the log before COMMIT returns. A sequential append is cheap, and the log is enough to rebuild the pages.
+
+## 4. Redo and undo
+
+After a crash the server starts, finds that it was not shut down cleanly, and reads the log. **Redo** is the first job: replay the records, in order, onto the pages. A page that was never written gets the change from the log; each page remembers the position of the last record applied to it, so a record that is already in the page is skipped and replaying twice does no harm. When the end of the log is reached, the pages are exactly as they were at the crash, including changes that no one had committed.
+
+<Db14Redo />
+
+That is where **undo** comes in. A transaction that had not committed when the power failed must not survive. A system that overwrites rows in place logs the old value too, and during recovery walks the log backwards to restore it. PostgreSQL needs very little of this. Post 8 showed that an UPDATE writes a new version of the row and leaves the old one in the page. A version written by a transaction with no commit record is skipped by every reader, so abandoning it restores the old value; a later cleanup pass (vacuum) removes the dead version.
+
+<Db14Undo />
+
+The cost is that redo replays work that is then thrown away, and the log keeps growing while the server runs. Both lead to the next section.
+
+> **Say it in an interview:** Redo replays the log onto the pages after a crash. Undo removes what never committed; PostgreSQL gets most of that for free because an uncommitted row version is simply invisible.
+
+## 5. Checkpoints: where replay starts
+
+If the server had been running for a year, replaying the whole log would take hours. A **checkpoint** puts a bound on it. The database writes every dirty page to disk, then records "everything before this log position is in the table files". After a crash, redo starts at the last completed checkpoint and ignores the earlier log, which can then be recycled.
+
+<Db14Checkpoint />
+
+How often to checkpoint is a trade. PostgreSQL starts one every `checkpoint_timeout` (5 minutes by default) or when the log written since the last one reaches `max_wal_size` (1 GB by default), whichever comes first, and it spreads the page writes over most of the interval so the disk is not hit in one burst. A shorter interval means less to replay and a faster restart, but a hot page is written to disk again and again. A longer one writes less and replays more.
+
+<Db14Interval />
+
+Now the crash itself. The demo starts its own throwaway container (never the shared one) and runs these steps. It forces a checkpoint, commits one insert, and counts the dirty pages of the account table to show that the change is only in memory.
+
+```sql
+CHECKPOINT;
+```
+
+```sql
+INSERT INTO account (id, customer_id, cash_balance) VALUES (108, 2, 2500.00);
+```
+
+```sql
+CREATE EXTENSION pg_buffercache;
+SELECT count(*) FILTER (WHERE b.isdirty) AS dirty_pages_of_account
+FROM pg_buffercache b
+JOIN pg_class c ON b.relfilenode = pg_relation_filenode(c.oid)
+WHERE c.relname = 'account';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="After the committed insert, one page of account is dirty: the change exists only in memory and in the log.">
+```text
+ dirty_pages_of_account 
+------------------------
+                      1
+(1 row)
+```
+</TerminalOutput>
+
+Next, another session opens a transaction and inserts a second row without committing:
+
+```sql
+BEGIN;
+INSERT INTO account (id, customer_id, cash_balance) VALUES (109, 3, 9900.00);
+```
+
+Then the script kills the container with SIGKILL, so there is no shutdown and no final checkpoint, restarts it, and reads the server log. Only the recovery lines are kept; the script removes the timestamps and the CPU figures. Two runs from a fresh container gave identical output.
+
+<TerminalOutput command="docker kill demo-db-crash14; docker start demo-db-crash14; docker logs demo-db-crash14" label="shell · docker" caption="Recovery after SIGKILL. 'redo starts at' is the checkpoint's position; redo replays the log from there to its end.">
+```text
+LOG:  database system was not properly shut down; automatic recovery in progress
+LOG:  redo starts at 0/1956FA8
+LOG:  redo done at 0/19900F0
+LOG:  database system is ready to accept connections
+```
+</TerminalOutput>
+
+The script also checks that "redo starts at" equals the redo position of the checkpoint it forced before the crash. Then the two rows are looked up:
+
+```sql
+SELECT id, customer_id, cash_balance
+FROM account
+WHERE id >= 107
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="107 and 108 were committed and survived. 109 never committed and is gone.">
+```text
+ id  | customer_id | cash_balance 
+-----+-------------+--------------
+ 107 |           1 |      1000.00
+ 108 |           2 |      2500.00
+(2 rows)
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A checkpoint flushes all dirty pages and marks a point in the log; after a crash redo starts there. A short interval gives faster recovery and more write traffic; a long one the reverse.
+
+## 6. Durability and fsync
+
+"Written to disk" is less certain than it sounds. When a program writes a file, the operating system keeps the data in its own cache and tells the program "done". Only a call named `fsync` forces the data onto the device. PostgreSQL calls it for the log at every commit, and that wait is where most of a commit's time goes. Commits that arrive at the same moment share one flush, so a busy server pays far less than one flush per commit.
+
+<Db14Commit />
+
+Two settings control this, and both are visible in the catalog.
+
+```sql
+SELECT name, setting, unit
+FROM pg_settings
+WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes', 'wal_level', 'checkpoint_timeout', 'max_wal_size')
+ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The defaults. The checkpoint settings of section 5 are in the same list.">
+```text
+        name        | setting | unit 
+--------------------+---------+------
+ checkpoint_timeout | 300     | s
+ fsync              | on      | 
+ full_page_writes   | on      | 
+ max_wal_size       | 1024    | MB
+ synchronous_commit | on      | 
+ wal_level          | replica | 
+(6 rows)
+```
+</TerminalOutput>
+
+`synchronous_commit = off` lets COMMIT return before the log is flushed. The log is then written by a background process a moment later, at most about three times `wal_writer_delay` (200 ms by default). A crash in that window loses the last few commits, but the database restarts consistent, only slightly older. That is a good trade for data you can afford to lose a second of, such as click tracking, and a bad one for a payment. It can be set for one transaction instead of the whole server.
+
+`fsync = off` is a different animal. It stops the database from forcing anything to the device, so the operating system may write pages and log in any order. After a crash the files may disagree with each other and the database may not recover at all. The PostgreSQL manual keeps it for data that can be rebuilt from scratch, such as a bulk load you can run again.
+
+> **Say it in an interview:** Durability means the log is fsynced before COMMIT returns. Turning synchronous_commit off risks the last few commits but not consistency; turning fsync off risks corruption.
+
+## 7. Backups and point-in-time recovery
+
+The log solves a crash. It does not solve a lost disk, and it does not undo a command that was valid. Suppose someone runs `DELETE FROM orders;` at 14:02 and commits. Redo would replay that DELETE faithfully. What helps is a copy from before it.
+
+A **base backup** is a copy of the data files taken while the server runs (`pg_basebackup`). Alone it takes you back to the moment of the backup and no further, so everything since is lost. Add **log archiving**, which copies every finished 16 MB log file to a safe place, and the old copy can be rolled forward by replaying the archived log. That is **point-in-time recovery**: restore the base backup, replay the log up to a time you choose, such as one second before the DELETE, and open the database there.
+
+<Db14Pitr />
+
+These settings come from the PostgreSQL documentation (they were not run in the demo). The first two are set on the live server; the last two when restoring.
+
+```text
+archive_mode = on
+archive_command = 'test ! -f /archive/%f && cp %p /archive/%f'
+
+restore_command = 'cp /archive/%f %p'
+recovery_target_time = '2026-12-16 14:01:59'
+```
+
+Three practical costs. The archive grows for as long as you keep it. A restore takes the time to copy the backup plus the time to replay the log. And point-in-time recovery rewinds the whole cluster: every legitimate commit after 14:01:59 is gone too, so a careful team restores to a spare server and copies only the deleted rows back. A backup that has never been restored is a hope. Test the restore.
+
+> **Say it in an interview:** A base backup plus the archived log lets me replay to any moment, for example just before a bad DELETE. I restore to a spare server first, so I only copy back what was lost.
+
+## 8. A replica is not a backup
+
+A replica is a second server that receives the primary's log and replays it, so it is a live copy that takes over if the primary dies. That protects against a dead machine. It does not protect against a mistake, because the mistake is also in the log. The replica deletes the same rows within moments.
+
+<Db14Replica />
+
+The case that taught this to a lot of engineers is GitLab on 31 January 2017. Late that evening, replication from GitLab.com's primary database to its secondary lagged and then broke. An engineer set out to wipe the secondary's data directory so replication could be rebuilt, and ran the command on the primary instead. They stopped it after a second or two, but about 300 GB was already gone. The secondary had been emptied for the resync, so it had nothing to give back.
+
+Then the team went looking for backups. The daily `pg_dump` to S3 had been failing: the job used pg_dump 9.2 against a PostgreSQL 9.6 database, the bucket was empty, and the failure emails had been rejected. Azure disk snapshots were not enabled for the database servers. GitLab.com did not archive its log, so there was nothing to roll forward either. What saved the site was an LVM snapshot that an engineer had taken by hand about six hours before, while setting up a test. GitLab restored from it: the site was down for about 18 hours, and everything written to the database after 17:20 UTC was lost, at least 5,000 projects, 5,000 comments and roughly 700 users.
+
+<Db14Gitlab />
+
+Replicas answer "the machine died". Backups answer "the data is wrong". A team needs both, plus a restore it has actually practised. One more line of cost: a backup system is working only when someone is told that it is not, and GitLab's failure mail was rejected.
+
+> **Say it in an interview:** A replica repeats every change, including a bad DELETE, so it protects against hardware loss, not mistakes. Backups with log archiving protect against mistakes, and only a tested restore proves they work.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Write-ahead log (WAL)** | An append-only file of change records, flushed before the page and before COMMIT returns. |
+| **LSN** | A position in the log; it only grows. |
+| **Redo** | After a crash, replay the log onto the pages. |
+| **Undo** | Remove what never committed; in PostgreSQL an uncommitted row version is just invisible. |
+| **Checkpoint** | All dirty pages written; redo starts at the last one. |
+| **fsync** | The call that forces data from the operating system's cache onto the device. |
+| **synchronous_commit** | On: COMMIT waits for the log flush. Off: it can lose the last few commits, never consistency. |
+| **Base backup** | A copy of the data files taken while the server runs. |
+| **Point-in-time recovery** | Base backup plus archived log, replayed to a chosen moment. |
+
+1. Commit is durable only because the log record is on disk first. Never turn `fsync` off for data you care about.
+2. A crash loses memory, not the disk; the log rebuilds the pages. A lost disk or a bad DELETE needs a backup.
+3. A short checkpoint interval means quick recovery and more writes; a long one the reverse.
+4. A replica protects against dead hardware, not mistakes. Keep backups and archive the log.
+5. Restore your backups on a schedule. An untested backup is a guess.
+
+## Asked in interviews
+
+<InterviewQ q="A transaction committed and the server lost power a second later. How does the data survive?">
+- The log record was appended and flushed to disk before COMMIT returned.
+- On restart, redo replays the log onto the pages, even if the pages never reached the disk.
+- The page itself is written later, by a checkpoint or when it is evicted.
+</InterviewQ>
+
+<InterviewQ q="Why write a log first instead of writing the changed pages at commit?">
+- The log is one sequential append, small, and in one place.
+- The changed pages are scattered, large (8 kB each) and several per commit.
+- The log still holds enough to rebuild the pages after a crash.
+</InterviewQ>
+
+<InterviewQ q="What is a checkpoint, and what is the cost of making it more frequent?">
+- It writes all dirty pages and records a log position; recovery starts there.
+- More frequent means less to replay and a shorter restart.
+- It also means more page writes, since hot pages are written again and again.
+</InterviewQ>
+
+<InterviewQ q="What happens if you set synchronous_commit to off, and what if you set fsync to off?">
+- synchronous_commit off: the last few commits (about 3 × wal_writer_delay) can be lost, but the database is consistent.
+- fsync off: files may be left inconsistent after a crash, so the database may not recover. Only for rebuildable data.
+</InterviewQ>
+
+<InterviewQ q="Someone ran DELETE without WHERE an hour ago and the replica has the same empty table. How do you get the rows back?">
+- A replica copies the DELETE, so it cannot help.
+- Restore the last base backup on a spare server and replay the archived log to just before the DELETE.
+- Copy the lost rows back, so you do not rewind the commits made since.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Khi database của công ty môi giới báo "trade committed", khách hàng đã được hứa rằng nó vẫn còn đó ngày mai, kể cả khi điện mất một giây sau. Bài này cho thấy database giữ lời hứa đó thế nào, bằng database demo và một lần sập thật: cái gì được ghi xuống đĩa trước khi COMMIT được trả lời, database dựng lại trạng thái sau khi khởi động lại ra sao, và những sự cố nào khởi động lại cũng không cứu được.
+
+| Ý | Vấn đề nó loại bỏ |
+|---|---|
+| **Write-ahead log (WAL)** | Sập máy xóa các thay đổi chỉ nằm trong bộ nhớ. |
+| **Redo và undo** | Sau khi khởi động lại, quyết định giữ gì và bỏ gì. |
+| **Checkpoint** | Một lần khởi động lại phải chạy lại log từ thuở khai thiên lập địa. |
+| **fsync, synchronous_commit** | Không biết lúc nào "đã commit" thật sự là "đã nằm trên đĩa". |
+| **Backup và point-in-time recovery** | Mất đĩa, hoặc một lỗi mà database đã thực hiện trung thành. |
+
+<Db01Engine highlight="tx" />
+
+## 1. Cái gì có thể hỏng
+
+Database của công ty môi giới gặp bốn loại rắc rối khác nhau, và mỗi loại cần một cách xử lý riêng. Một transaction có thể tự thất bại: một luật bị phạm, một deadlock bị phát hiện, chương trình gọi rollback. Chỉ transaction đó mất; server và mọi yêu cầu khác vẫn chạy. Server có thể sập: mất điện, hệ điều hành panic, tiến trình bị kill. Bộ nhớ mất, đĩa còn nguyên. Đĩa có thể hỏng hoặc một file dữ liệu bị hư, và lúc đó chính các file mất. Và một người có thể chạy một lệnh hợp lệ nhưng sai, như DELETE không có WHERE. Không có gì hỏng; database đã vâng lời.
+
+<Db14Failures />
+
+Hai loại đầu là việc của chính database và do transaction manager cùng storage xử lý, tầng sở hữu các trang và buffer pool. Database tự khôi phục trạng thái nhất quán, không cần ai giúp, theo thứ tự của các mục tiếp theo. Hai loại sau cần các bản sao dữ liệu giữ ngoài server đang chạy, và một người quyết định dùng chúng. Mục 7 và 8 nói về chúng.
+
+> **Nói khi phỏng vấn:** Tôi tách bốn sự cố: lỗi transaction, sập máy mất bộ nhớ, mất đĩa và lỗi của con người. Database tự xử lý hai loại đầu; hai loại sau cần backup.
+
+## 2. Lời hứa và khoảng hở
+
+Một commit đưa ra hai lời hứa: hoặc mọi thay đổi của transaction, hoặc không gì cả (atomicity), và khi nó đã trả về thì các thay đổi sống sót qua sập máy (durability). Rắc rối nằm ở chỗ các thay đổi sống ở đâu. Bài 8 cho thấy executor không bao giờ sửa trực tiếp file bảng. Nó sửa một trang trong buffer pool, một khối bộ nhớ, đánh dấu dirty, và trang xuống đĩa sau, khi pool cần chỗ hoặc khi một bộ đếm thời gian nổ. Một trang dirty có thể nằm trong bộ nhớ hàng phút.
+
+<Db14Gap />
+
+Nên lúc COMMIT trả về, giá trị mới có thể chỉ tồn tại trong bộ nhớ. Sập máy lúc đó mất một thay đổi mà client đã được báo là an toàn. Cách chữa hiển nhiên, ghi mọi trang đã đổi xuống đĩa trước khi COMMIT trả về, thì quá chậm. Một lần insert lệnh đổi một trang của bảng và một trang của mỗi cấu trúc tra cứu, ở những chỗ rải rác trong các file, và commit sẽ phải đợi tất cả. Cách đó cũng không giúp gì cho một transaction đang ghi dở khi điện mất.
+
+Database cần một thứ nhỏ, rẻ để ghi lúc commit, từ đó dựng lại các trang nếu bộ nhớ mất. Đó là log.
+
+> **Nói khi phỏng vấn:** Thay đổi được làm trong bộ nhớ và ghi vào file bảng sau, nên sập máy có thể mất một thay đổi đã commit. Ghi mọi trang lúc commit thì quá chậm, nên database ghi một log nhỏ thay vào đó.
+
+## 3. Write-ahead log
+
+**Write-ahead log** (WAL) là một file mà database chỉ nối thêm vào. Trước khi đổi một trang, nó viết một bản ghi nói thay đổi là gì: "chèn dòng này vào trang này của bảng này". Luật đặt tên cho log: bản ghi phải xuống đĩa trước trang đã đổi, và trước khi COMMIT trả về cho client. Trang có thể theo sau lúc nào cũng được, vì log đã đủ để làm lại thay đổi.
+
+<Db14Order />
+
+Nối thêm thì rẻ vì nó tuần tự. Log là một file lớn dần ở cuối, nên mỗi lần ghi nằm ngay cạnh lần trước. Các trang mà một commit đã đổi thì rải khắp các file bảng, nên ghi chúng là nhiều lần ghi ở nhiều chỗ (bài 8). Bản ghi log cũng nhỏ: lần insert dòng bên dưới là 68 byte log, so với một trang 8 kB. Một điều cho trung thực: lần đổi đầu tiên của một trang sau một checkpoint (mục 5) còn ghi một bản sao cả trang vào log, để phòng một trang mới ghi dở lúc sập. Bản demo này không rơi vào trường hợp đó.
+
+<Db14Seq />
+
+PostgreSQL giữ log thành các file 16 MB trong thư mục `pg_wal`. Một vị trí trong log là một LSN (log sequence number), một độ lệch byte chỉ tăng. Demo này lấy vị trí trước và sau một lệnh INSERT, hỏi file chứa nó, và đo câu lệnh đã ghi bao nhiêu log.
+
+```sql
+SELECT pg_current_wal_lsn() AS before_lsn \gset
+INSERT INTO account (id, customer_id, cash_balance) VALUES (107, 1, 1000.00);
+SELECT pg_current_wal_lsn() AS after_lsn \gset
+SELECT pg_walfile_name(:'after_lsn') AS wal_file,
+       pg_wal_lsn_diff(:'after_lsn', :'before_lsn') AS wal_bytes;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một lệnh INSERT ghi 232 byte log, đều nằm trong file log đầu tiên.">
+```text
+         wal_file         | wal_bytes 
+--------------------------+-----------
+ 000000010000000000000001 |       232
+(1 row)
+```
+</TerminalOutput>
+
+`pg_waldump` đọc log trong container. Nó cho thấy 232 byte đó là gì, kèm vị trí và số transaction của từng bản ghi. Script chỉ cắt các cột thay đổi và mốc thời gian của commit, không gì khác.
+
+<TerminalOutput command="pg_waldump -p $PGDATA/pg_wal -s <before> -e <after> 000000010000000000000001" label="PostgreSQL 17 · shell trong container" caption="Bốn bản ghi cho một lệnh INSERT. Các bản ghi Heap và Btree chứa thay đổi; bản ghi Transaction COMMIT khiến nó thành vĩnh viễn.">
+```text
+rmgr: Heap len=68, tx:        750, lsn: 0/01956EC0, desc: INSERT off: 7, blkref #0: rel 1663/16384/16394 blk 0
+rmgr: Btree len=64, tx:        750, lsn: 0/01956F08, desc: INSERT_LEAF off: 7, blkref #0: rel 1663/16384/16398 blk 1
+rmgr: Heap len=54, tx:        750, lsn: 0/01956F48, desc: LOCK xmax: 750, off: 1, infobits: [LOCK_ONLY, KEYSHR_LOCK], blkref #0: rel 1663/16384/16385 blk 0
+rmgr: Transaction len=34, tx:        750, lsn: 0/01956F80, desc: COMMIT <timestamp>
+```
+</TerminalOutput>
+
+Bản ghi đầu đưa dòng vào trang của bảng. Bản ghi thứ hai đưa khóa của nó vào cấu trúc tra cứu của khóa chính (bài 9), bản thứ ba là khóa do phép kiểm khóa ngoại lấy trên customer 1 (bài 13), và bản cuối nói rằng transaction 750 đã commit. COMMIT chỉ trả về sau khi bản ghi cuối đó nằm trên đĩa. Không có gì trong đó nói rằng bản thân trang của bảng đã được ghi.
+
+> **Nói khi phỏng vấn:** Trước khi đổi một trang, database nối một bản ghi log, và ghi log xuống đĩa trước khi COMMIT trả về. Nối tuần tự thì rẻ, và log đủ để dựng lại các trang.
+
+## 4. Redo và undo
+
+Sau khi sập, server khởi động, thấy mình chưa tắt sạch, và đọc log. **Redo** là việc đầu tiên: chạy lại các bản ghi, theo thứ tự, lên các trang. Một trang chưa bao giờ được ghi sẽ nhận thay đổi từ log; mỗi trang nhớ vị trí bản ghi cuối đã áp lên nó, nên bản ghi nào đã có trong trang thì bị bỏ qua và chạy lại hai lần cũng không hại. Khi tới cuối log, các trang đúng như lúc sập, kể cả những thay đổi chưa ai commit.
+
+<Db14Redo />
+
+Đó là lúc **undo** vào cuộc. Một transaction chưa commit khi điện tắt thì không được sống sót. Hệ thống ghi đè dòng tại chỗ sẽ log cả giá trị cũ, và khi phục hồi thì đi ngược log để khôi phục nó. PostgreSQL cần rất ít việc này. Bài 8 cho thấy UPDATE viết một phiên bản mới của dòng và để phiên bản cũ trong trang. Một phiên bản do transaction không có bản ghi commit viết ra bị mọi người đọc bỏ qua, nên bỏ nó là có lại giá trị cũ; một lượt dọn dẹp sau đó (vacuum) xóa phiên bản chết.
+
+<Db14Undo />
+
+Cái giá là redo chạy lại những việc rồi bị vứt, và log cứ dài ra khi server chạy. Cả hai dẫn tới mục tiếp theo.
+
+> **Nói khi phỏng vấn:** Redo chạy lại log lên các trang sau khi sập. Undo loại bỏ những gì chưa commit; PostgreSQL có phần lớn việc đó miễn phí vì một phiên bản dòng chưa commit đơn giản là vô hình.
+
+## 5. Checkpoint: nơi việc chạy lại bắt đầu
+
+Nếu server đã chạy một năm, chạy lại toàn bộ log sẽ mất hàng giờ. **Checkpoint** đặt một giới hạn cho việc đó. Database ghi mọi trang dirty xuống đĩa, rồi ghi lại "mọi thứ trước vị trí log này đã nằm trong file bảng". Sau khi sập, redo bắt đầu ở checkpoint hoàn tất cuối cùng và bỏ qua phần log trước đó, phần này sau đó có thể được tái sử dụng.
+
+<Db14Checkpoint />
+
+Checkpoint thường xuyên cỡ nào là một sự đánh đổi. PostgreSQL bắt đầu một checkpoint mỗi `checkpoint_timeout` (mặc định 5 phút) hoặc khi log ghi từ lần trước đạt `max_wal_size` (mặc định 1 GB), cái nào tới trước, và nó dàn các lần ghi trang ra phần lớn khoảng thời gian để đĩa không bị dồn một cú. Khoảng ngắn hơn nghĩa là ít phải chạy lại và khởi động lại nhanh hơn, nhưng một trang nóng bị ghi xuống đĩa lặp đi lặp lại. Khoảng dài hơn thì ghi ít hơn và chạy lại nhiều hơn.
+
+<Db14Interval />
+
+Giờ tới chính lần sập. Demo khởi động một container tạm của riêng nó (không bao giờ dùng cái chung) và chạy các bước này. Nó ép một checkpoint, commit một insert, và đếm các trang dirty của bảng account để cho thấy thay đổi chỉ nằm trong bộ nhớ.
+
+```sql
+CHECKPOINT;
+```
+
+```sql
+INSERT INTO account (id, customer_id, cash_balance) VALUES (108, 2, 2500.00);
+```
+
+```sql
+CREATE EXTENSION pg_buffercache;
+SELECT count(*) FILTER (WHERE b.isdirty) AS dirty_pages_of_account
+FROM pg_buffercache b
+JOIN pg_class c ON b.relfilenode = pg_relation_filenode(c.oid)
+WHERE c.relname = 'account';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Sau insert đã commit, một trang của account là dirty: thay đổi chỉ tồn tại trong bộ nhớ và trong log.">
+```text
+ dirty_pages_of_account 
+------------------------
+                      1
+(1 row)
+```
+</TerminalOutput>
+
+Tiếp theo, một session khác mở transaction và insert dòng thứ hai mà không commit:
+
+```sql
+BEGIN;
+INSERT INTO account (id, customer_id, cash_balance) VALUES (109, 3, 9900.00);
+```
+
+Rồi script kill container bằng SIGKILL, nên không có tắt máy và không có checkpoint cuối, khởi động lại nó, và đọc log của server. Chỉ giữ các dòng phục hồi; script bỏ mốc thời gian và số liệu CPU. Hai lần chạy từ container mới cho kết quả giống hệt.
+
+<TerminalOutput command="docker kill demo-db-crash14; docker start demo-db-crash14; docker logs demo-db-crash14" label="shell · docker" caption="Phục hồi sau SIGKILL. 'redo starts at' là vị trí của checkpoint; redo chạy lại log từ đó tới cuối.">
+```text
+LOG:  database system was not properly shut down; automatic recovery in progress
+LOG:  redo starts at 0/1956FA8
+LOG:  redo done at 0/19900F0
+LOG:  database system is ready to accept connections
+```
+</TerminalOutput>
+
+Script cũng kiểm tra rằng "redo starts at" bằng vị trí redo của checkpoint mà nó ép trước khi sập. Rồi hai dòng được tra:
+
+```sql
+SELECT id, customer_id, cash_balance
+FROM account
+WHERE id >= 107
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="107 và 108 đã commit và sống sót. 109 chưa bao giờ commit và đã mất.">
+```text
+ id  | customer_id | cash_balance 
+-----+-------------+--------------
+ 107 |           1 |      1000.00
+ 108 |           2 |      2500.00
+(2 rows)
+```
+</TerminalOutput>
+
+> **Nói khi phỏng vấn:** Checkpoint ghi mọi trang dirty và đánh dấu một điểm trong log; sau khi sập redo bắt đầu ở đó. Khoảng ngắn cho phục hồi nhanh hơn và nhiều lưu lượng ghi hơn; khoảng dài thì ngược lại.
+
+## 6. Durability và fsync
+
+"Đã ghi xuống đĩa" kém chắc chắn hơn nghe có vẻ. Khi một chương trình ghi file, hệ điều hành giữ dữ liệu trong cache của nó và báo "xong". Chỉ một lời gọi tên `fsync` mới ép dữ liệu xuống thiết bị. PostgreSQL gọi nó cho log ở mỗi commit, và lần đợi đó là phần lớn thời gian của một commit. Các commit đến cùng lúc dùng chung một lần ghi, nên server bận trả ít hơn nhiều so với một lần ghi cho mỗi commit.
+
+<Db14Commit />
+
+Hai thiết lập điều khiển việc này, và cả hai đều thấy được trong catalog.
+
+```sql
+SELECT name, setting, unit
+FROM pg_settings
+WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes', 'wal_level', 'checkpoint_timeout', 'max_wal_size')
+ORDER BY name;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Các giá trị mặc định. Thiết lập checkpoint của mục 5 nằm trong cùng danh sách.">
+```text
+        name        | setting | unit 
+--------------------+---------+------
+ checkpoint_timeout | 300     | s
+ fsync              | on      | 
+ full_page_writes   | on      | 
+ max_wal_size       | 1024    | MB
+ synchronous_commit | on      | 
+ wal_level          | replica | 
+(6 rows)
+```
+</TerminalOutput>
+
+`synchronous_commit = off` cho COMMIT trả về trước khi log được ghi xuống đĩa. Log được một tiến trình nền ghi ngay sau đó, chậm nhất khoảng ba lần `wal_writer_delay` (mặc định 200 ms). Sập trong khoảng đó thì mất vài commit cuối, nhưng database khởi động lại vẫn nhất quán, chỉ cũ hơn chút. Đó là một đánh đổi tốt cho dữ liệu có thể mất một giây, như theo dõi click, và tệ cho một khoản thanh toán. Nó có thể đặt cho một transaction thay vì cả server.
+
+`fsync = off` là một con vật khác. Nó ngăn database ép bất cứ thứ gì xuống thiết bị, nên hệ điều hành có thể ghi trang và log theo thứ tự bất kỳ. Sau khi sập các file có thể mâu thuẫn nhau và database có thể không phục hồi được. Tài liệu PostgreSQL chỉ dành nó cho dữ liệu dựng lại được từ đầu, như một lần nạp hàng loạt có thể chạy lại.
+
+> **Nói khi phỏng vấn:** Durability nghĩa là log được fsync trước khi COMMIT trả về. Tắt synchronous_commit rủi ro vài commit cuối nhưng không rủi ro tính nhất quán; tắt fsync rủi ro hỏng dữ liệu.
+
+## 7. Backup và point-in-time recovery
+
+Log giải quyết sập máy. Nó không giải quyết mất đĩa, và không hoàn tác một lệnh hợp lệ. Giả sử có người chạy `DELETE FROM orders;` lúc 14:02 và commit. Redo sẽ chạy lại lệnh DELETE đó một cách trung thành. Thứ giúp được là một bản sao từ trước nó.
+
+**Base backup** là một bản sao các file dữ liệu lấy khi server đang chạy (`pg_basebackup`). Một mình nó đưa bạn về lúc backup và không xa hơn, nên mọi thứ từ đó đều mất. Thêm **lưu trữ log** (log archiving), tức chép mỗi file log 16 MB đã đầy tới một nơi an toàn, thì bản sao cũ có thể được đưa tiến lên bằng cách chạy lại log lưu trữ. Đó là **point-in-time recovery**: chép lại base backup, chạy lại log tới một thời điểm bạn chọn, như một giây trước lệnh DELETE, rồi mở database ở đó.
+
+<Db14Pitr />
+
+Các thiết lập này lấy từ tài liệu PostgreSQL (chưa chạy trong demo). Hai dòng đầu đặt trên server đang chạy; hai dòng cuối khi phục hồi.
+
+```text
+archive_mode = on
+archive_command = 'test ! -f /archive/%f && cp %p /archive/%f'
+
+restore_command = 'cp /archive/%f %p'
+recovery_target_time = '2026-12-16 14:01:59'
+```
+
+Ba cái giá thực tế. Kho lưu trữ lớn dần chừng nào bạn còn giữ. Một lần phục hồi tốn thời gian chép backup cộng thời gian chạy lại log. Và point-in-time recovery tua lùi cả cluster: mọi commit hợp lệ sau 14:01:59 cũng mất, nên một đội cẩn thận phục hồi lên một server dự phòng và chỉ chép các dòng bị xóa về. Một backup chưa từng được phục hồi chỉ là hy vọng. Hãy thử phục hồi.
+
+> **Nói khi phỏng vấn:** Base backup cộng log lưu trữ cho phép tôi chạy lại tới bất kỳ thời điểm nào, ví dụ ngay trước một lệnh DELETE sai. Tôi phục hồi lên server dự phòng trước, để chỉ chép về phần đã mất.
+
+## 8. Replica không phải backup
+
+Replica là một server thứ hai nhận log của server chính và chạy lại nó, nên nó là bản sao sống tiếp quản khi server chính chết. Điều đó bảo vệ khỏi một cái máy chết. Nó không bảo vệ khỏi một lỗi, vì lỗi cũng nằm trong log. Replica xóa đúng các dòng đó trong chốc lát.
+
+<Db14Replica />
+
+Trường hợp đã dạy điều này cho rất nhiều kỹ sư là GitLab ngày 31/1/2017. Tối muộn hôm đó, việc replication từ database chính của GitLab.com sang server phụ bị trễ rồi đứt. Một kỹ sư định xóa thư mục dữ liệu của server phụ để dựng lại replication, và chạy lệnh trên server chính. Họ dừng sau một hai giây, nhưng khoảng 300 GB đã mất. Server phụ đã bị làm rỗng để đồng bộ lại, nên không còn gì để trả.
+
+Rồi đội đi tìm backup. pg_dump hằng ngày lên S3 đã lỗi liên tục: job dùng pg_dump 9.2 với database PostgreSQL 9.6, bucket trống, và email báo lỗi đã bị từ chối. Snapshot đĩa Azure không bật cho các server database. GitLab.com không lưu trữ log, nên cũng không có gì để đưa tiến lên. Thứ cứu trang web là một snapshot LVM mà một kỹ sư đã lấy bằng tay khoảng sáu giờ trước, khi dựng một môi trường thử. GitLab phục hồi từ nó: trang ngừng hoạt động khoảng 18 giờ, và mọi thứ ghi vào database sau 17:20 UTC đều mất, ít nhất 5.000 project, 5.000 bình luận và khoảng 700 người dùng.
+
+<Db14Gitlab />
+
+Replica trả lời "máy đã chết". Backup trả lời "dữ liệu sai". Một đội cần cả hai, cộng một lần phục hồi họ đã thực sự tập. Thêm một dòng về cái giá: hệ thống backup chỉ chạy tốt khi có ai đó được báo rằng nó không chạy, và email báo lỗi của GitLab đã bị từ chối.
+
+> **Nói khi phỏng vấn:** Replica lặp lại mọi thay đổi, kể cả một lệnh DELETE sai, nên nó bảo vệ khỏi mất phần cứng, không khỏi lỗi. Backup cùng lưu trữ log bảo vệ khỏi lỗi, và chỉ một lần phục hồi đã thử mới chứng minh chúng chạy.
+
+## Cần nhớ
+
+| Thuật ngữ | Một dòng |
+|---|---|
+| **Write-ahead log (WAL)** | File chỉ nối thêm các bản ghi thay đổi, ghi xuống đĩa trước trang và trước khi COMMIT trả về. |
+| **LSN** | Một vị trí trong log; chỉ tăng. |
+| **Redo** | Sau khi sập, chạy lại log lên các trang. |
+| **Undo** | Loại bỏ cái chưa commit; ở PostgreSQL một phiên bản dòng chưa commit đơn giản là vô hình. |
+| **Checkpoint** | Mọi trang dirty đã được ghi; redo bắt đầu ở cái cuối. |
+| **fsync** | Lời gọi ép dữ liệu từ cache của hệ điều hành xuống thiết bị. |
+| **synchronous_commit** | Bật: COMMIT đợi log xuống đĩa. Tắt: có thể mất vài commit cuối, không bao giờ mất tính nhất quán. |
+| **Base backup** | Bản sao các file dữ liệu lấy khi server đang chạy. |
+| **Point-in-time recovery** | Base backup cộng log lưu trữ, chạy lại tới một thời điểm đã chọn. |
+
+1. Commit bền chỉ vì bản ghi log nằm trên đĩa trước. Đừng bao giờ tắt `fsync` với dữ liệu bạn quan tâm.
+2. Sập máy mất bộ nhớ, không mất đĩa; log dựng lại các trang. Mất đĩa hoặc một lệnh DELETE sai cần backup.
+3. Khoảng checkpoint ngắn nghĩa là phục hồi nhanh và ghi nhiều; khoảng dài thì ngược lại.
+4. Replica bảo vệ khỏi phần cứng chết, không khỏi lỗi. Giữ backup và lưu trữ log.
+5. Phục hồi backup theo lịch. Một backup chưa thử chỉ là đoán.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Một transaction đã commit và server mất điện một giây sau. Dữ liệu sống sót thế nào?" label="Gợi ý trả lời">
+- Bản ghi log đã được nối và ghi xuống đĩa trước khi COMMIT trả về.
+- Khi khởi động lại, redo chạy lại log lên các trang, kể cả khi các trang chưa từng xuống đĩa.
+- Bản thân trang được ghi sau, bởi checkpoint hoặc khi bị đẩy ra.
+</InterviewQ>
+
+<InterviewQ q="Vì sao ghi log trước thay vì ghi các trang đã đổi lúc commit?" label="Gợi ý trả lời">
+- Log là một lần nối tuần tự, nhỏ, ở một chỗ.
+- Các trang đã đổi thì rải rác, lớn (8 kB mỗi trang) và mỗi commit có vài trang.
+- Log vẫn đủ để dựng lại các trang sau khi sập.
+</InterviewQ>
+
+<InterviewQ q="Checkpoint là gì, và làm nó thường xuyên hơn tốn gì?" label="Gợi ý trả lời">
+- Nó ghi mọi trang dirty và lưu một vị trí log; việc phục hồi bắt đầu ở đó.
+- Thường xuyên hơn nghĩa là ít phải chạy lại và khởi động lại ngắn hơn.
+- Nó cũng nghĩa là nhiều lần ghi trang hơn, vì trang nóng bị ghi lặp đi lặp lại.
+</InterviewQ>
+
+<InterviewQ q="Chuyện gì xảy ra nếu đặt synchronous_commit thành off, và nếu đặt fsync thành off?" label="Gợi ý trả lời">
+- synchronous_commit off: có thể mất vài commit cuối (khoảng 3 × wal_writer_delay), nhưng database nhất quán.
+- fsync off: các file có thể không nhất quán sau khi sập, nên database có thể không phục hồi được. Chỉ cho dữ liệu dựng lại được.
+</InterviewQ>
+
+<InterviewQ q="Một giờ trước có người chạy DELETE không WHERE và replica cũng có bảng rỗng y vậy. Làm sao lấy lại các dòng?" label="Gợi ý trả lời">
+- Replica chép cả lệnh DELETE, nên nó không giúp được.
+- Phục hồi base backup gần nhất lên một server dự phòng và chạy lại log lưu trữ tới ngay trước lệnh DELETE.
+- Chép các dòng mất về, để không tua lùi các commit đã làm kể từ đó.
+</InterviewQ>
+
+</Vi>
