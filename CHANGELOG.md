@@ -3,6 +3,27 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-24 — Database: buổi phỏng vấn tương tác, bài mẫu 15 (nhánh `feat/db-interview-rounds`, khung ở `feat/interview-player`)
+
+- **Đã làm:** khung phỏng vấn dùng chung (`src/components/interview/`, `src/scripts/interview.ts`, `src/utils/interview.ts`, kịch bản JSON ở `src/data/interviews/`): người phỏng vấn hỏi, người đọc trả lời, xem câu mẫu, tự chọn mức gần nhất, câu hỏi tiếp rẽ theo mức đó; cuối buổi gợi ý phần nên đọc lại. Bài mẫu 15 `db-interview-duplicate-signups`: một đề (đăng ký trùng) hỏi lan sang lý thuyết: khóa, race condition, isolation, index, WAL, khôi phục; 18 lượt hỏi, SQL và demo hai phiên chạy thật trên `demo-db`. Mỗi câu có thêm phần "Cách trả lời" dạy kỹ thuật trả lời phỏng vấn (Khang yêu cầu). Đủ 6 bài 15–20: đăng ký trùng, đặt vé xem phim, trang chậm dù không deploy, doanh thu gấp đôi, số dư sai, flash sale. Cả 6 bài có đồng hồ 45 phút (`timed: true`, Khang yêu cầu). Khang chốt thêm: không có đoạn giới thiệu đầu bài, không có ô gõ câu trả lời. Cả 6 bài còn `draft: true`, chờ Khang đọc. Đăng ký bài 15–20 vào ladder và series (phần "Luyện phỏng vấn"). `codecheck.ts` kiểm cả SQL trong kịch bản.
+- **Ai quyết:** Khang: 6 bài (3 thực hành, 3 tổng hợp), dạng phỏng vấn hỏi xoáy, kịch bản có sẵn trên blog, mỗi buổi một đề và lồng lý thuyết như phỏng vấn thật, tiếng Việt phải mượt. AI: bỏ quiz 25 câu cho bài 15–20, chọn đề đăng ký trùng, dùng chung khung với series DSA.
+- **Chưa chốt:** Khang chưa duyệt bài mẫu; bài 16–20 chưa viết. Đồng hồ đếm giờ cho vòng phỏng vấn thử chưa làm. Bài vẫn `draft: true`.
+
+## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)
+
+- **Đã làm:** đo chữ đè/tràn cho toàn bộ 70 hình bài (EN/VI, rộng 1000 và 360px) và 42 sơ đồ quiz (EN/VI), xem bằng mắt bản tối/VI. Sửa: nhãn "có trong memo" đè nhau (`Dsa07Memo`), ô "2" dính hàng trên (`Dsa03Insert`), dòng lỗi lệch hàng (`Dsa05Brackets`), chữ và số kiểu Anh trong bản VI (`Dsa04Load`, `Dsa13Dfs`, `Dsa14Sheet`, bài `dsa-tries` kèm chú thích chưa dịch). Quiz bài đệ quy bộ 03: "báo cáo viên" (dịch sai *direct reports*) thành "cấp dưới".
+- **Cổng:** 800 test pass; build sạch; ladder và codecheck đạt 14/14; check:quiz-mix đạt hai bài có sửa.
+- **Ai quyết:** Khang bảo làm tiếp DSA. AI: giữ bảng tóm tắt trong bài 14 (spec 2026-12-18 đã đặt nó ở bài cuối), không tách trang.
+- **Chưa chốt:** Khang chưa đọc bài 6–14. Ở 360px hình cuộn ngang trong khung (thiết kế sẵn có), không làm tràn trang.
+
+## 2026-12-21 — Database đợt C: bài 10–14, đủ 14 bài (nhánh `feat/db-wave-c`, xếp chồng trên `feat/db-wave-b`)
+
+- **Đã làm:** 5 bài cuối, mỗi bài quiz 25 câu: 10 `db-query-processing` (cây plan, đọc EXPLAIN ANALYZE, nested loop / hash / merge join, sort tràn đĩa, aggregate), 11 `db-query-optimization` (cost, pg_stats, ước lượng sai, thứ tự join, vì sao planner bỏ qua index, N+1, phân trang keyset; case Neon 16/5/2025), 12 `db-transactions` (ACID, schedule, serializable, các lỗi đọc sai, mức isolation, thử lại khi lỗi serialize; case Flexcoin 2014), 13 `db-concurrency` (lock shared/exclusive, 2PL, deadlock, FOR UPDATE, MVCC xmin/xmax, VACUUM, write skew, lạc quan/bi quan; case GoCardless migration chờ lock), 14 `db-recovery` (WAL, redo/undo, checkpoint, fsync/synchronous_commit, PITR, replica không phải backup; case GitLab 31/1/2017).
+- **Demo:** thêm `demo-db/capture2.sh` chạy hai phiên A/B đan xen từ file `.steps` (bài 12–13), kết quả lặp lại y hệt; bài 14 có `demo-db/capture-14.sh` dựng container riêng, `docker kill` giữa chừng rồi khởi động lại để thấy redo, không đụng container chung.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 5 bài; 840 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài và sơ đồ quiz, gửi sửa (số kiểu Anh trong bản VI, chữ trong plan bị đổi định dạng, nhãn đè đường kẻ).
+- **Ai quyết:** Khang bảo làm tiếp; AI viết bằng 5 agent Sonnet song song, không agent review.
+- **Chưa chốt:** Khang chưa đọc bài 2–14, chưa soát ở 360px. Bài 14: cấu hình PITR chỉ là đoạn trích tài liệu, không chạy thật. Bài 13: `SKIP LOCKED` chỉ nhắc, không có demo. Cả 14 bài vẫn `draft: true`.
+
 ## 2026-12-21 — Database đợt B: bài 6–9 (nhánh `feat/db-wave-b`, xếp chồng trên `feat/db-wave-a`)
 
 - **Đã làm:** 4 bài, mỗi bài quiz 25 câu: 6 `db-er-design` (thực thể, thuộc tính, quan hệ 1-1/1-N/N-M, bảng trung gian, thực thể yếu; case số an sinh xã hội 078-05-1120 in trên ví mẫu năm 1938), 7 `db-normalization` (ba bất thường, phụ thuộc hàm, 1NF→BCNF, tách không mất dữ liệu, khi nào phá chuẩn; không có case thật vì không tìm được nguồn chắc), 8 `db-storage-pages` (độ trễ đĩa/RAM, page 8 kB, heap, ctid, buffer pool, lưu theo dòng/cột; case Foursquare 10/2010), 9 `db-indexes` (B+tree, range scan, hash, index nhiều cột, index phủ, cái giá khi ghi, selectivity; case GitHub 12/3/2021). Thêm `demo-db/bulk.sql`: 1 triệu order sinh cố định (seed), bài nào cần thì ghi `-- needs: bulk` ở dòng đầu.

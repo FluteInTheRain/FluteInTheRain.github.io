@@ -2597,6 +2597,12 @@ const DB = {
   tx: 'db-transactions',
   concurrency: 'db-concurrency',
   recovery: 'db-recovery',
+  duplicateSignups: 'db-interview-duplicate-signups',
+  schemaDesign: 'db-interview-schema-design',
+  incidents: 'db-interview-incidents',
+  reviewSql: 'db-interview-review-sql-design',
+  reviewEngine: 'db-interview-review-engine',
+  mock: 'db-mock-interview',
 };
 
 const db: Series = {
@@ -2605,7 +2611,7 @@ const db: Series = {
     en: 'Relational databases, from the query down to the disk',
     vi: 'Cơ sở dữ liệu quan hệ, từ câu truy vấn xuống tận đĩa',
   },
-  kicker: { en: 'A 14-part series', vi: 'Series 14 bài' },
+  kicker: { en: 'A 20-part series', vi: 'Series 20 bài' },
   tagline: {
     en: 'Use a database well, then open it up: what happens to a query, a write and a crash on a single machine.',
     vi: 'Dùng database cho tốt, rồi mở nó ra: chuyện gì xảy ra với một câu truy vấn, một lần ghi và một lần sập máy, trên một máy duy nhất.',
@@ -2667,6 +2673,14 @@ const db: Series = {
       blurb: {
         en: 'Storage pages, indexes, query processing and optimization, transactions, concurrency and recovery.',
         vi: 'Trang lưu trữ, index, xử lý và tối ưu truy vấn, transaction, đồng thời và khôi phục.',
+      },
+    },
+    {
+      id: 'interview',
+      label: { en: 'Interview practice', vi: 'Luyện phỏng vấn' },
+      blurb: {
+        en: 'Write SQL, design tables and debug incidents under interview conditions, then review the whole series and sit a mock round.',
+        vi: 'Viết SQL, thiết kế bảng và xử lý sự cố như trong buổi phỏng vấn, rồi ôn lại cả series và thử sức với một vòng hoàn chỉnh.',
       },
     },
   ],
@@ -2805,11 +2819,71 @@ const db: Series = {
       slug: DB.recovery,
       topic: { en: 'Recovery', vi: 'Khôi phục' },
       hook: {
-        en: 'Survive a crash: the write-ahead log, checkpoints and redo/undo, plus the series recap.',
-        vi: 'Sống sót qua sập máy: write-ahead log, checkpoint và redo/undo, kèm tổng kết series.',
+        en: 'Survive a crash: the write-ahead log, checkpoints and redo/undo.',
+        vi: 'Sống sót qua sập máy: write-ahead log, checkpoint và redo/undo.',
       },
       act: 'engine',
       builds: [DB.concurrency, DB.storage],
+    },
+    {
+      slug: DB.duplicateSignups,
+      topic: { en: 'Duplicate signups', vi: 'Đăng ký trùng' },
+      hook: {
+        en: 'One table, and some people are in it more than once.',
+        vi: 'Một bảng đăng ký, và có người nằm trong đó nhiều lần.',
+      },
+      act: 'interview',
+      builds: [DB.joins, DB.indexes, DB.concurrency, DB.recovery],
+    },
+    {
+      slug: DB.schemaDesign,
+      topic: { en: 'Schema design', vi: 'Thiết kế schema' },
+      hook: {
+        en: 'A cinema booking app, from a one-line brief.',
+        vi: 'Ứng dụng đặt vé xem phim, từ một câu đề bài.',
+      },
+      act: 'interview',
+      builds: [DB.er, DB.normal, DB.indexes],
+    },
+    {
+      slug: DB.incidents,
+      topic: { en: 'Incidents', vi: 'Xử lý sự cố' },
+      hook: {
+        en: 'The order history page was fast last week. Nobody deployed anything.',
+        vi: 'Trang lịch sử đơn hàng tuần trước còn nhanh, mà không ai deploy gì cả.',
+      },
+      act: 'interview',
+      builds: [DB.optimization, DB.concurrency, DB.recovery],
+    },
+    {
+      slug: DB.reviewSql,
+      topic: { en: 'Review: SQL & design', vi: 'Tổng hợp: SQL & thiết kế' },
+      hook: {
+        en: 'Review of posts 1 to 7: a revenue report shows twice the real total.',
+        vi: 'Ôn bài 1 đến 7: báo cáo doanh thu ra gấp đôi số thật.',
+      },
+      act: 'interview',
+      builds: [DB.normal, DB.code],
+    },
+    {
+      slug: DB.reviewEngine,
+      topic: { en: 'Review: the engine', vi: 'Tổng hợp: bên trong database' },
+      hook: {
+        en: 'Review of posts 8 to 14: money moves between two accounts, and sometimes a balance is wrong.',
+        vi: 'Ôn bài 8 đến 14: chuyển tiền giữa hai tài khoản, thỉnh thoảng số dư bị sai.',
+      },
+      act: 'interview',
+      builds: [DB.recovery, DB.optimization],
+    },
+    {
+      slug: DB.mock,
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
+      hook: {
+        en: 'A flash sale: 100 units, thousands of buyers.',
+        vi: 'Flash sale: 100 món hàng, hàng nghìn người cùng bấm mua.',
+      },
+      act: 'interview',
+      builds: [DB.reviewSql, DB.reviewEngine],
     },
   ],
   paths: [

@@ -157,6 +157,11 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'db-normalization': 'interview',
   'db-storage-pages': 'interview',
   'db-indexes': 'interview',
+  'db-query-processing': 'interview',
+  'db-query-optimization': 'interview',
+  'db-transactions': 'interview',
+  'db-concurrency': 'interview',
+  'db-recovery': 'interview',
 };
 
 // Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
@@ -286,6 +291,11 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'db-normalization': 'v2', // 25 questions
   'db-storage-pages': 'v2', // 25 questions
   'db-indexes': 'v2', // 25 questions
+  'db-query-processing': 'v2', // 25 questions
+  'db-query-optimization': 'v2', // 25 questions
+  'db-transactions': 'v2', // 25 questions
+  'db-concurrency': 'v2', // 25 questions
+  'db-recovery': 'v2', // 25 questions
 };
 
 // Quizzes rewritten to test applying the post to situations outside it (content version >= 2).
@@ -401,6 +411,11 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'db-normalization': 2,
   'db-storage-pages': 2,
   'db-indexes': 2,
+  'db-query-processing': 2,
+  'db-query-optimization': 2,
+  'db-transactions': 2,
+  'db-concurrency': 2,
+  'db-recovery': 2,
 };
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
