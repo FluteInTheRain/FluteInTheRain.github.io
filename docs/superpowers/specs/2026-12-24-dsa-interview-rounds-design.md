@@ -1,6 +1,6 @@
 # DSA series: six role-played interview rounds (15-20)
 
-Date: 2026-12-24. Status: **waiting for Khang's approval of this document** (approach 1 picked in chat).
+Date: 2026-12-24. Status: **approved by Khang (2026-12-24)**, including the split: the shared player is built on `feat/interview-player`
 Extends `2026-12-18-dsa-series-design.md`. Sister work: the db interview posts 15-20 (branch `feat/db-interview`).
 
 ## Intent
