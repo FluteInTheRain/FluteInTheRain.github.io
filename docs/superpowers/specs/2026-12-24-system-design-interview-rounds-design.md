@@ -15,14 +15,14 @@
 | 3 | `sd-interview-notifications` | Notify millions of people | Queues, fan-out, retries, priorities |
 | 4 | `sd-interview-payments` | Never charge twice | Idempotency, state machine, reconciliation |
 | 5 | `sd-interview-live-prices` | Live stock price board | WebSocket fan-out, snapshot plus updates, slow clients |
-| 6 | `sd-mock-interview` | Unseen problem | Everything, without the topic given away |
+| 6 | `sd-mock-interview` | Unseen problem (a messaging app; the title and description don't say so) | Everything, no hints |
 
-They form a new series, `system-design`. Parts are added to `src/data/series.ts` as they are written. Topics 3 to 6 are proposals until round 1 is reviewed.
+They form a new series, `system-design`. Khang agreed to the list after round 1.
 
 ## Shape of a round
 
 - One problem, `timed: true`, topics adding up to 45 minutes: scope, numbers, API and data, diagram, the hard part, failures, closing.
-- 14 to 16 turns on the main line, 2 to 4 helper turns after a weak answer.
+- 10 to 15 turns on the main line, up to 3 helper turns after a weak answer (none in the mock).
 - Every turn has a "How to answer" tip about technique, not facts.
 - The diagram turn asks the reader to draw on paper first; the sample answer shows a figure to compare with.
 - Every number states its assumption in the dialogue and is recomputed before publishing. SQL is run.

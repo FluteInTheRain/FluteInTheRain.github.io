@@ -2975,7 +2975,7 @@ const systemDesign: Series = {
     en: 'System design interviews, one round at a time',
     vi: 'Phỏng vấn thiết kế hệ thống, từng buổi một',
   },
-  kicker: { en: '45-minute rounds', vi: 'Mỗi buổi 45 phút' },
+  kicker: { en: 'A 6-part series', vi: 'Series 6 buổi' },
   tagline: {
     en: 'You get an open question and lead the conversation: scope, numbers, a drawing, and what breaks.',
     vi: 'Bạn nhận một đề mở và tự dẫn dắt: phạm vi, con số, bản vẽ, và những gì sẽ hỏng.',
@@ -3028,6 +3028,11 @@ const systemDesign: Series = {
       label: { en: 'Practice rounds', vi: 'Các buổi luyện tập' },
       blurb: { en: 'One system per round, always against the clock.', vi: 'Mỗi buổi một hệ thống, luôn có tính giờ.' },
     },
+    {
+      id: 'mock',
+      label: { en: 'The real thing', vi: 'Như thi thật' },
+      blurb: { en: 'A problem you have not seen, with no hints.', vi: 'Một đề chưa biết trước, không gợi ý.' },
+    },
   ],
   parts: [
     {
@@ -3040,9 +3045,66 @@ const systemDesign: Series = {
       act: 'rounds',
       builds: [],
     },
+    {
+      slug: 'sd-interview-rate-limiter',
+      topic: { en: 'Round 2: a rate limiter', vi: 'Buổi 2: giới hạn request' },
+      hook: {
+        en: 'One noisy customer, 20 servers, and a counter they all have to share.',
+        vi: 'Một khách gửi quá nhiều, 20 server, và một con số mà tất cả phải dùng chung.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-url-shortener'],
+    },
+    {
+      slug: 'sd-interview-notifications',
+      topic: { en: 'Round 3: notifications', vi: 'Buổi 3: gửi thông báo' },
+      hook: {
+        en: 'One click, 10 million phones, while someone waits for a login code.',
+        vi: 'Một cú bấm, 10 triệu điện thoại, và có người đang chờ mã đăng nhập.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-rate-limiter'],
+    },
+    {
+      slug: 'sd-interview-payments',
+      topic: { en: 'Round 4: payments', vi: 'Buổi 4: thanh toán' },
+      hook: {
+        en: 'The provider goes silent. Was the card charged or not?',
+        vi: 'Nhà cung cấp im lặng. Thẻ đã bị trừ tiền hay chưa?',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-notifications'],
+    },
+    {
+      slug: 'sd-interview-live-prices',
+      topic: { en: 'Round 5: live prices', vi: 'Buổi 5: bảng giá trực tiếp' },
+      hook: {
+        en: '10,000 price changes a second for 100,000 screens, and never an old price.',
+        vi: '10.000 lần đổi giá mỗi giây cho 100.000 màn hình, và không bao giờ hiện giá cũ.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-notifications'],
+    },
+    {
+      slug: 'sd-mock-interview',
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
+      hook: {
+        en: 'A problem you only see when you start, and no hints.',
+        vi: 'Đề chỉ biết khi bắt đầu, và không có gợi ý.',
+      },
+      act: 'mock',
+      builds: ['sd-interview-payments', 'sd-interview-live-prices'],
+    },
   ],
   paths: [
-    { id: 'full', label: { en: 'All rounds', vi: 'Tất cả các buổi' }, order: ['sd-interview-url-shortener'] },
+    { id: 'full', label: { en: 'All rounds', vi: 'Tất cả các buổi' }, order: [
+      'sd-interview-url-shortener',
+      'sd-interview-rate-limiter',
+      'sd-interview-notifications',
+      'sd-interview-payments',
+      'sd-interview-live-prices',
+      'sd-mock-interview',
+    ] },
   ],
 };
 
