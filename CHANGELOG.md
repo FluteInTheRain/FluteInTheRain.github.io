@@ -8,6 +8,14 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang cho đăng.
 - **Chưa chốt:** đọc mượt lại tiếng Việt của 14 bài đầu.
 
+## 2026-12-24 — DSA: 6 buổi phỏng vấn thử, bài 15–20 (nhánh `feat/dsa-interview`)
+
+- **Đã làm:** người phỏng vấn hỏi, người đọc tự trả lời rồi mới mở câu mẫu, chọn mức, câu tiếp theo rẽ theo mức đó. Mỗi buổi một đề code, lý thuyết xen trước và sau: 15 mảng & hash table (hai món vừa thẻ quà tặng), 16 chuỗi (đoạn không lặp ký tự), 17 sắp xếp & heap (100 điểm cao nhất), 18 cây & đồ thị (đếm đảo), 19 quy hoạch động (ít tờ tiền nhất), 20 phỏng vấn trọn buổi 45 phút (tải trọng xe). Cả 6 buổi có đồng hồ (bài 15–19 khoảng 30 phút). Tổng 78 lượt hỏi, lượt nào cũng có mẹo "Cách trả lời". Code Python có test ở `demo-dsa/p15`–`p20`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON. Series DSA thành 20 bài. Trình chạy lấy từ nhánh `feat/interview-player`, dùng chung với series Database.
+- **Cổng:** test, build, ladder, codecheck sạch; chơi thử tự động trong Chrome 6 bài × 3 kiểu trả lời × EN/VI × 1000 và 360px.
+- **Ai quyết:** Khang: kiểu đóng vai, một đề mỗi buổi xen lý thuyết, danh sách bài 16–20, thêm phần dạy cách trả lời, bỏ ô nhập câu trả lời, bật đồng hồ cho mọi buổi, bỏ đoạn giới thiệu đầu bài (góp ý về đoạn giới thiệu nói ở phiên Database). AI: mỗi buổi nhấn một kỹ năng trả lời, không có quiz 25 câu cho các bài này.
+- **Lên site:** Khang đồng ý bỏ `draft: true` cả 6 bài và mở PR; chờ Khang merge.
+- **Chưa chốt:** chưa thử với trình đọc màn hình.
+
 ## 2026-12-24 — Database: buổi phỏng vấn tương tác, bài mẫu 15 (nhánh `feat/db-interview-rounds`, khung ở `feat/interview-player`)
 
 - **Đã làm:** khung phỏng vấn dùng chung (`src/components/interview/`, `src/scripts/interview.ts`, `src/utils/interview.ts`, kịch bản JSON ở `src/data/interviews/`): người phỏng vấn hỏi, người đọc trả lời, xem câu mẫu, tự chọn mức gần nhất, câu hỏi tiếp rẽ theo mức đó; cuối buổi gợi ý phần nên đọc lại. Bài mẫu 15 `db-interview-duplicate-signups`: một đề (đăng ký trùng) hỏi lan sang lý thuyết: khóa, race condition, isolation, index, WAL, khôi phục; 18 lượt hỏi, SQL và demo hai phiên chạy thật trên `demo-db`. Mỗi câu có thêm phần "Cách trả lời" dạy kỹ thuật trả lời phỏng vấn (Khang yêu cầu). Đủ 6 bài 15–20: đăng ký trùng, đặt vé xem phim, trang chậm dù không deploy, doanh thu gấp đôi, số dư sai, flash sale. Cả 6 bài có đồng hồ 45 phút (`timed: true`, Khang yêu cầu). Khang chốt thêm: không có đoạn giới thiệu đầu bài, không có ô gõ câu trả lời. Cả 6 bài còn `draft: true`, chờ Khang đọc. Đăng ký bài 15–20 vào ladder và series (phần "Luyện phỏng vấn"). `codecheck.ts` kiểm cả SQL trong kịch bản.

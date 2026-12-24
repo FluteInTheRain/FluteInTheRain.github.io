@@ -1,5 +1,5 @@
 // Ladder check for the Data Structures and Algorithms series (dsa-*): no post may lean on a concept a later post teaches.
-// LADDER lists the 14 posts in reading order with the terms each one owns (spec: docs/superpowers/specs/2026-12-18-dsa-series-design.md).
+// LADDER lists the posts in reading order with the terms each one owns (spec: docs/superpowers/specs/2026-12-18-dsa-series-design.md).
 // ladderHits counts, in the prose of a post
 // (inside <En>/<Vi>, fenced code and <TerminalOutput> removed, inline code kept), every term owned by a later post.
 // One plain gloss per half is allowed, so the CLI fails only when a later term is used more than once in a half.
@@ -26,6 +26,12 @@ export const LADDER: LadderPost[] = [
   { slug: 'dsa-tries', terms: t('trie', 'autocomplete', 'prefix trees?') },
   { slug: 'dsa-graphs', terms: t('graphs?', 'vertex', 'vertices', 'edges?', 'BFS', 'DFS', 'breadth-first', 'depth-first', 'Dijkstra') },
   { slug: 'dsa-space-and-optimization', terms: t('space complexity', 'auxiliary space') },
+  { slug: 'dsa-interview-arrays-hashing', terms: [] },
+  { slug: 'dsa-interview-strings', terms: [] },
+  { slug: 'dsa-interview-sorting-heaps', terms: [] },
+  { slug: 'dsa-interview-trees-graphs', terms: [] },
+  { slug: 'dsa-interview-dynamic-programming', terms: [] },
+  { slug: 'dsa-mock-interview', terms: [] },
 ];
 
 const body = (mdx: string): string => mdx.replace(/^---[\s\S]*?\n---\n/, '').replace(/^import .*$/gm, '');
