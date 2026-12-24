@@ -5,7 +5,8 @@ import type { Block, Interview, L10n, RatingLevel, Turn } from '../data/intervie
 
 export const LEVELS: RatingLevel[] = ['good', 'partial', 'missed'];
 export type Picks = Record<string, RatingLevel>;
-export interface Saved { picks: Picks; shown: string[]; text: Record<string, string> }
+/** `spent` is seconds per turn, filled only in timed rounds */
+export interface Saved { picks: Picks; shown: string[]; text: Record<string, string>; spent: Record<string, number> }
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** The part of a turn the path needs; the page keeps it in data attributes. */
@@ -29,6 +30,12 @@ export function pathOf(all: Step[], picks: Picks): { visited: string[]; done: bo
   }
   return { visited, done: true };
 }
+
+/** Seconds spent on the given turns. */
+export const spentOn = (ids: string[], spent: Record<string, number>): number => ids.reduce((n, id) => n + (spent[id] ?? 0), 0);
+
+/** Seconds as m:ss; the minutes keep growing past the hour, like the plan they are compared with. */
+export const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 /** The turns a reader meets when every answer is good. */
 export const mainLine = (iv: Interview): string[] =>
@@ -60,6 +67,7 @@ export function validateInterview(iv: Interview, anchorsOf: (post: string) => Se
 
   for (const t of iv.topics) {
     text(`topic ${t.id}`, t.title);
+    if (iv.timed && !((t.minutes ?? 0) > 0)) out.push(`topic ${t.id}: a timed round needs minutes`);
     if (t.id === 'end') out.push('topic id "end" is reserved');
     if (!iv.turns.some((x) => x.topic === t.id)) out.push(`topic ${t.id}: no turns`);
   }
@@ -72,6 +80,7 @@ export function validateInterview(iv: Interview, anchorsOf: (post: string) => Se
     block(`${t.id} ask`, t.ask);
     block(`${t.id} sample`, t.sample);
     if (t.hint) text(`${t.id} hint`, t.hint);
+    if (t.tip) text(`${t.id} tip`, t.tip);
     if ([...t.ratings.map((r) => r.level)].sort().join() !== [...LEVELS].sort().join()) out.push(`${t.id}: needs one rating per level`);
     for (const r of t.ratings) {
       text(`${t.id} ${r.level} label`, r.label);
@@ -92,7 +101,7 @@ export function validateInterview(iv: Interview, anchorsOf: (post: string) => Se
   return out;
 }
 
-const empty = (): Saved => ({ picks: {}, shown: [], text: {} });
+export const empty = (): Saved => ({ picks: {}, shown: [], text: {}, spent: {} });
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 /** Saved state of a round; anything missing, damaged or left over from an older script is dropped. */
@@ -106,6 +115,7 @@ export function loadSaved(store: Store | null, key: string, ids: string[]): Save
   return {
     picks: pick(raw.picks, (v): v is RatingLevel => LEVELS.includes(v as RatingLevel)),
     text: pick(raw.text, (v): v is string => typeof v === 'string'),
+    spent: pick(raw.spent, (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0),
     shown: Array.isArray(raw.shown) ? raw.shown.filter((x): x is string => known.has(x as string)) : [],
   };
 }

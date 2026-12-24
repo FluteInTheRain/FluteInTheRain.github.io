@@ -39,6 +39,8 @@ export interface Turn {
   input?: 'text' | 'code';
   hint?: L10n;
   sample: Block;
+  /** how to answer this kind of question in an interview: technique, not facts; shown under the sample */
+  tip?: L10n;
   /** one rating per level, in the order they are shown */
   ratings: Rating[];
   /** where to read again when the answer fell short; anchor = an English heading id of that post */
@@ -53,6 +55,8 @@ export interface Topic {
 }
 
 export interface Interview {
+  /** show a clock against the topics' `minutes` (every topic then needs one); it never stops the reader */
+  timed?: boolean;
   topics: Topic[];
   /** in reading order; the first turn opens the round and every `next` points further down */
   turns: Turn[];

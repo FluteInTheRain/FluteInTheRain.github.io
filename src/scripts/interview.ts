@@ -1,7 +1,7 @@
 // Interview player: shows one question at a time and follows the reader's own rating to the next one.
 // The path, summary and storage rules live in src/utils/interview.ts; this file only wires them to the DOM.
 
-import { countLevels, loadSaved, pathOf, save, type Step } from '../utils/interview';
+import { clock, countLevels, empty, loadSaved, pathOf, save, spentOn, type Step } from '../utils/interview';
 import type { RatingLevel } from '../data/interviews/types';
 
 for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
@@ -22,6 +22,25 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
   const closing = $$('[data-iv-debrief="end"]');
   for (const d of $$('[data-iv-debrief]')) topics.find((t) => t.dataset.ivTopic === d.dataset.ivDebrief)?.append(d);
   summary.after(...closing);
+
+  // timed rounds only: seconds go to the open question, so a topic's time is the sum of its turns
+  const timer = $('.iv-clock');
+  const idsIn = (t: HTMLElement) => $$('[data-iv-turn]', t).map((el) => el.dataset.ivTurn!);
+  let started = Object.keys(state.spent).length > 0;
+  function showClock() {
+    if (!timer) return;
+    const { visited } = pathOf(all, state.picks);
+    const topic = turns.get(visited[visited.length - 1])!.closest<HTMLElement>('[data-iv-topic]')!;
+    const put = (el: HTMLElement, seconds: number, minutes: number) => {
+      $('[data-iv-spent]', el)!.textContent = clock(seconds);
+      el.classList.toggle('is-over', seconds > minutes * 60);
+    };
+    const plan = (t: HTMLElement) => Number(t.dataset.ivMinutes);
+    $('[data-iv-plan]', timer)!.textContent = `${plan(topic)}:00`;
+    put($('[data-iv-clock-topic]', timer)!, spentOn(idsIn(topic), state.spent), plan(topic));
+    put($('[data-iv-clock-all]', timer)!, spentOn(all.map((s) => s.id), state.spent), topics.reduce((n, t) => n + plan(t), 0));
+    for (const t of topics) $(`[data-iv-row="${t.dataset.ivTopic}"] [data-iv-row-spent]`)!.textContent = clock(spentOn(idsIn(t), state.spent));
+  }
 
   function render() {
     const { visited, done } = pathOf(all, state.picks);
@@ -62,6 +81,7 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
     });
     summary.hidden = !done;
     for (const d of closing) d.hidden = !done;
+    showClock();
   }
 
   function goTo(el: HTMLElement) {
@@ -105,7 +125,8 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
   }
 
   $('[data-iv-reset]')!.addEventListener('click', () => {
-    state = { picks: {}, shown: [], text: {} };
+    state = empty();
+    started = false;
     persist();
     for (const i of $$<HTMLTextAreaElement>('[data-iv-input]')) i.value = '';
     for (const h of $$('.iv-hint')) h.hidden = true;
@@ -113,6 +134,30 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-iv]')) {
     render();
     goTo($('.iv-ask', turns.get(all[0].id)!)!);
   });
+
+  if (timer) {
+    // the clock starts with the reader's first move in the round and rests while the tab is hidden
+    const start = (e: Event) => {
+      const el = e.target as HTMLElement;
+      if (e.type === 'focusin' ? el.matches('[data-iv-input]') : !el.closest('[data-iv-reset]')) started = true;
+    };
+    for (const type of ['input', 'click', 'focusin']) root.addEventListener(type, start);
+    let last = Date.now();
+    let ticks = 0;
+    window.setInterval(() => {
+      const now = Date.now();
+      // a long gap means the computer slept or the tab was frozen, not that the reader was thinking
+      const passed = Math.min(now - last, 2000) / 1000;
+      last = now;
+      const { visited, done } = pathOf(all, state.picks);
+      if (!started || done || document.hidden) return;
+      const id = visited[visited.length - 1];
+      state.spent[id] = (state.spent[id] ?? 0) + passed;
+      showClock();
+      if (++ticks % 5 === 0) persist();
+    }, 1000);
+    window.addEventListener('pagehide', () => { if (started) persist(); });
+  }
 
   root.classList.add('js-iv');
   render();
