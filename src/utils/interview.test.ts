@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { countLevels, loadSaved, mainLine, pathOf, save, steps, validateInterview } from './interview.ts';
+import { clock, countLevels, loadSaved, mainLine, pathOf, save, steps, validateInterview, spentOn } from './interview.ts';
 import { englishAnchors } from './quiz.ts';
 import type { Interview, Rating, Turn } from '../data/interviews/types.ts';
 
@@ -61,17 +61,33 @@ test('mainLine skips helper turns; countLevels counts only the given turns', () 
 test('saved state survives a round trip and drops damaged or stale entries', () => {
   const m = new Map<string, string>();
   const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
-  const state = { picks: { t1: 'good' as const }, shown: ['t1'], text: { t1: 'hello' } };
+  const state = { picks: { t1: 'good' as const }, shown: ['t1'], spent: { t1: 90 } };
   assert.equal(save(store, 'k', state), true);
   assert.deepEqual(loadSaved(store, 'k', ['t1']), state);
-  const none = { picks: {}, shown: [], text: {} };
+  const none = { picks: {}, shown: [], spent: {} };
   assert.deepEqual(loadSaved(store, 'k', ['other']), none);
-  for (const bad of ['{oops', '[]', '3', '{"picks":{"t1":"great"},"shown":7,"text":{"t1":5}}']) {
+  for (const bad of ['{oops', '[]', '3', '{"picks":{"t1":"great"},"shown":7,"spent":{"t1":-3}}']) {
     m.set('k', bad);
     assert.deepEqual(loadSaved(store, 'k', ['t1']), none);
   }
   assert.deepEqual(loadSaved(null, 'k', ['t1']), none);
   assert.equal(save({ ...store, setItem: () => { throw new Error('full'); } }, 'k', state), false);
+});
+
+test('state saved by an older player still loads', () => {
+  const store = { getItem: () => '{"picks":{"t1":"good"},"shown":["t1"],"text":{"t1":"typed"}}', setItem: () => {}, removeItem: () => {} };
+  assert.deepEqual(loadSaved(store, 'k', ['t1']), { picks: { t1: 'good' }, shown: ['t1'], spent: {} });
+});
+
+test('a timed round needs minutes on every topic; a tip needs both languages', () => {
+  assert.ok(problems((iv) => { iv.timed = true; iv.topics[0].minutes = undefined; }).includes('topic a: a timed round needs minutes'));
+  assert.deepEqual(problems((iv) => { iv.timed = true; for (const t of iv.topics) t.minutes = 5; }), []);
+  assert.ok(problems((iv) => { iv.turns[0].tip = { en: 'x', vi: '' }; }).includes('t1 tip: missing vi'));
+});
+
+test('clock adds up turns and prints m:ss', () => {
+  assert.equal(spentOn(['a', 'b', 'c'], { a: 61, c: 9, z: 100 }), 70);
+  assert.deepEqual([0, 9.9, 70, 3725].map(clock), ['0:00', '0:09', '1:10', '62:05']);
 });
 
 // ---- the real rounds
