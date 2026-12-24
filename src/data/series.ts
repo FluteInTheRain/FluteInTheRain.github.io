@@ -2879,8 +2879,8 @@ const db: Series = {
       slug: DB.mock,
       topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
       hook: {
-        en: 'A flash sale, 45 minutes, with a clock.',
-        vi: 'Đề flash sale, 45 phút, có đồng hồ tính giờ.',
+        en: 'A flash sale: 100 units, thousands of buyers.',
+        vi: 'Flash sale: 100 món hàng, hàng nghìn người cùng bấm mua.',
       },
       act: 'interview',
       builds: [DB.reviewSql, DB.reviewEngine],

@@ -23,7 +23,8 @@ This section overrides "Shape" and the quiz lines below; topics, slugs, Vietname
   database → on a live system. About 15 turns on the main line. This also applies to rounds 16-20.
 - Round 15 is `db-interview-duplicate-signups` (was `db-interview-sql-problems` with five problems).
 - **Teach how to answer** (Khang, 2026-12-24): every turn has a `tip`, shown as "How to answer / Cách trả lời" under the sample:
-  interview technique for that kind of question, not database facts. Round 20 sets `timed: true` for a clock per part.
+  interview technique for that kind of question, not database facts. Every db round sets `timed: true` for a clock per part
+  (first only round 20; Khang asked for all, 2026-12-24).
 - **No intro paragraph** (Khang, 2026-12-24): the post opens straight on the interview; the description and the series hook name the
   situation only, never the questions to come. Round 15 keeps the small answer-shape table.
 - **No answer boxes** (Khang, 2026-12-24): the reader answers aloud or on paper; the page has only Hint and "I have answered".
