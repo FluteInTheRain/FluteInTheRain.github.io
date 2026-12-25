@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-25 — Database: đọc mượt lại tiếng Việt trong quiz của 14 bài đầu (nhánh `content/db-quiz-vi-polish`)
+
+- **Đã làm:** viết lại tiếng Việt của 350 câu quiz (đề, phương án, giải thích, câu trả lời mẫu, mô tả hình) cho đọc tự nhiên, dùng cùng từ với bài: "page" cho page của database, "trang" cho trang web, "quy tắc" thay "luật". Đáp án và tiếng Anh giữ nguyên, trừ một chỗ sai số ở `db-storage-pages`: 800 dòng một page là gấp mười, không phải gấp tám.
+- **Cổng:** 870 test, build sạch, `check:quiz-mix` đạt cả 14 bài; so với `main` chỉ khác chữ tiếng Việt và chỗ sửa số ở trên.
+- **Ai quyết:** Khang bảo làm tiếp phần quiz.
+- **Chưa chốt:** nhãn "đọc lại mục" ở khoảng 40 câu (`db-storage-pages`, `db-concurrency`, `db-indexes`) chưa khớp hẳn với tên mục trong bài.
+
 ## 2026-12-24 — Thiết kế hệ thống: series phỏng vấn mới, đủ 6 buổi (nhánh `feat/system-design-interview`)
 
 - **Đã làm:** series `system-design` trên khung phỏng vấn sẵn có, 6 buổi 45 phút có đồng hồ, tổng 80 lượt hỏi: rút gọn link, giới hạn request, gửi thông báo, thanh toán, bảng giá trực tiếp, và buổi thử đề kín (ứng dụng nhắn tin, tiêu đề không tiết lộ đề). Mỗi lượt có mẹo cách trả lời; mỗi buổi có sơ đồ để so với bản tự vẽ, một hình cho ý khó nhất và bảng tổng kết. Spec: `docs/superpowers/specs/2026-12-24-system-design-interview-rounds-design.md`.
