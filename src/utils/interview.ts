@@ -123,3 +123,8 @@ export function loadSaved(store: Store | null, key: string, ids: string[]): Save
 export function save(store: Store | null, key: string, s: Saved): boolean {
   try { store?.setItem(key, JSON.stringify(s)); return store !== null; } catch { return false; }
 }
+
+/** The planned length of a round, in minutes. */
+export function interviewMinutes(iv: Interview): number {
+  return iv.topics.reduce((n, t) => n + (t.minutes ?? 0), 0);
+}

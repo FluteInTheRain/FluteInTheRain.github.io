@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clock, countLevels, loadSaved, mainLine, pathOf, save, steps, validateInterview, spentOn } from './interview.ts';
+import { clock, countLevels, interviewMinutes, loadSaved, mainLine, pathOf, save, steps, validateInterview, spentOn } from './interview.ts';
 import { englishAnchors } from './quiz.ts';
 import type { Interview, Rating, Turn } from '../data/interviews/types.ts';
 
@@ -22,6 +22,15 @@ const anchors = (post: string) => (post === 'p' ? new Set(['h']) : null);
 const problems = (edit: (iv: Interview) => void) => { const iv = round(); edit(iv); return validateInterview(iv, anchors); };
 
 test('a sound round has no problems', () => assert.deepEqual(validateInterview(round(), anchors), []));
+
+test('interviewMinutes adds up the planned topics', () => {
+  const iv = round();
+  assert.equal(interviewMinutes(iv), 0);
+  iv.topics[0].minutes = 20;
+  assert.equal(interviewMinutes(iv), 20);
+  iv.topics[1].minutes = 25;
+  assert.equal(interviewMinutes(iv), 45);
+});
 
 test('validateInterview names each kind of mistake', () => {
   const cases: [string, (iv: Interview) => void][] = [
