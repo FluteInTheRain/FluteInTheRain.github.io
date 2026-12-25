@@ -3,6 +3,14 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-24 — Thiết kế hệ thống: series phỏng vấn mới, đủ 6 buổi (nhánh `feat/system-design-interview`)
+
+- **Đã làm:** series `system-design` trên khung phỏng vấn sẵn có, 6 buổi 45 phút có đồng hồ, tổng 80 lượt hỏi: rút gọn link, giới hạn request, gửi thông báo, thanh toán, bảng giá trực tiếp, và buổi thử đề kín (ứng dụng nhắn tin, tiêu đề không tiết lộ đề). Mỗi lượt có mẹo cách trả lời; mỗi buổi có sơ đồ để so với bản tự vẽ, một hình cho ý khó nhất và bảng tổng kết. Spec: `docs/superpowers/specs/2026-12-24-system-design-interview-rounds-design.md`.
+- **Cổng:** test, build sạch; chơi thử tự động trong Chrome 3 kiểu trả lời × EN/VI × 1000 và 360px; link đọc lại không hỏng; số liệu tính lại, SQL chạy trên PostgreSQL 17, script Lua của token bucket chạy trên Redis 7.4 (kể cả 4 luồng song song).
+- **Ai quyết:** Khang chọn làm system design trước trong các phần còn thiếu để đi phỏng vấn. Khang đồng ý viết tiếp buổi 2–6. AI: đề của 6 buổi, bìa tạm dùng chung ảnh với Software Architecture.
+- **Đăng:** Khang duyệt đăng cả 6 buổi (2026-12-25), đã bỏ `draft`.
+- **Chưa chốt:** chưa thử với trình đọc màn hình; ảnh bìa series còn mượn của Software Architecture.
+
 ## 2026-12-24 — Database: đọc mượt lại tiếng Việt 14 bài đầu, sửa số phút bài phỏng vấn (nhánh `content/db-vi-polish`)
 
 - **Đã làm:** viết lại toàn bộ phần tiếng Việt của bài 1–14 (văn, bảng, chú thích, gợi ý phỏng vấn) và các chú thích, nhãn còn sượng trong hình; bản tiếng Anh giữ nguyên. Thống nhất dùng "page" thay "trang" khi nói về page của database, "quy tắc" thay "luật". Bài phỏng vấn (Database và DSA) hiện độ dài buổi, ví dụ "45 phút", thay vì "2 phút đọc".

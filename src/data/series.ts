@@ -2969,6 +2969,145 @@ const db: Series = {
   ],
 };
 
+const systemDesign: Series = {
+  id: 'system-design',
+  title: {
+    en: 'System design interviews, one round at a time',
+    vi: 'Phỏng vấn thiết kế hệ thống, từng buổi một',
+  },
+  kicker: { en: 'A 6-part series', vi: 'Series 6 buổi' },
+  tagline: {
+    en: 'You get an open question and lead the conversation: scope, numbers, a drawing, and what breaks.',
+    vi: 'Bạn nhận một đề mở và tự dẫn dắt: phạm vi, con số, bản vẽ, và những gì sẽ hỏng.',
+  },
+  pitch: [
+    {
+      en: 'Each round is one design problem. An interviewer asks, you answer aloud and draw on paper, then you compare with a sample answer and choose how close you were. The next question depends on that choice.',
+      vi: 'Mỗi buổi là một đề thiết kế. Người phỏng vấn hỏi, bạn trả lời thành tiếng và vẽ ra giấy, rồi so với câu trả lời mẫu và tự chọn mức gần nhất. Câu tiếp theo tùy vào lựa chọn đó.',
+    },
+    {
+      en: 'Every question also comes with a tip on how to answer it. The background is in the data systems, database, backend and networking series, and each round links back to the part you may want to read again.',
+      vi: 'Câu nào cũng kèm mẹo cách trả lời. Kiến thức nền nằm ở các series về hệ thống dữ liệu, database, backend và mạng; mỗi buổi đều dẫn về đúng phần bạn nên đọc lại.',
+    },
+  ],
+  credit: {
+    en: 'The background reading leans on "Designing Data-Intensive Applications" (2nd ed.) by Martin Kleppmann and Chris Riccomini.',
+    vi: 'Phần kiến thức nền dựa nhiều vào sách "Designing Data-Intensive Applications" (bản 2) của Martin Kleppmann và Chris Riccomini.',
+  },
+  cover: {
+    title: { lead: 'System ', accent: 'Design', rest: ' Interviews' },
+    tagline: 'Lead the conversation, defend the drawing',
+    hue: 40,
+    image: coverArch,
+    alt: 'A construction worker bolting a beam high on the steel frame of the Empire State Building, with Manhattan far below, photographed by Lewis Hine in 1930.',
+    position: '50% 50%',
+    credit: {
+      title: 'Photograph of a Workman on the Framework of the Empire State Building (NARA 518290)',
+      author: 'Lewis Hine',
+      url: 'https://commons.wikimedia.org/wiki/File:Photograph_of_a_Workman_on_the_Framework_of_the_Empire_State_Building_-_NARA_-_518290.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Lead a 45-minute design interview: agree on the scope, estimate, draw, go deep, and finish on time.',
+      vi: 'Dẫn dắt một buổi thiết kế 45 phút: chốt phạm vi, ước lượng, vẽ, đi sâu, và kết thúc đúng giờ.',
+    },
+    {
+      en: 'Compare two or three options for the hard part and say what your choice costs.',
+      vi: 'So hai, ba phương án cho phần khó và nói được lựa chọn của mình phải trả giá gì.',
+    },
+    {
+      en: 'Say what breaks first when a server, a cache or a database fails, and limit the damage.',
+      vi: 'Nói được cái gì hỏng trước khi server, cache hay database gặp sự cố, và chặn bớt thiệt hại.',
+    },
+  ],
+  acts: [
+    {
+      id: 'rounds',
+      label: { en: 'Practice rounds', vi: 'Các buổi luyện tập' },
+      blurb: { en: 'One system per round, always against the clock.', vi: 'Mỗi buổi một hệ thống, luôn có tính giờ.' },
+    },
+    {
+      id: 'mock',
+      label: { en: 'The real thing', vi: 'Như thi thật' },
+      blurb: { en: 'A problem you have not seen, with no hints.', vi: 'Một đề chưa biết trước, không gợi ý.' },
+    },
+  ],
+  parts: [
+    {
+      slug: 'sd-interview-url-shortener',
+      topic: { en: 'Round 1: a link shortener', vi: 'Buổi 1: rút gọn link' },
+      hook: {
+        en: 'Six billion links, 20,000 opens a second, and a cache that goes down at the worst time.',
+        vi: 'Sáu tỷ link, 20.000 lượt mở mỗi giây, và một cache sập đúng lúc không nên sập.',
+      },
+      act: 'rounds',
+      builds: [],
+    },
+    {
+      slug: 'sd-interview-rate-limiter',
+      topic: { en: 'Round 2: a rate limiter', vi: 'Buổi 2: giới hạn request' },
+      hook: {
+        en: 'One noisy customer, 20 servers, and a counter they all have to share.',
+        vi: 'Một khách gửi quá nhiều, 20 server, và một con số mà tất cả phải dùng chung.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-url-shortener'],
+    },
+    {
+      slug: 'sd-interview-notifications',
+      topic: { en: 'Round 3: notifications', vi: 'Buổi 3: gửi thông báo' },
+      hook: {
+        en: 'One click, 10 million phones, while someone waits for a login code.',
+        vi: 'Một cú bấm, 10 triệu điện thoại, và có người đang chờ mã đăng nhập.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-rate-limiter'],
+    },
+    {
+      slug: 'sd-interview-payments',
+      topic: { en: 'Round 4: payments', vi: 'Buổi 4: thanh toán' },
+      hook: {
+        en: 'The provider goes silent. Was the card charged or not?',
+        vi: 'Nhà cung cấp im lặng. Thẻ đã bị trừ tiền hay chưa?',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-notifications'],
+    },
+    {
+      slug: 'sd-interview-live-prices',
+      topic: { en: 'Round 5: live prices', vi: 'Buổi 5: bảng giá trực tiếp' },
+      hook: {
+        en: '10,000 price changes a second for 100,000 screens, and never an old price.',
+        vi: '10.000 lần đổi giá mỗi giây cho 100.000 màn hình, và không bao giờ hiện giá cũ.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-notifications'],
+    },
+    {
+      slug: 'sd-mock-interview',
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
+      hook: {
+        en: 'A problem you only see when you start, and no hints.',
+        vi: 'Đề chỉ biết khi bắt đầu, và không có gợi ý.',
+      },
+      act: 'mock',
+      builds: ['sd-interview-payments', 'sd-interview-live-prices'],
+    },
+  ],
+  paths: [
+    { id: 'full', label: { en: 'All rounds', vi: 'Tất cả các buổi' }, order: [
+      'sd-interview-url-shortener',
+      'sd-interview-rate-limiter',
+      'sd-interview-notifications',
+      'sd-interview-payments',
+      'sd-interview-live-prices',
+      'sd-mock-interview',
+    ] },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -2980,6 +3119,7 @@ export const SERIES: Record<string, Series> = {
   [net.id]: net,
   [dsa.id]: dsa,
   [db.id]: db,
+  [systemDesign.id]: systemDesign,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 
