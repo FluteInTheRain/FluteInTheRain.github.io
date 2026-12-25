@@ -8,7 +8,8 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Đã làm:** series `system-design` trên khung phỏng vấn sẵn có, 6 buổi 45 phút có đồng hồ, tổng 80 lượt hỏi: rút gọn link, giới hạn request, gửi thông báo, thanh toán, bảng giá trực tiếp, và buổi thử đề kín (ứng dụng nhắn tin, tiêu đề không tiết lộ đề). Mỗi lượt có mẹo cách trả lời; mỗi buổi có sơ đồ để so với bản tự vẽ, một hình cho ý khó nhất và bảng tổng kết. Spec: `docs/superpowers/specs/2026-12-24-system-design-interview-rounds-design.md`.
 - **Cổng:** test, build sạch; chơi thử tự động trong Chrome 3 kiểu trả lời × EN/VI × 1000 và 360px; link đọc lại không hỏng; số liệu tính lại, SQL chạy trên PostgreSQL 17, script Lua của token bucket chạy trên Redis 7.4 (kể cả 4 luồng song song).
 - **Ai quyết:** Khang chọn làm system design trước trong các phần còn thiếu để đi phỏng vấn. Khang đồng ý viết tiếp buổi 2–6. AI: đề của 6 buổi, bìa tạm dùng chung ảnh với Software Architecture.
-- **Chưa chốt:** Khang đọc và chơi thử cả 6 buổi. Tất cả đang `draft: true`, chưa push. Chưa thử với trình đọc màn hình.
+- **Đăng:** Khang duyệt đăng cả 6 buổi (2026-12-25), đã bỏ `draft`.
+- **Chưa chốt:** chưa thử với trình đọc màn hình; ảnh bìa series còn mượn của Software Architecture.
 
 ## 2026-12-24 — Database: đăng công khai cả 20 bài (nhánh `content/db-publish`)
 - **Đã làm:** bỏ `draft: true` ở 14 bài kiến thức và 6 bài phỏng vấn; sửa chú thích một hình index có chữ "minh họa". Chuyển 20 bài sang mục Database (trước để System Design); cột "Cũng mới" ở trang Blog hiện tên tình huống thay vì chỉ "Phỏng vấn thử".
