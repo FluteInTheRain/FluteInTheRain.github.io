@@ -253,6 +253,24 @@ test('an interview-domain quiz with every question on the interview track has no
   assert.ok(!has(validateSet(s, anchors(), 'interview'), /not allowed in an interview quiz|judges AI output/));
 });
 
+test('the right option may not stand out by length: English everywhere, Vietnamese in interview quizzes', () => {
+  const withLengths = (lang: 'en' | 'vi', right: number) => {
+    const s = clone(fixture());
+    const q = s.questions.find((x) => x.type !== 'multi')!;
+    for (const o of q.options) o.text = { en: 'x'.repeat(30), vi: 'x'.repeat(30) };
+    q.options.find((o) => o.id === q.answer[0])!.text[lang] = 'x'.repeat(right);
+    return s;
+  };
+  const tooLong = (lang: string) => new RegExp(`the correct option is 11 characters longer than every other option in ${lang}`);
+  for (const domain of ['code', 'interview'] as const) {
+    assert.ok(has(validateSet(withLengths('en', 41), anchors(), domain), tooLong('en')));
+  }
+  assert.ok(has(validateSet(withLengths('vi', 41), anchors(), 'interview'), tooLong('vi')));
+  assert.ok(!has(validateSet(withLengths('vi', 40), anchors(), 'interview'), /longer than every other option/));
+  // older quizzes outside the interview series are not balanced in Vietnamese yet
+  assert.ok(!has(validateSet(withLengths('vi', 41), anchors(), 'code'), /longer than every other option/));
+});
+
 test('an interview-domain quiz rejects AI question types', () => {
   const s = clone(fixture());
   s.questions[0].track = 'interview';

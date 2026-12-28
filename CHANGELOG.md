@@ -3,13 +3,22 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Backend, DSA, Mạng, Go: cân lại độ dài phương án quiz của 53 bài (nhánh `fix/quiz-option-length-rest`)
+
+- **Đã làm:** viết lại hơn 850 phương án (Anh hoặc Việt) để đáp án đúng không còn lộ vì dài nhất, như đã làm với Database. Mỗi bài còn tối đa 5 trên 22 câu.
+- **Kết quả (đáp án đúng là câu dài nhất, bản Việt):** Backend 59% còn 17%, DSA 53% còn 17%, Mạng 48% còn 18%, Go 46% còn 18%. Bản Anh từ 43–57% còn 15–19%.
+- **Chặn tái phát:** `validateSet` đo thêm bản tiếng Việt cho quiz thuộc nhóm `interview`, cùng ngưỡng 10 ký tự như bản Anh.
+- **Sửa kiến thức:** luật CNAME nằm ở RFC 1034 (trước ghi 1035); HTTP/2 không có giới hạn stream cho tới khi nhận SETTINGS, 100 chỉ là mức tối thiểu được khuyên (RFC 9113), sửa ở cả bài và quiz; câu "1% chậm" ở `backend-go-performance-p99` nay có số tính được. Sửa thêm vài lỗi chữ trong phương án và một từ tiếng Nga lạc ở `net-server-io-epoll`.
+- **Ai quyết:** Khang duyệt làm tiếp bốn series này. AI: chữ của từng phương án, các chỗ sửa kiến thức.
+- **Chưa chốt:** quiz ngoài nhóm `interview` (AI trading, kiến trúc, chứng khoán) chưa được đo ở bản Việt.
+
 ## 2026-12-28 — Database: cân lại độ dài phương án quiz của 14 bài (nhánh `fix/db-quiz-option-length`)
 
 - **Đã làm:** viết lại 304 phương án (Anh hoặc Việt) để đáp án đúng không còn lộ vì dài nhất. Câu hỏi, đáp án, lời giải thích và hình giữ nguyên, nên tiến độ của người đọc không đổi.
 - **Kết quả:** đáp án đúng là câu dài nhất ở bản Việt từ 69% còn khoảng 18%, bản Anh từ 51% còn khoảng 21% (308 câu một đáp án).
 - **Vì sao lọt trước đây:** `validateSet` chỉ đo độ dài bản tiếng Anh, và chỉ chặn khi lệch quá 10 ký tự; bản Việt không được đo.
 - **Ai quyết:** Khang duyệt cách sửa (chỉ đổi độ dài phương án). AI: chữ của từng phương án.
-- **Chưa chốt:** Backend, DSA, Mạng, Go còn lệch 46–59% ở bản Việt.
+- **Chưa chốt:** Backend, DSA, Mạng, Go còn lệch 46–59% ở bản Việt (đã sửa ở mục trên).
 
 ## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
 
