@@ -43,7 +43,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'data-models-and-query-languages': 'code',
   'storage-engines-logs-lsm-btree-columns': 'code',
   'encoding-and-schema-evolution': 'code',
-  'replication-when-copies-disagree': 'code',
+  'replication-when-copies-disagree': 'interview',
   'sharding-keys-ranges-hashes-hot-spots': 'code',
   'transactions-acid-isolation-anomalies-serializability': 'code',
   'trouble-with-distributed-systems-networks-clocks-fencing': 'code',
@@ -168,6 +168,7 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
+  'replication-when-copies-disagree': 'v2', // 25 questions
   'arch-big-picture': 'v2', // 25 questions
   'arch-thinking-like-an-architect': 'v2', // 25 questions
   'arch-modularity-cohesion-coupling-connascence': 'v2', // 25 questions
@@ -316,7 +317,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'reliable-scalable-maintainable-data-systems': 3, // condensed for interviews, 2026-12-10
   'data-models-and-query-languages': 3, // condensed for interviews, 2026-12-10
   'storage-engines-logs-lsm-btree-columns': 3, // condensed for interviews, 2026-12-10
-  'replication-when-copies-disagree': 3, // condensed for interviews, 2026-12-10
+  'replication-when-copies-disagree': 4, // 25 interview questions, 2026-12-28
   'encoding-and-schema-evolution': 3, // condensed for interviews, 2026-12-10
   'sharding-keys-ranges-hashes-hot-spots': 3, // condensed for interviews, 2026-12-10
   'transactions-acid-isolation-anomalies-serializability': 3, // condensed for interviews, 2026-12-10
@@ -420,7 +421,7 @@ export const QUIZ_APPLIED: Record<string, number> = {
 
 // DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
 // Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
-export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse', 'stream-processing-event-logs-cdc-windows-joins', 'philosophy-of-streaming-systems-unbundling-end-to-end-correctness', 'doing-the-right-thing-ethics-privacy-algorithmic-bias']);
+export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse', 'stream-processing-event-logs-cdc-windows-joins', 'philosophy-of-streaming-systems-unbundling-end-to-end-correctness', 'doing-the-right-thing-ethics-privacy-algorithmic-bias']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set<string>();
