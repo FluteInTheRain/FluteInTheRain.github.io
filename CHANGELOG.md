@@ -14,6 +14,14 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang chia 2 phần, chốt khung 8 bài, bỏ Next.js và phỏng vấn thử ở đợt này, yêu cầu thêm sơ đồ và tương tác, đổi bài 2–5 thành dạng ôn toàn bộ kiến thức. AI: ví dụ của từng bài, bối cảnh quiz, ảnh bìa (NASA, public domain).
 - **Chưa chốt:** cả tám bài đã bỏ nháp, chờ Khang xem PR rồi merge. Bản thử cũ ở nhánh `feat/frontend-series` không dùng nữa. Chưa thử bằng screen reader thật.
 
+## 2026-12-28 — Database: cân lại độ dài phương án quiz của 14 bài (nhánh `fix/db-quiz-option-length`)
+
+- **Đã làm:** viết lại 304 phương án (Anh hoặc Việt) để đáp án đúng không còn lộ vì dài nhất. Câu hỏi, đáp án, lời giải thích và hình giữ nguyên, nên tiến độ của người đọc không đổi.
+- **Kết quả:** đáp án đúng là câu dài nhất ở bản Việt từ 69% còn khoảng 18%, bản Anh từ 51% còn khoảng 21% (308 câu một đáp án).
+- **Vì sao lọt trước đây:** `validateSet` chỉ đo độ dài bản tiếng Anh, và chỉ chặn khi lệch quá 10 ký tự; bản Việt không được đo.
+- **Ai quyết:** Khang duyệt cách sửa (chỉ đổi độ dài phương án). AI: chữ của từng phương án.
+- **Chưa chốt:** Backend, DSA, Mạng, Go còn lệch 46–59% ở bản Việt.
+
 ## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
 
 - **Đã làm:** mỗi bài từ 40 câu / 8 bộ còn 25 câu / 5 bộ, toàn `track: interview`: 10 câu hỏi thẳng, 15 câu tình huống có sơ đồ hệ thống. 42 tình huống mới, không lấy từ bài. Bỏ các câu chấm câu trả lời của AI. Xóa 72 hình của quiz cũ không còn chỗ dùng và luật riêng `QUIZ_DDIA_INTERVIEW`. Bài viết không đổi.
