@@ -990,8 +990,8 @@ const stocksBasics: Series = {
       slug: S.orders,
       topic: { en: 'Prices & orders', vi: 'Bảng giá & lệnh' },
       hook: {
-        en: 'Reading the board and placing LO, ATO, ATC and MP orders without paying the spread.',
-        vi: 'Đọc bảng giá và đặt lệnh LO, ATO, ATC, MP mà không trả giá cho spread.',
+        en: 'Reading the board and placing LO, ATO, ATC and MTL orders without paying the spread.',
+        vi: 'Đọc bảng giá và đặt lệnh LO, ATO, ATC, MTL mà không trả giá cho spread.',
       },
       act: 'money',
       builds: [S.account],

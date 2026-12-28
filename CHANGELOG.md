@@ -3,12 +3,25 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Sửa 7 chỗ sai trong nội dung cũ (nhánh `fix/post-facts-found-in-review`, xếp chồng trên `feat/concept-lines-all-series`)
+
+- **Đã làm:**
+  - `net-http-2-http-3-quic`: QUIC giữ thứ tự theo stream, còn kiểm soát tắc nghẽn tính cho cả kết nối (RFC 9002).
+  - `db-normalization` và quiz: BCNF đòi superkey, không phải candidate key.
+  - `ai-trading-data` và quiz: cổ tức tiền mặt có làm giảm giá trị công ty; cổ đông thì không mất.
+  - `ai-trading-factors`: 4,55% và 1/370 là xác suất tính cả hai chiều.
+  - `ai-trading-graphs`: bỏ đoạn văn và hình bị lặp ở cả hai ngôn ngữ.
+  - `arch-quantum-scope`: demo chỉ đếm phần phải triển khai cùng nhau; lời gọi phải chờ vẫn buộc hai quantum lúc chạy.
+  - `vietnam-order-types-order-book-ato-atc`, `ai-trading-the-market`, quiz và hình: từ 5/5/2025 lệnh `MP` của HOSE đổi tên thành `MTL`; `MAK`, `MOK` chỉ có ở HNX; `MTL` không có giá tối đa; ATO/ATC không còn xếp trước LO mua trần, bán sàn đã nhập trước. Quiz chọn loại lệnh chuyển sang một mã HNX (bước giá 100 đồng).
+- **Ai quyết:** Khang đồng ý sửa. Cách viết do AI chọn.
+- **Chưa chốt:** các nguồn về KRX là bài của công ty chứng khoán quanh ngày vận hành và bảng giờ HOSE 2/2026; chưa đối chiếu quy chế gốc sau 5/5/2025. Lệnh `PLO` trên HNX có nguồn nói đã đổi thành LO, chưa sửa.
+
 ## 2026-12-28 — Mọi series còn lại: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/concept-lines-all-series`, xếp chồng trên `feat/go-concept-lines`)
 
 - **Đã làm:** thêm định nghĩa 1–2 câu dưới tiêu đề của 837 mục trong 130 bài: AI trading, Software Architecture, DDIA, Database, Mạng, Backend Go và Gin, DSA, UI/UX, Chứng khoán cơ bản. Nội dung cũ, tiêu đề, anchor và quiz không đổi.
 - **Không làm:** System Design và các bài phỏng vấn thử của DSA, Database (không có mục đánh số); series Frontend (`fe-*`) đang ở nhánh khác chưa merge.
 - **Ai quyết:** Khang yêu cầu áp dụng như series Go. AI: 10 agent Sonnet viết, lead đọc soát toàn bộ.
-- **Chưa chốt:** các chỗ nghi sai trong nội dung cũ mà agent báo, chưa sửa: `net-http-2-http-3-quic` mục 4 (QUIC kiểm soát tắc nghẽn theo kết nối, không theo stream), `db-normalization` mục 4 (BCNF cần superkey, bài ghi candidate key), `ai-trading-data` mục 4 (cổ tức tiền mặt có làm giảm giá trị công ty), `ai-trading-factors` mục 6 (4,55% là hai phía), `ai-trading-graphs` mục 8 (một đoạn EN lặp hai lần), `vietnam-order-types-order-book-ato-atc` mục 5 (HOSE dùng `MP` hay `MTL`), `arch-quantum-scope` mục 4 (lời gọi đồng bộ và quantum).
+- **Chưa chốt:** không còn; 7 chỗ nghi sai trong nội dung cũ được sửa ở nhánh `fix/post-facts-found-in-review`.
 
 ## 2026-12-28 — Go: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/go-concept-lines`)
 
