@@ -1,0 +1,722 @@
+---
+title: "Storage and pages: how a database keeps rows on disk and in memory"
+title_vi: "Storage và page: database cất các dòng trên đĩa và trong bộ nhớ thế nào"
+description: "Why a database reads and writes in 8 kB pages, how a heap file and a row's address (ctid) work, how the buffer pool keeps hot pages in memory, and when column storage wins."
+description_vi: "Vì sao database đọc ghi theo page 8 kB, heap file và địa chỉ của dòng (ctid) là gì, buffer pool giữ page hay dùng trong bộ nhớ ra sao, và khi nào nên dùng column store."
+date: 2026-12-21
+category: "database"
+tags: ["database", "storage", "buffer-pool", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Latency Numbers Every Programmer Should Know (figures from about 2012, credited to Jeff Dean, originally Peter Norvig)", author: "Jonas Bonér (GitHub gist)", url: "https://gist.github.com/jboner/2841832" }
+  - { title: "Foursquare outage post mortem (mongodb-user group, Oct 2010)", author: "Eliot Horowitz, posted with Foursquare's permission", url: "https://groups.google.com/g/mongodb-user/c/UoqU8ofp134" }
+  - { title: "Foursquare Explains Yesterday's 11 Hour Outage: An Overloading Of Database Shards (TechCrunch, 5 Oct 2010)", author: "TechCrunch", url: "https://techcrunch.com/2010/10/05/foursquare-downtime/amp/" }
+  - { title: "PostgreSQL 17 documentation: Database Page Layout", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/storage-page-layout.html" }
+  - { title: "PostgreSQL 17 documentation: Resource Consumption (shared_buffers)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/runtime-config-resource.html" }
+  - { title: "PostgreSQL 17 documentation: pageinspect and pg_buffercache", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/pgbuffercache.html" }
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db08Columns from '../../components/mdx/Db08Columns.astro';
+import Db08Fit from '../../components/mdx/Db08Fit.astro';
+import Db08Heap from '../../components/mdx/Db08Heap.astro';
+import Db08Latency from '../../components/mdx/Db08Latency.astro';
+import Db08Page from '../../components/mdx/Db08Page.astro';
+import Db08Pool from '../../components/mdx/Db08Pool.astro';
+import Db08SeqRand from '../../components/mdx/Db08SeqRand.astro';
+import Db08Tuple from '../../components/mdx/Db08Tuple.astro';
+import Db08Update from '../../components/mdx/Db08Update.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+The brokerage now has a million orders, and a request such as "show this account's orders" must find them somewhere. This post opens the second half of the series, the inside of the engine, at its lowest layer: how rows are laid out in files, why the database reads them in fixed-size blocks, and how it keeps the busy ones in memory.
+
+| Idea | The problem it removes |
+|---|---|
+| **Page** | Paying a full disk trip for every single row. |
+| **Heap file** | Needing an order of rows just to store them. |
+| **Row address (ctid)** | Not knowing where in the file a row lives. |
+| **Buffer pool** | Going to disk again for pages used a moment ago. |
+| **Row store, column store** | Reading whole rows to add up one column. |
+
+<Db01Engine highlight="storage" />
+
+## 1. Why the engine is built around pages
+
+A query has to get rows from somewhere. They live on disk, because disk is large and cheap and keeps data when the power goes off. But a processor works only on data that is in memory, so every row a query touches must first be copied from disk to memory. How long that copy takes decides how the storage layer is designed.
+
+<Db08Latency />
+
+The figures are from about 2012, from the "latency numbers every programmer should know" list credited to Jeff Dean (after Peter Norvig). Hardware has improved since, and the ratios between the layers have not gone away. A memory reference takes about 100 nanoseconds. A random 4 KB read from an SSD takes about 150 microseconds, which is 1,500 times longer. A seek on a spinning disk takes about 10 milliseconds, 100,000 times longer than memory.
+
+Two rules follow from those numbers. First, a disk trip has a large fixed cost, so reading 1 byte costs almost as much as reading a few thousand. The database therefore moves data in blocks, called **pages**, and never in single rows. Second, reading in order is far cheaper than jumping around. By the same list, 1 MB read in order from an SSD takes about 1 ms, but the same 1 MB as 256 random 4 KB reads takes about 256 × 150 µs = 38 ms.
+
+<Db08SeqRand />
+
+So the storage layer does three things. It cuts every table into pages of equal size. It keeps the pages of one table together so that a full read goes in order. And it keeps recently used pages in memory so that most requests never reach the disk (section 4). The number a database engineer asks of any request is "how many pages must it touch?", and the later posts on lookup structures and query plans come back to that number every time. The cost of this design is that a page is the smallest unit moved: asking for one 72-byte row still moves a whole 8 kB page.
+
+> **Say it in an interview:** Disk is orders of magnitude slower than memory and costs per trip, so a database moves data in fixed-size pages, keeps a table's pages together, and caches hot pages in memory.
+
+## 2. Pages and the heap file
+
+PostgreSQL cuts every table into pages of 8 kB and stores them one after another in a file. Ask the server for the page size:
+
+```sql
+SELECT current_setting('block_size')::int AS page_bytes;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The page size is 8,192 bytes. It is fixed when the server is built.">
+```text
+ page_bytes 
+------------
+       8192
+(1 row)
+```
+</TerminalOutput>
+
+A table stored this way is a **heap file**: a pile of pages in which a new row goes to any page with room, and nothing keeps the rows sorted. This is why every query in this series that wants a particular order says `ORDER BY`. The `orders` table in the demo holds 1,000,030 rows. Divide its file size by the page size to count the pages:
+
+```sql
+SELECT pg_relation_size('orders') / current_setting('block_size')::int AS pages,
+       count(*) AS orders,
+       round(count(*)::numeric / (pg_relation_size('orders') / current_setting('block_size')::int), 1) AS rows_per_page,
+       pg_size_pretty(pg_relation_size('orders')) AS heap_size
+FROM orders;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One million orders fill 9,355 pages, about 107 rows each, 73 MB in total.">
+```text
+ pages | orders  | rows_per_page | heap_size 
+-------+---------+---------------+-----------
+  9355 | 1000030 |         106.9 | 73 MB
+(1 row)
+```
+</TerminalOutput>
+
+Counting rows by the page part of ctid shows how full a page is:
+
+```sql
+SELECT (ctid::text::point)[0]::int AS page, count(*) AS rows_on_page
+FROM orders
+GROUP BY 1
+HAVING (ctid::text::point)[0]::int < 3
+ORDER BY 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Each of the first pages holds 107 orders.">
+```text
+ page | rows_on_page 
+------+--------------
+    0 |          107
+    1 |          107
+    2 |          107
+(3 rows)
+```
+</TerminalOutput>
+
+<Db08Heap />
+
+Inside a page the layout has to solve one problem: rows have different lengths, and a row may be changed or removed, but anything that points at a row must keep finding it. PostgreSQL puts a small header at the start of the page, then a list of **slots**, 4 bytes each. A slot stores where one row starts. The rows themselves are packed from the end of the page backwards, and the free space sits between the two ends. Moving a row inside the page changes only its slot, so its address stays the same.
+
+<Db08Page />
+
+The page header and the slots can be read with the `pageinspect` extension. For page 0 of `orders`, the header says the slot list ends at byte 452 and the rows start at byte 512, so 60 bytes are free:
+
+```sql
+CREATE EXTENSION pageinspect;
+SELECT lower, upper, special, pagesize FROM page_header(get_raw_page('orders', 0));
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="lower is where the slot list ends, upper is where the rows begin; the gap between them is free space.">
+```text
+ lower | upper | special | pagesize 
+-------+-------+---------+----------
+   452 |   512 |    8192 |     8192
+(1 row)
+```
+</TerminalOutput>
+
+The storage layer of the engine owns all of this: it decides which page a new row goes to, and the executor above it asks for rows without knowing about slots. The price of the heap is that finding a row by its value means reading pages until it turns up, unless a separate lookup structure (post 9) says which page to open.
+
+> **Say it in an interview:** A table is a heap file of fixed-size pages with no row order; each page has a header, a slot list and rows packed from the end, so a row can move inside the page without changing its address.
+
+## 3. A row, its address and its versions
+
+Every row on a page carries a fixed header before its column values. It records which transaction wrote the row and flags for null columns. On average an `orders` row takes 72 bytes, of which 24 are header. Page 0 shows it for the first three rows:
+
+```sql
+SELECT lp AS slot, lp_off AS offset_in_page, lp_len AS row_bytes, t_hoff AS header_bytes
+FROM heap_page_items(get_raw_page('orders', 0))
+ORDER BY lp
+LIMIT 3;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Each row is 72 bytes long and starts 72 bytes before the previous one; the first 24 bytes of each are the header.">
+```text
+ slot | offset_in_page | row_bytes | header_bytes 
+------+----------------+-----------+--------------
+    1 |           8120 |        72 |           24
+    2 |           8048 |        72 |           24
+    3 |           7976 |        72 |           24
+(3 rows)
+```
+</TerminalOutput>
+
+<Db08Tuple />
+
+The pair (page number, slot number) is the row's physical address, and PostgreSQL exposes it as a hidden column called `ctid`. The first five orders sit on page 0, slots 1 to 5, in the order they were inserted:
+
+```sql
+SELECT ctid, id, account_id, symbol, qty FROM orders ORDER BY id LIMIT 5;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="ctid is (page, slot). Rows inserted one after another land next to each other.">
+```text
+ ctid  | id | account_id | symbol | qty  
+-------+----+------------+--------+------
+ (0,1) |  1 |        101 | FPT    |  100
+ (0,2) |  2 |        101 | VCB    |  200
+ (0,3) |  3 |        102 | HPG    |  500
+ (0,4) |  4 |        103 | VNM    |  300
+ (0,5) |  5 |        104 | SHB    | 1000
+(5 rows)
+```
+</TerminalOutput>
+
+An address is not an identity. When a row is updated, PostgreSQL does not overwrite it: it writes a new version of the row wherever there is room and leaves the old version behind until it is cleaned up (post 13 shows why). The new version has a new `ctid`:
+
+```sql
+SELECT ctid, id, status FROM orders WHERE id = 1001;
+UPDATE orders SET status = 'cancelled' WHERE id = 1001;
+SELECT ctid, id, status FROM orders WHERE id = 1001;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Order 1001 moved from (0,31) to (9354,59), the last page, because page 0 had no room left.">
+```text
+  ctid  |  id  | status 
+--------+------+--------
+ (0,31) | 1001 | filled
+(1 row)
+
+   ctid    |  id  |  status   
+-----------+------+-----------
+ (9354,59) | 1001 | cancelled
+(1 row)
+```
+</TerminalOutput>
+
+<Db08Update />
+
+That is why you never store a `ctid` as the way to find a row later; the primary key from post 1 is the name that stays. It also explains a cost of updates that surprises newcomers: changing one small column writes a whole new 72-byte row and touches a second page, and the table grows by the old versions until they are removed.
+
+> **Say it in an interview:** A row is a header plus column values, addressed by (page, slot); an update writes a new version at a new address, so the address is not a stable identity and the primary key is.
+
+## 4. The buffer pool: keeping hot pages in memory
+
+Section 1 said a request should rarely reach the disk. The engine does this with a block of memory called the **buffer pool**, set in PostgreSQL by `shared_buffers`. The pool holds copies of pages. When the executor needs a page it asks the pool. If the page is there, that is a **hit**, and the request costs memory time. If not, it is a **read**: the page is loaded from the table file, and if the pool is full, a page that has not been used lately is **evicted** to make room (PostgreSQL approximates least recently used). A page that was changed stays in the pool and is written to disk later.
+
+<Db08Pool />
+
+The default pool is 128 MB, which is 16,384 pages. The `orders` heap is 73 MB, so here the whole table fits:
+
+```sql
+SHOW shared_buffers;
+SELECT pg_size_pretty(pg_relation_size('orders')) AS orders_heap;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The pool is larger than the table's heap, so every page of orders can stay in memory.">
+```text
+ shared_buffers 
+----------------
+ 128MB
+(1 row)
+
+ orders_heap 
+-------------
+ 73 MB
+(1 row)
+```
+</TerminalOutput>
+
+To watch a hit and a read, fetch one page by its address twice. The first statement of the demo below evicts page 5000 of `orders` from the pool on purpose, using the `pg_buffercache` extension, so the first fetch has to go to the file. `EXPLAIN` with the `BUFFERS` option counts pages per request:
+
+```sql
+CREATE EXTENSION pg_buffercache;
+SELECT count(pg_buffercache_evict(bufferid)) AS evicted
+FROM pg_buffercache
+WHERE relfilenode = pg_relation_filenode('orders') AND relblocknumber = 5000;
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, symbol FROM orders WHERE ctid = '(5000,1)';
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, symbol FROM orders WHERE ctid = '(5000,1)';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="First fetch: shared read=1, the page came from the file. Second fetch: shared hit=1, it was already in the pool. The lines under Planning are catalog pages the planner read.">
+```text
+ evicted 
+---------
+       1
+(1 row)
+
+                 QUERY PLAN                 
+--------------------------------------------
+ Tid Scan on orders (actual rows=1 loops=1)
+   TID Cond: (ctid = '(5000,1)'::tid)
+   Buffers: shared read=1
+ Planning:
+   Buffers: shared hit=5
+(5 rows)
+
+                 QUERY PLAN                 
+--------------------------------------------
+ Tid Scan on orders (actual rows=1 loops=1)
+   TID Cond: (ctid = '(5000,1)'::tid)
+   Buffers: shared hit=1
+(3 rows)
+```
+</TerminalOutput>
+
+A read here may still be served by the operating system's own file cache, which is faster than the disk, so "read" means "not in PostgreSQL's pool", not always "from the platter". On a table that does not fit, the pool stops helping. The set of pages a workload touches over time is its **working set**. While the working set fits in memory, almost every request is a hit. Once it does not, pages are evicted and read back again and again, and latency jumps by the factors in section 1, not by a few percent.
+
+<Db08Fit />
+
+That happened to Foursquare in October 2010. Its MongoDB database ran on a machine with 66 GB of RAM. It was split in two, leaving about 33 GB on each shard. Check-ins are small documents of around 300 bytes each, and one shard kept growing until, by the post-mortem's account, it reached about 67 GB, more than its RAM. From then on reads and writes had to go to disk, requests queued, and the site was down for about 11 hours (TechCrunch's figure). Moving 5% of that shard's data to a third machine did not bring memory use down: the small documents were scattered over the pages, so the pages stayed in use. The unit that must fit in memory is the page, not the row. MongoDB is another engine, and the arithmetic is the same.
+
+The fixes follow from the mechanism: add memory, make rows smaller so that more of them share a page, or touch fewer pages per request. Watch the ratio of hits to reads: the share of page requests answered from memory falls well before users complain.
+
+> **Say it in an interview:** The buffer pool caches pages in memory; a hit costs memory time, a miss costs a disk read and evicts a cold page. Performance stays good while the working set fits and drops sharply when it does not.
+
+## 5. Row store and column store
+
+Everything so far stores a row's columns next to each other: a **row store**. That suits the brokerage's usual requests: fetch order 1001, change its status, insert a new order. Each touches one row, and one page holds it whole.
+
+Now a different request: the total quantity of all orders. It needs one column, `qty`, from every row. The average row is 72 bytes and `qty` is 4 of them, so a row store reads the whole 73 MB heap to use about 4 MB of values.
+
+```sql
+SELECT round(avg(pg_column_size(o.*)))::int AS row_bytes,
+       round(avg(pg_column_size(o.qty)))::int AS qty_bytes
+FROM orders AS o;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="A row is 72 bytes on average; the qty value in it is 4.">
+```text
+ row_bytes | qty_bytes 
+-----------+-----------
+        72 |         4
+(1 row)
+```
+</TerminalOutput>
+
+A **column store** (also called columnar storage) turns the layout by 90 degrees: all values of one column are stored together, in their own pages. Adding up `qty` then reads only the `qty` pages, here about 4 MB of values for a million rows. Values of one column are alike, so they also compress well, and fewer bytes means fewer pages to move.
+
+<Db08Columns />
+
+The price shows up on the other side. Rebuilding one whole order means visiting one block per column, and inserting or changing a single row touches every column's pages. So reports that scan a few columns over millions of rows suit a column store, and request-by-request work on single rows suits a row store. PostgreSQL stores rows. A system that serves both needs both layouts, often as two systems.
+
+> **Say it in an interview:** A row store keeps each row's columns together and fits fetching or changing single rows; a column store keeps each column together and fits scans and sums over a few columns of many rows.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Page (block)** | The fixed-size unit the database moves between disk and memory; 8 kB in PostgreSQL. |
+| **Heap file** | A table's file of pages, rows in no particular order. |
+| **Slot** | A 4-byte entry in the page header area that says where a row starts. |
+| **Row header** | About 24 bytes before every row's values: who wrote it, version info, null flags. |
+| **ctid** | A row's physical address, (page, slot); it changes when the row is updated. |
+| **Buffer pool** | Memory (`shared_buffers`) that holds copies of pages. |
+| **Hit, read** | A page request answered from the pool; a page request that had to load from the file. |
+| **Eviction** | Pushing a page that has not been used for a while out of the pool to make room. |
+| **Working set** | The pages a workload keeps touching; it should fit in memory. |
+| **Row store, column store** | Values stored by row; values stored by column. |
+
+1. Think in pages: the cost of a request is the number of pages it touches, not the number of rows it returns.
+2. Reading in order beats jumping around; random page reads are the expensive kind.
+3. Never use `ctid` as an identifier; use the primary key.
+4. An update writes a new row version, so heavy updates make the table bigger and touch more pages.
+5. Keep the working set smaller than memory, and watch the hit-to-read ratio before it hurts.
+6. Single-row work fits a row store; scans over a few columns of many rows fit a column store.
+
+## Asked in interviews
+
+<InterviewQ q="Why does a database read and write in pages and not in single rows?">
+- A disk trip has a large fixed cost, so one row costs almost as much as thousands of bytes.
+- Fixed-size pages also keep neighbouring rows together, which makes reading in order cheap.
+- The cost is that fetching one small row still moves a whole page.
+</InterviewQ>
+
+<InterviewQ q="What is a heap file, and what does ctid tell you?">
+- A heap file is a table's pages with rows in no particular order.
+- ctid is the row's address: page number and slot number.
+- It changes when the row is updated, so it is not an identifier; the primary key is.
+</InterviewQ>
+
+<InterviewQ q="What is the buffer pool, and what happens when a requested page is not in it?">
+- It is memory that holds copies of recently used pages.
+- A hit costs memory time; a miss loads the page from disk.
+- If the pool is full, a page that has not been used lately is evicted to make room.
+</InterviewQ>
+
+<InterviewQ q="A table grew and the same query became ten times slower. Memory is unchanged. What do you suspect?">
+- The working set no longer fits in memory, so pages are evicted and read from disk again and again.
+- Check the ratio of hits to reads.
+- Fix by adding memory, shrinking rows, or touching fewer pages per request.
+</InterviewQ>
+
+<InterviewQ q="When would you choose a column store over a row store?">
+- When queries scan a few columns across millions of rows, such as sums and averages: it reads only those columns, and they compress well.
+- A row store fits fetching or changing one whole row, which is what most application requests do.
+- The column store pays on single-row inserts and updates, which touch every column's pages.
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Công ty môi giới giờ đã có một triệu lệnh, và mỗi yêu cầu như "cho xem các lệnh của tài khoản này" đều phải tìm chúng ở đâu đó. Bài này mở đầu nửa sau của series, đi vào bên trong engine, từ tầng thấp nhất: các dòng nằm trong file ra sao, vì sao database đọc theo từng khối có kích thước cố định, và nó giữ những khối hay dùng trong bộ nhớ thế nào.
+
+| Khái niệm | Giải quyết chuyện gì |
+|---|---|
+| **Page** | Khỏi phải xuống đĩa một chuyến cho từng dòng. |
+| **Heap file** | Lưu dòng mà không cần giữ thứ tự nào. |
+| **Địa chỉ dòng (ctid)** | Biết dòng nằm ở đâu trong file. |
+| **Buffer pool** | Khỏi xuống đĩa lấy lại những page vừa dùng xong. |
+| **Row store, column store** | Chỉ cần cộng một cột mà phải đọc cả dòng. |
+
+<Db01Engine highlight="storage" />
+
+## 1. Vì sao mọi thứ xoay quanh page
+
+Truy vấn nào cũng phải lấy dòng từ đâu đó. Dòng nằm trên đĩa, vì đĩa rộng, rẻ và mất điện vẫn còn dữ liệu. Nhưng bộ xử lý chỉ làm việc được với dữ liệu trong bộ nhớ, nên dòng nào cần dùng cũng phải chép từ đĩa lên bộ nhớ trước. Chép mất bao lâu là điều quyết định cách thiết kế tầng storage.
+
+<Db08Latency />
+
+Các con số này có từ khoảng năm 2012, trong danh sách "latency numbers every programmer should know" gắn với tên Jeff Dean (theo Peter Norvig). Phần cứng nay đã nhanh hơn, nhưng khoảng cách giữa các tầng thì vẫn còn. Đọc bộ nhớ một lần mất khoảng 100 nano giây. Đọc ngẫu nhiên 4 KB từ SSD mất khoảng 150 micro giây, lâu hơn 1.500 lần. Một lần seek trên đĩa quay mất khoảng 10 mili giây, lâu hơn bộ nhớ 100.000 lần.
+
+Từ đó rút ra hai điều. Một là mỗi chuyến xuống đĩa đã tốn sẵn một khoản lớn, nên đọc 1 byte cũng gần bằng đọc vài nghìn byte. Vì vậy database đọc ghi theo khối, gọi là **page**, chứ không theo từng dòng. Hai là đọc liền một mạch rẻ hơn nhiều so với nhảy lung tung. Cũng theo danh sách trên, đọc liền 1 MB từ SSD mất khoảng 1 ms, còn chia 1 MB đó thành 256 lần đọc ngẫu nhiên 4 KB thì mất khoảng 256 × 150 µs = 38 ms.
+
+<Db08SeqRand />
+
+Vì thế tầng storage làm ba việc: chia mỗi bảng thành các page cùng kích thước, xếp các page của một bảng cạnh nhau để đọc cả bảng được liền mạch, và giữ những page vừa dùng trong bộ nhớ để phần lớn yêu cầu khỏi phải xuống đĩa (mục 4). Người làm database nhìn yêu cầu nào cũng hỏi "phải đọc bao nhiêu page?", và các bài sau về index và query plan sẽ còn quay lại con số này. Đổi lại, page là đơn vị nhỏ nhất: chỉ cần một dòng 72 byte cũng phải đọc cả page 8 kB.
+
+> **Nói khi phỏng vấn:** Đĩa chậm hơn bộ nhớ rất nhiều, và mỗi chuyến xuống đĩa đã tốn sẵn một khoản, nên database đọc ghi theo page có kích thước cố định, xếp các page của một bảng cạnh nhau, và giữ page hay dùng trong bộ nhớ.
+
+## 2. Page và heap file
+
+PostgreSQL chia mỗi bảng thành các page 8 kB, xếp nối nhau trong một file. Hỏi server xem page lớn bao nhiêu:
+
+```sql
+SELECT current_setting('block_size')::int AS page_bytes;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Page lớn 8.192 byte, chốt từ lúc build server.">
+```text
+ page_bytes 
+------------
+       8192
+(1 row)
+```
+</TerminalOutput>
+
+Bảng lưu kiểu này gọi là **heap file**: một đống page, dòng mới vào page nào còn chỗ cũng được, và không có thứ tự nào cả. Vì vậy trong series này, truy vấn nào cần thứ tự cũng phải ghi `ORDER BY`. Bảng `orders` trong demo có 1.000.030 dòng. Lấy kích thước file chia cho kích thước page là ra số page:
+
+```sql
+SELECT pg_relation_size('orders') / current_setting('block_size')::int AS pages,
+       count(*) AS orders,
+       round(count(*)::numeric / (pg_relation_size('orders') / current_setting('block_size')::int), 1) AS rows_per_page,
+       pg_size_pretty(pg_relation_size('orders')) AS heap_size
+FROM orders;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một triệu lệnh nằm trong 9.355 page, mỗi page khoảng 107 dòng, tổng cộng 73 MB.">
+```text
+ pages | orders  | rows_per_page | heap_size 
+-------+---------+---------------+-----------
+  9355 | 1000030 |         106.9 | 73 MB
+(1 row)
+```
+</TerminalOutput>
+
+Đếm số dòng theo số page trong ctid thì biết mỗi page chứa được bao nhiêu:
+
+```sql
+SELECT (ctid::text::point)[0]::int AS page, count(*) AS rows_on_page
+FROM orders
+GROUP BY 1
+HAVING (ctid::text::point)[0]::int < 3
+ORDER BY 1;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mấy page đầu, page nào cũng chứa 107 lệnh.">
+```text
+ page | rows_on_page 
+------+--------------
+    0 |          107
+    1 |          107
+    2 |          107
+(3 rows)
+```
+</TerminalOutput>
+
+<Db08Heap />
+
+Cách xếp dòng trong một page phải giải được một bài toán: dòng dài ngắn khác nhau, có dòng bị sửa hoặc bị xóa, nhưng ai đang trỏ tới dòng nào thì vẫn phải tìm lại được dòng đó. PostgreSQL đặt một phần header nhỏ ở đầu page, tiếp theo là danh sách **slot**, mỗi slot 4 byte, ghi vị trí bắt đầu của một dòng. Còn các dòng thì xếp từ cuối page ngược lên, chỗ trống nằm ở giữa. Dời một dòng trong page thì chỉ cần sửa slot của nó, địa chỉ của dòng vẫn như cũ.
+
+<Db08Page />
+
+Extension `pageinspect` cho đọc được header và các slot. Với page 0 của `orders`, header cho biết danh sách slot kết thúc ở byte 452, còn các dòng bắt đầu từ byte 512, vậy còn trống 60 byte:
+
+```sql
+CREATE EXTENSION pageinspect;
+SELECT lower, upper, special, pagesize FROM page_header(get_raw_page('orders', 0));
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="lower là chỗ danh sách slot kết thúc, upper là chỗ các dòng bắt đầu; ở giữa là phần trống.">
+```text
+ lower | upper | special | pagesize 
+-------+-------+---------+----------
+   452 |   512 |    8192 |     8192
+(1 row)
+```
+</TerminalOutput>
+
+Những việc này đều do tầng storage lo: nó quyết định dòng mới vào page nào, còn executor ở trên chỉ xin dòng mà không cần biết slot là gì. Nhược điểm của heap là muốn tìm một dòng theo giá trị thì phải đọc hết page này tới page khác cho tới khi gặp, trừ khi có một cấu trúc tra cứu riêng (bài 9) chỉ cho biết cần mở page nào.
+
+> **Nói khi phỏng vấn:** Bảng là một heap file gồm các page kích thước cố định, dòng không theo thứ tự nào. Mỗi page có header, danh sách slot, còn các dòng xếp từ cuối lên, nên dời một dòng trong page không làm đổi địa chỉ của nó.
+
+## 3. Dòng, địa chỉ và các phiên bản của nó
+
+Dòng nào trong page cũng có một phần header cố định đứng trước các giá trị. Header ghi transaction nào đã ghi dòng này và cột nào đang null. Một dòng `orders` trung bình chiếm 72 byte, riêng header đã 24 byte. Xem ba dòng đầu của page 0:
+
+```sql
+SELECT lp AS slot, lp_off AS offset_in_page, lp_len AS row_bytes, t_hoff AS header_bytes
+FROM heap_page_items(get_raw_page('orders', 0))
+ORDER BY lp
+LIMIT 3;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mỗi dòng dài 72 byte, dòng sau nằm trước dòng liền trước đúng 72 byte; 24 byte đầu của mỗi dòng là header.">
+```text
+ slot | offset_in_page | row_bytes | header_bytes 
+------+----------------+-----------+--------------
+    1 |           8120 |        72 |           24
+    2 |           8048 |        72 |           24
+    3 |           7976 |        72 |           24
+(3 rows)
+```
+</TerminalOutput>
+
+<Db08Tuple />
+
+Cặp (số page, số slot) là địa chỉ vật lý của dòng, PostgreSQL cho xem qua một cột ẩn tên là `ctid`. Năm lệnh đầu nằm ở page 0, slot 1 đến 5, đúng thứ tự insert:
+
+```sql
+SELECT ctid, id, account_id, symbol, qty FROM orders ORDER BY id LIMIT 5;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="ctid là (page, slot). Các dòng insert liền nhau thì nằm cạnh nhau.">
+```text
+ ctid  | id | account_id | symbol | qty  
+-------+----+------------+--------+------
+ (0,1) |  1 |        101 | FPT    |  100
+ (0,2) |  2 |        101 | VCB    |  200
+ (0,3) |  3 |        102 | HPG    |  500
+ (0,4) |  4 |        103 | VNM    |  300
+ (0,5) |  5 |        104 | SHB    | 1000
+(5 rows)
+```
+</TerminalOutput>
+
+Địa chỉ không phải là cách nhận diện dòng. Khi update một dòng, PostgreSQL không ghi đè lên nó. Nó ghi một phiên bản mới vào chỗ nào còn trống, phiên bản cũ vẫn nằm đó cho tới khi được dọn (bài 13 giải thích vì sao). Phiên bản mới có `ctid` mới:
+
+```sql
+SELECT ctid, id, status FROM orders WHERE id = 1001;
+UPDATE orders SET status = 'cancelled' WHERE id = 1001;
+SELECT ctid, id, status FROM orders WHERE id = 1001;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lệnh 1001 chuyển từ (0,31) sang (9354,59), tức page cuối, vì page 0 hết chỗ.">
+```text
+  ctid  |  id  | status 
+--------+------+--------
+ (0,31) | 1001 | filled
+(1 row)
+
+   ctid    |  id  |  status   
+-----------+------+-----------
+ (9354,59) | 1001 | cancelled
+(1 row)
+```
+</TerminalOutput>
+
+<Db08Update />
+
+Vì vậy đừng bao giờ lưu `ctid` để sau này tìm lại dòng. Muốn tìm lại thì dùng khóa chính ở bài 1, thứ không đổi. Điều này cũng giải thích một chuyện khiến người mới ngạc nhiên về update: chỉ sửa một cột nhỏ thôi cũng phải ghi lại cả dòng 72 byte, có khi sang page khác, và bảng phình dần vì các phiên bản cũ cho tới khi chúng được dọn đi.
+
+> **Nói khi phỏng vấn:** Mỗi dòng gồm header và các giá trị, địa chỉ là (page, slot). Update ghi một phiên bản mới ở địa chỉ mới, nên không dùng địa chỉ để nhận diện dòng được, phải dùng khóa chính.
+
+## 4. Buffer pool: giữ page hay dùng trong bộ nhớ
+
+Mục 1 nói rằng phần lớn yêu cầu không nên phải xuống đĩa. Engine làm được vậy nhờ một vùng bộ nhớ gọi là **buffer pool**, trong PostgreSQL đặt bằng `shared_buffers`. Pool giữ bản sao của các page. Executor cần page nào thì hỏi pool trước. Có sẵn thì gọi là **hit**, chỉ tốn thời gian đọc bộ nhớ. Không có thì gọi là **read**: page được nạp từ file của bảng, và nếu pool đầy thì một page lâu không dùng bị **evict** (đẩy ra) để nhường chỗ (PostgreSQL làm gần giống kiểu bỏ page lâu không dùng nhất). Page đã sửa vẫn nằm trong pool, ghi xuống đĩa sau.
+
+<Db08Pool />
+
+Pool mặc định là 128 MB, tức 16.384 page. Heap của `orders` là 73 MB, nên ở đây cả bảng nằm gọn trong pool:
+
+```sql
+SHOW shared_buffers;
+SELECT pg_size_pretty(pg_relation_size('orders')) AS orders_heap;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Pool lớn hơn heap của bảng, nên mọi page của orders đều có thể ở lại trong bộ nhớ.">
+```text
+ shared_buffers 
+----------------
+ 128MB
+(1 row)
+
+ orders_heap 
+-------------
+ 73 MB
+(1 row)
+```
+</TerminalOutput>
+
+Để thấy một lần hit và một lần read, hãy lấy cùng một page hai lần. Đầu tiên, câu lệnh dưới đây cố ý đẩy page 5000 của `orders` ra khỏi pool bằng extension `pg_buffercache`, nên lần lấy đầu phải đọc từ file. `EXPLAIN` có thêm `BUFFERS` sẽ đếm số page của từng yêu cầu:
+
+```sql
+CREATE EXTENSION pg_buffercache;
+SELECT count(pg_buffercache_evict(bufferid)) AS evicted
+FROM pg_buffercache
+WHERE relfilenode = pg_relation_filenode('orders') AND relblocknumber = 5000;
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, symbol FROM orders WHERE ctid = '(5000,1)';
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT id, symbol FROM orders WHERE ctid = '(5000,1)';
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lần đầu: shared read=1, page đến từ file. Lần hai: shared hit=1, page đã có sẵn trong pool. Các dòng dưới Planning là page của catalog mà planner phải đọc.">
+```text
+ evicted 
+---------
+       1
+(1 row)
+
+                 QUERY PLAN                 
+--------------------------------------------
+ Tid Scan on orders (actual rows=1 loops=1)
+   TID Cond: (ctid = '(5000,1)'::tid)
+   Buffers: shared read=1
+ Planning:
+   Buffers: shared hit=5
+(5 rows)
+
+                 QUERY PLAN                 
+--------------------------------------------
+ Tid Scan on orders (actual rows=1 loops=1)
+   TID Cond: (ctid = '(5000,1)'::tid)
+   Buffers: shared hit=1
+(3 rows)
+```
+</TerminalOutput>
+
+Read ở đây vẫn có thể lấy từ cache file của hệ điều hành, nhanh hơn đĩa, nên "read" nghĩa là "không có trong pool của PostgreSQL" chứ chưa chắc là "đọc từ đĩa thật". Khi dữ liệu cần dùng không vừa bộ nhớ thì pool hết giúp được. Tập hợp các page mà công việc hằng ngày hay đụng tới gọi là **working set**. Còn vừa bộ nhớ thì gần như yêu cầu nào cũng hit. Không vừa thì page vừa bị đẩy ra lại phải đọc vào, cứ thế lặp lại, và thời gian chờ tăng theo những con số ở mục 1, chứ không phải chỉ vài phần trăm.
+
+<Db08Fit />
+
+Foursquare đã gặp đúng chuyện này hồi tháng 10/2010. Database MongoDB của họ lúc đầu chạy trên một máy 66 GB RAM, sau được tách làm hai shard, mỗi shard khoảng 33 GB. Mỗi lượt check-in là một document nhỏ khoảng 300 byte. Một shard cứ lớn dần cho tới khi, theo báo cáo sự cố, đạt khoảng 67 GB, vượt quá RAM của máy. Từ đó đọc ghi phải xuống đĩa, yêu cầu dồn ứ, và site ngừng khoảng 11 giờ (theo TechCrunch). Họ chuyển 5% dữ liệu của shard sang máy thứ ba nhưng bộ nhớ vẫn không giảm: các document nhỏ nằm rải khắp nơi, nên page nào cũng vẫn có thứ đang được dùng. Thứ phải vừa bộ nhớ là page chứ không phải dòng. MongoDB là engine khác, nhưng bài toán thì giống hệt.
+
+Cách khắc phục đi từ chính cơ chế đó: thêm bộ nhớ, làm dòng nhỏ lại để mỗi page chứa được nhiều hơn, hoặc cho mỗi yêu cầu đọc ít page hơn. Hãy theo dõi tỉ lệ hit so với read. Tỉ lệ này tụt xuống từ lâu trước khi người dùng bắt đầu than chậm.
+
+> **Nói khi phỏng vấn:** Buffer pool giữ page trong bộ nhớ. Hit thì nhanh như đọc bộ nhớ, miss thì phải đọc đĩa và đẩy một page ít dùng ra. Working set còn vừa bộ nhớ thì chạy tốt, hết vừa là chậm hẳn.
+
+## 5. Row store và column store
+
+Từ đầu tới giờ, các cột của một dòng luôn nằm cạnh nhau, gọi là **row store**. Cách này hợp với những việc hằng ngày của công ty môi giới: lấy lệnh 1001, đổi status, insert một lệnh mới. Việc nào cũng chỉ đụng tới một dòng, và cả dòng nằm trong một page.
+
+Nhưng thử một yêu cầu khác: tính tổng khối lượng của mọi lệnh. Chỉ cần một cột, `qty`, nhưng của tất cả các dòng. Mỗi dòng trung bình 72 byte mà `qty` chỉ chiếm 4, nên row store phải đọc cả heap 73 MB để dùng có khoảng 4 MB.
+
+```sql
+SELECT round(avg(pg_column_size(o.*)))::int AS row_bytes,
+       round(avg(pg_column_size(o.qty)))::int AS qty_bytes
+FROM orders AS o;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Một dòng trung bình 72 byte, trong đó qty chỉ chiếm 4.">
+```text
+ row_bytes | qty_bytes 
+-----------+-----------
+        72 |         4
+(1 row)
+```
+</TerminalOutput>
+
+**Column store** (còn gọi là columnar storage) làm ngược lại: các giá trị của cùng một cột nằm cạnh nhau, trong page riêng của cột đó. Muốn cộng `qty` thì chỉ đọc các page của `qty`, ở đây là khoảng 4 MB cho một triệu dòng. Các giá trị trong một cột thường giống nhau nên nén rất tốt, mà ít byte hơn thì cũng ít page phải đọc hơn.
+
+<Db08Columns />
+
+Việc ngược lại thì nó kém hẳn. Muốn ghép lại đủ một lệnh thì phải đọc mỗi cột một chỗ, còn insert hay sửa một dòng thì phải đụng tới page của mọi cột. Vì vậy báo cáo quét vài cột trên hàng triệu dòng thì hợp column store, còn xử lý từng dòng theo từng yêu cầu thì hợp row store. PostgreSQL lưu theo dòng. Hệ thống cần cả hai kiểu việc thì phải có cả hai cách lưu, thường là hai hệ thống riêng.
+
+> **Nói khi phỏng vấn:** Row store để các cột của một dòng cạnh nhau, hợp với việc lấy hoặc sửa từng dòng. Column store để từng cột riêng, hợp với việc quét và cộng vài cột trên rất nhiều dòng.
+
+## Cần nhớ
+
+| Thuật ngữ | Nói gọn |
+|---|---|
+| **Page (block)** | Khối kích thước cố định, đơn vị đọc ghi giữa đĩa và bộ nhớ; 8 kB trong PostgreSQL. |
+| **Heap file** | File gồm các page của một bảng, dòng không theo thứ tự nào. |
+| **Slot** | Mục 4 byte ở đầu page, cho biết một dòng bắt đầu ở đâu. |
+| **Row header** | Khoảng 24 byte đứng trước mỗi dòng: ai ghi, thông tin phiên bản, cột nào null. |
+| **ctid** | Địa chỉ vật lý của dòng, (page, slot); update là đổi. |
+| **Buffer pool** | Vùng bộ nhớ (`shared_buffers`) giữ bản sao của các page. |
+| **Hit, read** | Hit là page có sẵn trong pool; read là phải nạp từ file. |
+| **Eviction** | Đẩy một page lâu không dùng ra khỏi pool để nhường chỗ. |
+| **Working set** | Các page hay được dùng tới; nên vừa trong bộ nhớ. |
+| **Row store, column store** | Lưu theo dòng; lưu theo cột. |
+
+1. Tính theo page: một yêu cầu tốn nhiều hay ít là do số page phải đọc, không phải số dòng trả về.
+2. Đọc liền một mạch nhanh hơn nhảy lung tung; đọc page ngẫu nhiên là đắt nhất.
+3. Đừng bao giờ dùng `ctid` để nhận diện dòng; dùng khóa chính.
+4. Mỗi lần update là ghi một phiên bản mới, nên bảng bị update nhiều sẽ phình ra và phải đọc nhiều page hơn.
+5. Giữ working set nhỏ hơn bộ nhớ, và theo dõi tỉ lệ hit so với read từ sớm.
+6. Xử lý từng dòng thì dùng row store; quét vài cột trên rất nhiều dòng thì dùng column store.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Vì sao database đọc và ghi theo page chứ không theo từng dòng?" label="Gợi ý trả lời">
+- Mỗi chuyến xuống đĩa đã tốn sẵn một khoản lớn, nên lấy một dòng cũng gần bằng lấy hàng nghìn byte.
+- Page còn giữ các dòng lân cận nằm cạnh nhau, nhờ vậy đọc liền một mạch rất rẻ.
+- Đổi lại, chỉ cần một dòng nhỏ cũng phải đọc cả page.
+</InterviewQ>
+
+<InterviewQ q="Heap file là gì, và ctid cho biết điều gì?" label="Gợi ý trả lời">
+- Heap file gồm các page của một bảng, dòng không theo thứ tự nào.
+- ctid là địa chỉ của dòng: số page và số slot.
+- Update là nó đổi, nên không dùng để nhận diện dòng được; phải dùng khóa chính.
+</InterviewQ>
+
+<InterviewQ q="Buffer pool là gì, và khi page cần dùng không có trong đó thì sao?" label="Gợi ý trả lời">
+- Là vùng bộ nhớ giữ bản sao của các page vừa dùng.
+- Hit thì nhanh như đọc bộ nhớ; miss thì phải nạp page từ đĩa.
+- Pool đầy thì đẩy một page lâu không dùng ra để nhường chỗ.
+</InterviewQ>
+
+<InterviewQ q="Bảng lớn dần, cùng một truy vấn mà giờ chậm gấp mười. Bộ nhớ không đổi. Bạn nghi do đâu?" label="Gợi ý trả lời">
+- Working set không còn vừa bộ nhớ, nên page cứ bị đẩy ra rồi lại phải đọc từ đĩa.
+- Xem tỉ lệ hit so với read.
+- Khắc phục bằng cách thêm bộ nhớ, làm dòng nhỏ lại, hoặc cho mỗi yêu cầu đọc ít page hơn.
+</InterviewQ>
+
+<InterviewQ q="Khi nào bạn chọn column store thay vì row store?" label="Gợi ý trả lời">
+- Khi truy vấn quét vài cột trên hàng triệu dòng, như tính tổng hay trung bình: chỉ phải đọc các cột đó, mà chúng lại nén tốt.
+- Row store hợp với việc lấy hoặc sửa trọn một dòng, việc mà ứng dụng làm nhiều nhất.
+- Column store chậm khi insert hay update từng dòng, vì phải đụng tới page của mọi cột.
+</InterviewQ>
+
+</Vi>

@@ -3,6 +3,104 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-25 — Database: đọc mượt lại tiếng Việt trong quiz của 14 bài đầu (nhánh `content/db-quiz-vi-polish`)
+
+- **Đã làm:** viết lại tiếng Việt của 350 câu quiz (đề, phương án, giải thích, câu trả lời mẫu, mô tả hình) cho đọc tự nhiên, dùng cùng từ với bài: "page" cho page của database, "trang" cho trang web, "quy tắc" thay "luật". Đáp án và tiếng Anh giữ nguyên, trừ một chỗ sai số ở `db-storage-pages`: 800 dòng một page là gấp mười, không phải gấp tám.
+- **Cổng:** 870 test, build sạch, `check:quiz-mix` đạt cả 14 bài; so với `main` chỉ khác chữ tiếng Việt và chỗ sửa số ở trên.
+- **Ai quyết:** Khang bảo làm tiếp phần quiz.
+- **Chưa chốt:** nhãn "đọc lại mục" ở khoảng 40 câu (`db-storage-pages`, `db-concurrency`, `db-indexes`) chưa khớp hẳn với tên mục trong bài.
+
+## 2026-12-24 — Thiết kế hệ thống: series phỏng vấn mới, đủ 6 buổi (nhánh `feat/system-design-interview`)
+
+- **Đã làm:** series `system-design` trên khung phỏng vấn sẵn có, 6 buổi 45 phút có đồng hồ, tổng 80 lượt hỏi: rút gọn link, giới hạn request, gửi thông báo, thanh toán, bảng giá trực tiếp, và buổi thử đề kín (ứng dụng nhắn tin, tiêu đề không tiết lộ đề). Mỗi lượt có mẹo cách trả lời; mỗi buổi có sơ đồ để so với bản tự vẽ, một hình cho ý khó nhất và bảng tổng kết. Spec: `docs/superpowers/specs/2026-12-24-system-design-interview-rounds-design.md`.
+- **Cổng:** test, build sạch; chơi thử tự động trong Chrome 3 kiểu trả lời × EN/VI × 1000 và 360px; link đọc lại không hỏng; số liệu tính lại, SQL chạy trên PostgreSQL 17, script Lua của token bucket chạy trên Redis 7.4 (kể cả 4 luồng song song).
+- **Ai quyết:** Khang chọn làm system design trước trong các phần còn thiếu để đi phỏng vấn. Khang đồng ý viết tiếp buổi 2–6. AI: đề của 6 buổi, bìa tạm dùng chung ảnh với Software Architecture.
+- **Đăng:** Khang duyệt đăng cả 6 buổi (2026-12-25), đã bỏ `draft`.
+- **Chưa chốt:** chưa thử với trình đọc màn hình; ảnh bìa series còn mượn của Software Architecture.
+
+## 2026-12-24 — Database: đọc mượt lại tiếng Việt 14 bài đầu, sửa số phút bài phỏng vấn (nhánh `content/db-vi-polish`)
+
+- **Đã làm:** viết lại toàn bộ phần tiếng Việt của bài 1–14 (văn, bảng, chú thích, gợi ý phỏng vấn) và các chú thích, nhãn còn sượng trong hình; bản tiếng Anh giữ nguyên. Thống nhất dùng "page" thay "trang" khi nói về page của database, "quy tắc" thay "luật". Bài phỏng vấn (Database và DSA) hiện độ dài buổi, ví dụ "45 phút", thay vì "2 phút đọc".
+- **Cổng:** test, build, link, codecheck, ladder 20/20 bài; đo chữ tràn/đè trong hình tiếng Việt của 14 bài; không tràn ngang ở 360px.
+- **Ai quyết:** Khang bảo viết lại cho mượt và sửa số phút.
+- **Chưa chốt:** tiếng Việt trong quiz của 14 bài chưa đọc lại.
+
+## 2026-12-24 — Database: đăng công khai cả 20 bài (nhánh `content/db-publish`)
+- **Đã làm:** bỏ `draft: true` ở 14 bài kiến thức và 6 bài phỏng vấn; sửa chú thích một hình index có chữ "minh họa". Chuyển 20 bài sang mục Database (trước để System Design); cột "Cũng mới" ở trang Blog hiện tên tình huống thay vì chỉ "Phỏng vấn thử".
+- **Ai quyết:** Khang cho đăng.
+- **Chưa chốt:** đọc mượt lại tiếng Việt của 14 bài đầu.
+
+## 2026-12-24 — DSA: 6 buổi phỏng vấn thử, bài 15–20 (nhánh `feat/dsa-interview`)
+
+- **Đã làm:** người phỏng vấn hỏi, người đọc tự trả lời rồi mới mở câu mẫu, chọn mức, câu tiếp theo rẽ theo mức đó. Mỗi buổi một đề code, lý thuyết xen trước và sau: 15 mảng & hash table (hai món vừa thẻ quà tặng), 16 chuỗi (đoạn không lặp ký tự), 17 sắp xếp & heap (100 điểm cao nhất), 18 cây & đồ thị (đếm đảo), 19 quy hoạch động (ít tờ tiền nhất), 20 phỏng vấn trọn buổi 45 phút (tải trọng xe). Cả 6 buổi có đồng hồ (bài 15–19 khoảng 30 phút). Tổng 78 lượt hỏi, lượt nào cũng có mẹo "Cách trả lời". Code Python có test ở `demo-dsa/p15`–`p20`. `scripts/dsa/codecheck.ts` kiểm được cả code trong JSON. Series DSA thành 20 bài. Trình chạy lấy từ nhánh `feat/interview-player`, dùng chung với series Database.
+- **Cổng:** test, build, ladder, codecheck sạch; chơi thử tự động trong Chrome 6 bài × 3 kiểu trả lời × EN/VI × 1000 và 360px.
+- **Ai quyết:** Khang: kiểu đóng vai, một đề mỗi buổi xen lý thuyết, danh sách bài 16–20, thêm phần dạy cách trả lời, bỏ ô nhập câu trả lời, bật đồng hồ cho mọi buổi, bỏ đoạn giới thiệu đầu bài (góp ý về đoạn giới thiệu nói ở phiên Database). AI: mỗi buổi nhấn một kỹ năng trả lời, không có quiz 25 câu cho các bài này.
+- **Lên site:** Khang đồng ý bỏ `draft: true` cả 6 bài và mở PR; chờ Khang merge.
+- **Chưa chốt:** chưa thử với trình đọc màn hình.
+
+## 2026-12-24 — Database: buổi phỏng vấn tương tác, bài mẫu 15 (nhánh `feat/db-interview-rounds`, khung ở `feat/interview-player`)
+
+- **Đã làm:** khung phỏng vấn dùng chung (`src/components/interview/`, `src/scripts/interview.ts`, `src/utils/interview.ts`, kịch bản JSON ở `src/data/interviews/`): người phỏng vấn hỏi, người đọc trả lời, xem câu mẫu, tự chọn mức gần nhất, câu hỏi tiếp rẽ theo mức đó; cuối buổi gợi ý phần nên đọc lại. Bài mẫu 15 `db-interview-duplicate-signups`: một đề (đăng ký trùng) hỏi lan sang lý thuyết: khóa, race condition, isolation, index, WAL, khôi phục; 18 lượt hỏi, SQL và demo hai phiên chạy thật trên `demo-db`. Mỗi câu có thêm phần "Cách trả lời" dạy kỹ thuật trả lời phỏng vấn (Khang yêu cầu). Đủ 6 bài 15–20: đăng ký trùng, đặt vé xem phim, trang chậm dù không deploy, doanh thu gấp đôi, số dư sai, flash sale. Cả 6 bài có đồng hồ 45 phút (`timed: true`, Khang yêu cầu). Khang chốt thêm: không có đoạn giới thiệu đầu bài, không có ô gõ câu trả lời. Cả 6 bài còn `draft: true`, chờ Khang đọc. Đăng ký bài 15–20 vào ladder và series (phần "Luyện phỏng vấn"). `codecheck.ts` kiểm cả SQL trong kịch bản.
+- **Ai quyết:** Khang: 6 bài (3 thực hành, 3 tổng hợp), dạng phỏng vấn hỏi xoáy, kịch bản có sẵn trên blog, mỗi buổi một đề và lồng lý thuyết như phỏng vấn thật, tiếng Việt phải mượt. AI: bỏ quiz 25 câu cho bài 15–20, chọn đề đăng ký trùng, dùng chung khung với series DSA.
+- **Chưa chốt:** Khang chưa duyệt bài mẫu; bài 16–20 chưa viết. Đồng hồ đếm giờ cho vòng phỏng vấn thử chưa làm. Bài vẫn `draft: true`.
+
+## 2026-12-24 — DSA: soát hình và chốt series (nhánh `fix/dsa-visual-pass`)
+
+- **Đã làm:** đo chữ đè/tràn cho toàn bộ 70 hình bài (EN/VI, rộng 1000 và 360px) và 42 sơ đồ quiz (EN/VI), xem bằng mắt bản tối/VI. Sửa: nhãn "có trong memo" đè nhau (`Dsa07Memo`), ô "2" dính hàng trên (`Dsa03Insert`), dòng lỗi lệch hàng (`Dsa05Brackets`), chữ và số kiểu Anh trong bản VI (`Dsa04Load`, `Dsa13Dfs`, `Dsa14Sheet`, bài `dsa-tries` kèm chú thích chưa dịch). Quiz bài đệ quy bộ 03: "báo cáo viên" (dịch sai *direct reports*) thành "cấp dưới".
+- **Cổng:** 800 test pass; build sạch; ladder và codecheck đạt 14/14; check:quiz-mix đạt hai bài có sửa.
+- **Ai quyết:** Khang bảo làm tiếp DSA. AI: giữ bảng tóm tắt trong bài 14 (spec 2026-12-18 đã đặt nó ở bài cuối), không tách trang.
+- **Chưa chốt:** Khang chưa đọc bài 6–14. Ở 360px hình cuộn ngang trong khung (thiết kế sẵn có), không làm tràn trang.
+
+## 2026-12-21 — Database đợt C: bài 10–14, đủ 14 bài (nhánh `feat/db-wave-c`, xếp chồng trên `feat/db-wave-b`)
+
+- **Đã làm:** 5 bài cuối, mỗi bài quiz 25 câu: 10 `db-query-processing` (cây plan, đọc EXPLAIN ANALYZE, nested loop / hash / merge join, sort tràn đĩa, aggregate), 11 `db-query-optimization` (cost, pg_stats, ước lượng sai, thứ tự join, vì sao planner bỏ qua index, N+1, phân trang keyset; case Neon 16/5/2025), 12 `db-transactions` (ACID, schedule, serializable, các lỗi đọc sai, mức isolation, thử lại khi lỗi serialize; case Flexcoin 2014), 13 `db-concurrency` (lock shared/exclusive, 2PL, deadlock, FOR UPDATE, MVCC xmin/xmax, VACUUM, write skew, lạc quan/bi quan; case GoCardless migration chờ lock), 14 `db-recovery` (WAL, redo/undo, checkpoint, fsync/synchronous_commit, PITR, replica không phải backup; case GitLab 31/1/2017).
+- **Demo:** thêm `demo-db/capture2.sh` chạy hai phiên A/B đan xen từ file `.steps` (bài 12–13), kết quả lặp lại y hệt; bài 14 có `demo-db/capture-14.sh` dựng container riêng, `docker kill` giữa chừng rồi khởi động lại để thấy redo, không đụng container chung.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 5 bài; 840 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài và sơ đồ quiz, gửi sửa (số kiểu Anh trong bản VI, chữ trong plan bị đổi định dạng, nhãn đè đường kẻ).
+- **Ai quyết:** Khang bảo làm tiếp; AI viết bằng 5 agent Sonnet song song, không agent review.
+- **Chưa chốt:** Khang chưa đọc bài 2–14, chưa soát ở 360px. Bài 14: cấu hình PITR chỉ là đoạn trích tài liệu, không chạy thật. Bài 13: `SKIP LOCKED` chỉ nhắc, không có demo. Cả 14 bài vẫn `draft: true`.
+
+## 2026-12-21 — Database đợt B: bài 6–9 (nhánh `feat/db-wave-b`, xếp chồng trên `feat/db-wave-a`)
+
+- **Đã làm:** 4 bài, mỗi bài quiz 25 câu: 6 `db-er-design` (thực thể, thuộc tính, quan hệ 1-1/1-N/N-M, bảng trung gian, thực thể yếu; case số an sinh xã hội 078-05-1120 in trên ví mẫu năm 1938), 7 `db-normalization` (ba bất thường, phụ thuộc hàm, 1NF→BCNF, tách không mất dữ liệu, khi nào phá chuẩn; không có case thật vì không tìm được nguồn chắc), 8 `db-storage-pages` (độ trễ đĩa/RAM, page 8 kB, heap, ctid, buffer pool, lưu theo dòng/cột; case Foursquare 10/2010), 9 `db-indexes` (B+tree, range scan, hash, index nhiều cột, index phủ, cái giá khi ghi, selectivity; case GitHub 12/3/2021). Thêm `demo-db/bulk.sql`: 1 triệu order sinh cố định (seed), bài nào cần thì ghi `-- needs: bulk` ở dòng đầu.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 4 bài; 830 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài, gửi sửa (dữ liệu hình index ghép không khớp chú thích, chữ chưa dịch, nhãn đè đường kẻ).
+- **Ai quyết:** Khang bảo làm tiếp; AI viết bằng 4 agent Sonnet song song, không agent review.
+- **Chưa chốt:** Khang chưa đọc bài 6–9. Bài 9 nêu "nạp vào bảng có 4 index lâu hơn 4–7 lần" từ lần đo tay của agent (đã ghi rõ thời gian thay đổi theo máy). Số giờ sập của Foursquare lấy theo TechCrunch (11 giờ), nguồn khác ghi 17.
+
+## 2026-12-21 — Database đợt A: bài 2–5 (nhánh `feat/db-wave-a`, xếp chồng trên `feat/db-series`)
+
+- **Đã làm:** 4 bài, mỗi bài có quiz 25 câu: 2 `db-sql-basics` (DDL/DML, thứ tự logic của câu lệnh, NULL và logic ba giá trị; case The Register "Who, Me?" UPDATE quên WHERE), 3 `db-joins-aggregates` (inner/left join, GROUP BY/HAVING, window function, subquery/EXISTS; case Cloudflare 18/11/2025 truy vấn metadata không lọc theo database làm mỗi cột trả về hai lần), 4 `db-constraints-views` (ràng buộc, ON DELETE, kiểu cho tiền/thời gian, view/materialized view, GRANT; case chỉ số Vancouver Stock Exchange 1982–83), 5 `db-sql-from-code` (kết nối và pool, SQL injection, prepared statement, function, trigger; demo Go + pgx; case TalkTalk 2015). `capture.sh` giờ dùng một database riêng cho mỗi bài để chạy song song.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt cả 4 bài; 822 test pass; build sạch (cả khi bỏ draft); lead xem hình tối/VI từng bài và một bộ quiz mỗi bài, gửi sửa chữ đè, chữ tràn, câu VI chưa tự nhiên.
+- **Ai quyết:** Khang duyệt bài 1 và bảo làm tiếp, không dùng agent review. 4 agent Sonnet viết song song, lead tự kiểm.
+- **Chưa chốt:** Khang chưa đọc bài 2–5. Số liệu TalkTalk đối chiếu qua Wikipedia (trang ICO trả 403). Một số khẳng định ở bài 4 lấy từ tài liệu PostgreSQL, không có demo (RESTRICT vs NO ACTION, REFRESH CONCURRENTLY).
+
+## 2026-12-21 — Series mới: Cơ sở dữ liệu (Database), công cụ + bài 1 (nhánh `feat/db-series`)
+
+- **Đã làm:** series `db` 14 bài dựa trên sách "Database System Concepts" (bản 7, Silberschatz, Korth, Sudarshan): phần lõi ch. 2–7 (SQL, thiết kế) và 12–19 (lưu trữ, index, truy vấn, transaction, đồng thời, khôi phục), chỉ trên một máy; phân tán để cho series DDIA. Thêm `scripts/db/ladder.ts`, `scripts/db/codecheck.ts` (SQL/Go trong bài phải trùng byte với `demo-db/`), thư mục `demo-db/` (PostgreSQL 17 trong Docker, `capture.sh` chụp kết quả chạy lại giống hệt; cổng chỉ mở ở 127.0.0.1), mục series `db` (ảnh bìa ngăn tủ thẻ thư viện, public domain). Bài 1 `db-relational-model` (vì sao dùng database thay file với case Public Health England 10/2020 mất 15.841 ca vì giới hạn dòng của `.xls`, bảng/dòng/cột, schema vs instance, các loại khóa, foreign key, sơ đồ bộ phận của database) + quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ). Spec: `docs/superpowers/specs/2026-12-21-db-series-design.md`, plan: `docs/superpowers/plans/2026-12-21-db-series.md`.
+- **Cổng:** ladder, codecheck, check:quiz-mix đạt; 814 test pass; build sạch; lead tự xem hình sáng/tối, EN/VI.
+- **Ai quyết:** Khang: mục tiêu (cốt lõi, áp dụng thực tế, phỏng vấn middle), cách A (cả hai nửa, góc thực hành), bốn câu hỏi chỉ là khung ngầm (không nhãn, không hỏi đáp), bỏ mục "tra ở đâu", không giới hạn số từ, không dùng agent review, duyệt bài 1. AI: ví dụ xuyên suốt là công ty môi giới nhỏ, bài 5 dùng Go + pgx, dời window function sang bài 3, bỏ recursive CTE.
+- **Chưa chốt:** bài 1 chưa xem ở màn hình 360px. Bài 2–14 làm theo 3 đợt (2–5, 6–9, 10–14).
+
+## 2026-12-21 — DSA bài 6–14: hoàn tất series (nhánh `feat/dsa-posts-6-14`)
+
+- **Đã làm:** viết nốt 9 bài còn lại (đệ quy, quy hoạch động, quicksort/quickselect, linked list, BST, heap, trie, đồ thị, space complexity + tối ưu), mỗi bài có quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ), demo Python và test trong `demo-dsa/`. Bài 14 có thêm bảng tóm tắt cả series (Big O của bài 1–13 + "cấu trúc nào cho việc nào"). Bài 10–14 do 5 agent Sonnet làm song song (bài 13 nối tiếp phần dở của lần trước); lead tự xem hình và sửa 3 chỗ chữ đè (nhãn heap, chỉ số trong hình heap-list, giá `$40` trong hình Dijkstra).
+- **Cổng:** `codecheck`, `ladder`, `check:quiz-mix` đạt cả 5 bài; 800 test pass; build sạch.
+- **Ai quyết:** Khang bảo "làm tiếp toàn bộ"; AI viết.
+- **Chưa chốt:** bài 14 dài 3.537 từ, vượt trần 2.600 vì bảng tóm tắt (~1.100 từ), phần còn lại ~2.450; Khang quyết giữ hay tách bảng ra trang riêng. Chế độ tối và tiếng Việt của hình mới chỉ kiểm qua code (không có hex), chưa xem bằng mắt; lead chỉ xem hình sáng/EN của bài. Hình quiz (bộ 3–5) chưa ai xem bằng mắt. Khang chưa đọc bài 6–14.
+
+## 2026-12-18 — Series mới: Cấu trúc dữ liệu và giải thuật (DSA), bài 1–5 (nhánh `feat/dsa-series`)
+
+- **Đã làm:** series `dsa` 14 bài, dựa trên sách "A Common-Sense Guide to Data Structures and Algorithms" (bản 2, Jay Wengrow), code Python. Bài 1–5 đã đăng: mảng/set/tìm nhị phân, Big O, sắp xếp đơn giản, hash table, stack và queue. Mỗi bài 5 mục theo khuôn bốn câu hỏi nối nhân quả (vì sao có nó → vậy cần → muốn vậy → vì vậy nên dùng/không dùng), mỗi mục có hình, cuối bài `Remember this` + 5 `<InterviewQ>`, quiz 25 câu (10 hỏi thẳng + 15 tình huống có sơ đồ). Thêm mục series `dsa` vào `src/data/series.ts` (bài 6–14 hiện "soon"). Kiểm bằng `scripts/dsa/ladder.ts` và `scripts/dsa/codecheck.ts` (code trong bài phải là trích đoạn của `demo-dsa/*.py`). Spec: `docs/superpowers/specs/2026-12-18-dsa-series-design.md`.
+- **Ai quyết:** Khang chọn sách, Python, ~14 bài gộp chương, quiz 10+15, khuôn bốn câu hỏi có quan hệ nhân quả, độ dài tới ~2.600 từ, phạm vi giữ đúng sách (chưa thêm pattern phỏng vấn). AI viết bài 1, agent Sonnet viết bài 2–5.
+- **Chưa chốt:** hình bài 2–5 chưa ai xem bằng mắt. Ảnh bìa mượn từ series DDIA. Bài 5 ghi số đo thời gian thật, chạy lại demo thì phải sửa số.
+
+## 2026-12-18 — Khuôn "bốn câu hỏi" cho mỗi khái niệm: series Backend (nhánh `feat/four-questions`)
+
+- **Đã làm:** mỗi mục đánh số của cả 12 bài `backend-go-*` giờ trả lời bốn câu hỏi theo thứ tự: `Why it exists` / `Vì sao có nó`, `What it solves` / `Nó giải quyết gì`, `How it works` / `Bên trong chạy thế nào`, `When to use it, when not` / `Khi nào dùng, khi nào không` (2 gạch đầu dòng: dùng khi / không dùng khi). Cuối mỗi mục có dòng `Left open →` / `Còn bỏ ngỏ →` nối sang "Vì sao có nó" của mục sau. Bỏ dòng "core idea". Bài mẫu `backend-go-caching-queues` do AI viết; 11 bài còn lại mỗi bài một agent Sonnet. Spec: `docs/superpowers/specs/2026-12-18-four-questions-design.md`. Sửa thêm một lỗi có từ trước: bản VI mục 2 bài database hiện nhầm hình `BeG06Gorm` thay vì `BeG06Stack`.
+- **Độ dài (EN+VI):** tăng còn 133–152% so với bản cũ (3.706–4.235 từ), Khang chấp nhận bài dài hơn.
+- **Cổng:** `codecheck` 12/12, `ladder` 12/12, `check:quiz-mix` 12/12, 300 neo quiz trỏ đúng, mọi khối code/output y nguyên so với trước, hình EN/VI khớp, 761 test, build sạch.
+- **Ai quyết:** Khang chọn khuôn bốn câu hỏi, câu thứ tư là "khi nào dùng / không dùng", cần nối các mục, chấp nhận bài dài hơn. Khang thử kiểu kể chuyện theo ngày trong tuần rồi bỏ vì khó hiểu hơn.
+- **Chưa chốt:** Khang chưa đọc 11 bài. Các câu "không dùng khi" là lời khuyên chung do agent viết, chưa đối chiếu nguồn. Khang duyệt và merge (PR #167), rồi chốt chỉ áp dụng cho series Backend; Net, Go, Arch, DDIA giữ khuôn hiện tại.
+
 ## 2026-12-18 — UI/UX: viết lại series thành "chương bậc thang", bản thử bài `spacing-is-a-system` (nhánh `feat/uiux-ladder`)
 
 - **Đã làm:** spec `docs/superpowers/specs/2026-12-18-uiux-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-18-uiux-ladder-pilot.md`. Script `scripts/uiux/ladder.ts` (+ test) kiểm bài trước không dùng thuật ngữ bài sau. Bài 3 viết lại: một trang đặt lịch phòng khám sửa dần qua 6 mục, mỗi mục kết bằng `Say it in an interview`, cuối bài `Remember this` + 5 `<InterviewQ>`; bỏ khung "dev dùng AI", "Key takeaways", "Review questions"; 2.750 chữ EN+VI (cũ 4.836). Quiz 40 → 25 câu (10 hỏi thẳng + 15 tình huống, 3 hình mới `Uxq03MealCart/AdminPage/PhoneLanding`), domain `human` → `interview`, `QUIZ_APPLIED` = 3.

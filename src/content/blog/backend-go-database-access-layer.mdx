@@ -44,7 +44,11 @@ Post 4 kept the case tracker's cases in a map, and a restart erased them. Here a
 
 ## 1. Data outlives requests
 
-The map died with the process, so a restart lost every case. A request lives for milliseconds, the process until the next deploy, the data for years, so the data lives outside the process.
+**Why it exists.** The case tracker kept its cases in a map, and a restart erased them. A request lives for milliseconds, the process until the next deploy, the data for years. Data that must outlast the process cannot live inside it.
+
+**What it solves.** Putting the data in PostgreSQL keeps it across restarts. A **migration**, a numbered SQL file that changes the schema once, builds the tables the same way everywhere.
+
+**How it works.** The database is its own process, and the service talks to it.
 
 <BeG06Outlives />
 
@@ -60,7 +64,7 @@ services:
       - beg_demo_pgdata:/var/lib/postgresql/data
 ```
 
-A fresh database is empty, so tables must be created the same way everywhere. A **migration** is a numbered SQL file that changes the schema once; `schema_migrations` records which ran.
+A fresh database is empty, so the tables come from numbered SQL files; `schema_migrations` records which ran.
 
 ```sql
 CREATE TABLE cases (
@@ -92,15 +96,24 @@ The runner applies a file and records it in one transaction, so a failing file l
 ```
 </TerminalOutput>
 
-**The core idea:** the schema is numbered files, each run once and recorded.
-
 - Never edit a file that has run: a database that recorded it will not rerun it. Add `003_...sql`.
+
+**When to use it, when not.**
+
+- Use it when the schema must be the same on every machine and every deploy, and every change must be traceable.
+- Skip it for a disposable database that you can drop and recreate, such as a one-off experiment; there is nothing to track.
 
 > **Say it in an interview:** Schema changes ship as numbered migration files, recorded once applied and never edited.
 
+**Left open →** the tables exist, but the service still talks to a map.
+
 ## 2. A repository in plain SQL with pgx
 
-The tables exist, but the service still talks to post 4's `CaseRepository`. A repository over the database fills that interface. `pgx` is Go's PostgreSQL driver; the three methods are plain SQL:
+**Why it exists.** Migrations built the tables, but the service still talks to post 4's `CaseRepository`, and a map fills it. Something must fill that interface from the database without the service or the handler noticing.
+
+**What it solves.** A **repository** over the database fills the interface with plain SQL and speaks the product's errors, so nothing above it changes.
+
+**How it works.** `pgx` is Go's PostgreSQL driver; the three methods are plain SQL:
 
 ```go
 func (r *PgRepo) Get(id string) (Case, error) {
@@ -164,13 +177,22 @@ $ (restart the server) curl -s -w ' -> %{http_code}\n' localhost:4327/cases/c-1
 ```
 </TerminalOutput>
 
-**The core idea:** the repository hides SQL behind the service's interface and speaks the product's errors.
+**When to use it, when not.**
+
+- Use it when the business rules should not know which storage sits behind them, or when you want to swap or fake the storage.
+- Skip it for a small script with one or two queries; an interface and a layer there only add files. Call the database directly.
 
 > **Say it in an interview:** A repository hides SQL behind an interface, uses placeholders, and turns `ErrNoRows` into the product's own error.
 
+**Left open →** every request now talks to PostgreSQL, and each one needs a connection.
+
 ## 3. The pool, and what happens when it runs dry
 
-Now every request talks to PostgreSQL, and opening a connection costs a round trip and a login. A **connection pool** keeps a few open and lends them out. Its size is `MaxConns`, which the demo sets explicitly:
+**Why it exists.** Section 2 sends every request to PostgreSQL, and a connection costs a round trip and a login to open. Opening one per request makes each request slower, and the database can only hold so many.
+
+**What it solves.** A **connection pool** keeps a few connections open and lends them out, so requests reuse them. A fixed size also caps how many the service can take from the database.
+
+**How it works.** The size is `MaxConns`, which the demo sets explicitly:
 
 ```go
 	cfg.MaxConns = maxConns
@@ -222,15 +244,25 @@ Eight requests at once, a pool of four:
 
 The database was not slow; the requests held connections. Val Town's post-mortem of 31 December 2024 has the same shape: deadlocked queries with no timeout "permanently occupied slots in our connection pool", and one host stalled for about 6 hours 49 minutes.
 
-**The core idea:** a pool lends a fixed number of connections, so bound the wait and a pile-up becomes a fast 503.
-
+- Bound the wait, so a pile-up becomes a fast 503.
 - A forgotten `Release` leaks a slot; a bigger pool only moves the wall to the database.
+
+**When to use it, when not.**
+
+- Use it in any long-running service that talks to a database.
+- Skip it in a short command-line job that runs one query and exits; one connection is enough.
 
 > **Say it in an interview:** Bound the wait, release every connection, and keep instances times `MaxConns` under `max_connections`.
 
+**Left open →** the pool lends connections, but it does not group statements: a failure between two writes keeps only one.
+
 ## 4. One request, one transaction
 
-Closing a case now also writes an audit row; a failure between the two statements leaves a closed case with no record. A **transaction** makes the database apply all statements or none, "a single, all-or-nothing operation" in the PostgreSQL tutorial. Open it at the start of the request's work, commit on success, roll back on error.
+**Why it exists.** The pool gives each statement a connection and nothing more. Closing a case now also writes an audit row, and a failure between the two statements leaves a closed case with no record.
+
+**What it solves.** A **transaction** makes the database apply all statements or none, "a single, all-or-nothing operation" in the PostgreSQL tutorial.
+
+**How it works.** Open it at the start of the request's work, commit on success, roll back on error.
 
 ```go
 func withTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
@@ -276,16 +308,25 @@ The atomic one builds the service over a repository bound to the transaction, wh
 
 <BeG06Tx />
 
-**The core idea:** a transaction turns several statements into one all-or-nothing change.
-
 - Keep it short: it holds a pooled connection for its whole life.
 - Overlapping transactions (isolation levels) are another subject: [Transactions: ACID, isolation levels, anomalies, serializability](/blog/transactions-acid-isolation-anomalies-serializability/).
 
+**When to use it, when not.**
+
+- Use it when several statements must succeed or fail together.
+- Skip it for a single statement, which is already all-or-nothing, and keep slow work such as calls to other services outside it, because the transaction holds a connection while it waits.
+
 > **Say it in an interview:** A transaction makes a multi-statement change all-or-nothing; keep it short.
+
+**Left open →** every write is now safe, but nothing shows how many queries a request sends.
 
 ## 5. N+1: the query count nobody sees
 
-The tracker now lists cases with notes and slows down as cases grow, yet no line looks wrong. **N+1** is one query for the list, then one more per row:
+**Why it exists.** The tracker now lists cases with notes and slows down as cases grow, yet no line looks wrong. Each query is correct and safe; the problem is how many of them one request sends.
+
+**What it solves.** **N+1** names the pattern: one query for the list, then one more per row. Counting queries per request exposes it, and one query for all the children removes it.
+
+**How it works.** The loop that causes it:
 
 ```go
 	for i := range list {
@@ -329,15 +370,25 @@ With 200 seeded cases:
 
 <BeG06NPlus1 />
 
-**The core idea:** count the queries per request; the count must not grow with the list.
-
+- The count must not grow with the list.
 - A development database has few rows, so it hides; no diff shows a count, so assert it in a test (section 6).
+
+**When to use it, when not.**
+
+- Count and batch when a response loads a list and each row needs related rows.
+- Skip it for a list that is always a few rows; the extra queries cost little there, and the simple loop is easier to read.
 
 > **Say it in an interview:** N+1 is one query plus one per row; count queries per request, then fetch the children in one query.
 
+**Left open →** the count is only checked by a test, and a fake repository runs no SQL.
+
 ## 6. Test against the real database
 
-Bad SQL, a missing `ErrNoRows` mapping or a wrong migration slip past a fake repository. So these tests run on real PostgreSQL, each in its own schema built by the real `migrate`:
+**Why it exists.** Section 5 said to assert query counts in a test, but a fake repository runs no SQL. Bad SQL, a missing `ErrNoRows` mapping or a wrong migration slip past it.
+
+**What it solves.** A **real-database test** runs the repository on real PostgreSQL, so the SQL, the mapping and the migrations are all checked.
+
+**How it works.** Each test runs in its own schema built by the real `migrate`:
 
 ```go
 	schema := fmt.Sprintf("t_%d", time.Now().UnixNano())
@@ -376,13 +427,22 @@ ok  	example.com/backend-demo/p06_database	1.027s
 ```
 </TerminalOutput>
 
-**The core idea:** test the repository where the SQL really runs.
+**When to use it, when not.**
+
+- Use it for the repository and the migrations, where the SQL itself is under test.
+- Skip it for the service's business rules; a fake repository tests those faster and needs no Docker.
 
 > **Say it in an interview:** Test the repository on a real database: a throwaway schema per test, the real migrations.
 
+**Left open →** the repository is plain SQL, and a team may want GORM instead.
+
 ## 7. GORM, in one section
 
-Job posts ask for GORM, an **ORM**: tables are structs and it writes the SQL. The seam has a place for it:
+**Why it exists.** Plain SQL means writing every query and every column mapping by hand, and a team may want GORM, which job posts also ask for.
+
+**What it solves.** An **ORM** maps tables to structs and writes the SQL for you. The repository interface already has a place for it.
+
+**How it works.** The table as a struct:
 
 ```go
 type caseRow struct {
@@ -409,14 +469,17 @@ type caseRow struct {
 
 <BeG06Gorm />
 
-**The core idea:** an ORM fits behind the same repository interface, and its quirks stay in that one file.
-
 - Updating with a struct skips zero values ("GORM will only update non-zero fields"). I ran it: `Updates(caseRow{Detective: ""})` returned no error, reported 0 rows affected and left `wren`, while a map wrote the empty string. So `Save` uses a map:
 
 ```go
 	res := r.db.Model(&caseRow{}).Where("id = ?", n).
 		Updates(map[string]any{"title": c.Title, "status": c.Status, "detective": c.Detective})
 ```
+
+**When to use it, when not.**
+
+- Use it when many simple create, read and update operations make hand-written SQL repetitive, and the team knows the tool.
+- Skip it for queries that are complex or sensitive to speed; write the SQL by hand as in sections 2 to 5, because an ORM can hide how many queries run.
 
 > **Say it in an interview:** An ORM fits behind the same interface, but its quirks (hidden N+1, skipped updates) stay in one file, so keep counting queries and testing on the real database.
 
@@ -474,7 +537,11 @@ Bài 4 giữ các case của tracker trong một cái map, và khởi động l�
 
 ## 1. Dữ liệu sống lâu hơn request
 
-Cái map chết cùng process nên khởi động lại là mất mọi case. Request sống vài mili giây, process sống tới lần deploy kế tiếp, dữ liệu sống nhiều năm, nên dữ liệu nằm ngoài process.
+**Vì sao có nó.** Tracker giữ các case trong một cái map, và khởi động lại là mất sạch. Request sống vài mili giây, process sống tới lần deploy kế tiếp, dữ liệu sống nhiều năm. Dữ liệu phải sống lâu hơn process thì không thể nằm trong nó.
+
+**Nó giải quyết gì.** Đặt dữ liệu vào PostgreSQL thì nó còn sau khi khởi động lại. **Migration**, một file SQL đánh số đổi schema đúng một lần, dựng các bảng giống nhau ở mọi nơi.
+
+**Bên trong chạy thế nào.** Database là một process riêng, và service nói chuyện với nó.
 
 <BeG06Outlives />
 
@@ -490,7 +557,7 @@ services:
       - beg_demo_pgdata:/var/lib/postgresql/data
 ```
 
-Database mới là rỗng, nên bảng phải được tạo giống nhau ở mọi nơi. **Migration** là một file SQL đánh số, đổi schema đúng một lần; bảng `schema_migrations` ghi lại file nào đã chạy.
+Database mới là rỗng, nên các bảng đến từ những file SQL đánh số; bảng `schema_migrations` ghi lại file nào đã chạy.
 
 ```sql
 CREATE TABLE cases (
@@ -522,15 +589,24 @@ Runner áp dụng file và ghi lại trong một transaction, nên file lỗi kh
 ```
 </TerminalOutput>
 
-**Ý chính:** schema là các file đánh số, mỗi file chạy một lần và được ghi lại.
-
 - Không sửa file đã chạy: database đã ghi nhận nó sẽ không chạy lại. Hãy thêm `003_...sql`.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi schema phải giống nhau trên mọi máy và mọi lần deploy, và mọi thay đổi phải truy vết được.
+- Không dùng khi database dùng một lần mà bạn có thể xóa và tạo lại, như một thí nghiệm tạm; không có gì để theo dõi.
 
 > **Điểm cần nhớ khi phỏng vấn:** Schema changes ship as numbered migration files, recorded once applied and never edited.
 
+**Còn bỏ ngỏ →** bảng đã có, nhưng service vẫn nói chuyện với một cái map.
+
 ## 2. Repository bằng SQL thuần với pgx
 
-Bảng đã có, nhưng service vẫn nói chuyện với `CaseRepository` của bài 4. Một repository trên database lấp interface đó. `pgx` là driver PostgreSQL của Go; ba phương thức là SQL thuần:
+**Vì sao có nó.** Migration đã dựng bảng, nhưng service vẫn nói chuyện với `CaseRepository` của bài 4, và một cái map đang lấp nó. Phải có thứ lấp interface đó từ database mà service và handler không nhận ra.
+
+**Nó giải quyết gì.** **Repository** trên database lấp interface bằng SQL thuần và nói bằng lỗi của sản phẩm, nên mọi thứ phía trên không đổi.
+
+**Bên trong chạy thế nào.** `pgx` là driver PostgreSQL của Go; ba phương thức là SQL thuần:
 
 ```go
 func (r *PgRepo) Get(id string) (Case, error) {
@@ -565,7 +641,7 @@ Nối dây là một dòng; service, handler và các kiểu là file của bài
 	var repo CaseRepository = NewPgRepo(pool)
 ```
 
-<BeG06Gorm />
+<BeG06Stack />
 
 <TerminalOutput command="for f in case.go service.go handler.go; do cmp p04_layers/$f p06_database/$f && echo $f identical; done" label="Go 1.27.1 · darwin/arm64" caption="Chỉ cài đặt dưới interface thay đổi.">
 ```text
@@ -594,13 +670,22 @@ $ (restart the server) curl -s -w ' -> %{http_code}\n' localhost:4327/cases/c-1
 ```
 </TerminalOutput>
 
-**Ý chính:** repository giấu SQL sau interface của service và nói bằng lỗi của sản phẩm.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi luật nghiệp vụ không nên biết kho lưu trữ nào nằm sau, hoặc khi bạn muốn thay hay làm giả kho đó.
+- Không dùng cho một script nhỏ chỉ có một hai query; interface và một tầng ở đó chỉ thêm file. Hãy gọi thẳng database.
 
 > **Điểm cần nhớ khi phỏng vấn:** A repository hides SQL behind an interface, uses placeholders, and turns `ErrNoRows` into the product's own error.
 
+**Còn bỏ ngỏ →** giờ mọi request đều gọi PostgreSQL, và mỗi cái cần một connection.
+
 ## 3. Pool, và chuyện gì xảy ra khi nó cạn
 
-Giờ request nào cũng gọi PostgreSQL, và mở một connection tốn một vòng mạng và một lần đăng nhập. **Connection pool** giữ sẵn vài cái và cho mượn. Kích thước của nó là `MaxConns`, demo đặt tường minh:
+**Vì sao có nó.** Mục 2 đưa mọi request tới PostgreSQL, và mở một connection tốn một vòng mạng và một lần đăng nhập. Mở một cái cho mỗi request làm request nào cũng chậm hơn, và database chỉ chứa được một số nhất định.
+
+**Nó giải quyết gì.** **Connection pool** giữ sẵn vài connection và cho mượn, nên request dùng lại chúng. Kích thước cố định còn chặn trên số connection service lấy từ database.
+
+**Bên trong chạy thế nào.** Kích thước là `MaxConns`, demo đặt tường minh:
 
 ```go
 	cfg.MaxConns = maxConns
@@ -652,15 +737,25 @@ Tám request cùng lúc, pool bốn connection:
 
 Database không chậm; các request giữ connection. Post-mortem ngày 31/12/2024 của Val Town cùng hình dạng: query bị deadlock mà không có timeout "permanently occupied slots in our connection pool", và một host kẹt khoảng 6 giờ 49 phút.
 
-**Ý chính:** pool cho mượn số connection cố định, nên hãy giới hạn thời gian đợi để ùn ứ thành mã 503 nhanh.
-
+- Hãy giới hạn thời gian đợi để ùn ứ thành mã 503 nhanh.
 - Quên `Release` là rò mất một slot; pool lớn hơn chỉ dời bức tường sang database.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng ở mọi service chạy lâu có nói chuyện với database.
+- Không dùng ở một job dòng lệnh ngắn chạy một query rồi thoát; một connection là đủ.
 
 > **Điểm cần nhớ khi phỏng vấn:** Bound the wait, release every connection, and keep instances times `MaxConns` under `max_connections`.
 
+**Còn bỏ ngỏ →** pool cho mượn connection nhưng không gom các câu lệnh: lỗi giữa hai lần ghi thì chỉ còn một.
+
 ## 4. Một request, một transaction
 
-Giờ đóng một case còn ghi thêm dòng audit: hai câu lệnh, và lỗi giữa chúng để lại case đã đóng mà không có dấu vết. **Transaction** bắt database áp dụng tất cả câu lệnh hoặc không câu nào, "a single, all-or-nothing operation" theo hướng dẫn PostgreSQL. Mở nó khi request bắt đầu làm việc, commit khi thành công, rollback khi lỗi.
+**Vì sao có nó.** Pool chỉ đưa cho mỗi câu lệnh một connection, không hơn. Giờ đóng một case còn ghi thêm dòng audit, và lỗi giữa hai câu lệnh để lại case đã đóng mà không có dấu vết.
+
+**Nó giải quyết gì.** **Transaction** bắt database áp dụng tất cả câu lệnh hoặc không câu nào, "a single, all-or-nothing operation" theo hướng dẫn PostgreSQL.
+
+**Bên trong chạy thế nào.** Mở nó khi request bắt đầu làm việc, commit khi thành công, rollback khi lỗi.
 
 ```go
 func withTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
@@ -706,16 +801,25 @@ Bản nguyên tử dựng service trên một repository gắn với transaction
 
 <BeG06Tx />
 
-**Ý chính:** transaction biến nhiều câu lệnh thành một thay đổi tất-cả-hoặc-không.
-
 - Giữ nó ngắn: nó giữ một connection của pool suốt đời nó.
 - Transaction chồng lên nhau (isolation level) là chủ đề khác: [Transactions: ACID, isolation levels, anomalies, serializability](/blog/transactions-acid-isolation-anomalies-serializability/).
 
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi nhiều câu lệnh phải cùng thành công hoặc cùng thất bại.
+- Không dùng cho một câu lệnh đơn, vốn đã là tất-cả-hoặc-không, và hãy để việc chậm như gọi service khác ra ngoài nó, vì transaction giữ connection suốt lúc đợi.
+
 > **Điểm cần nhớ khi phỏng vấn:** A transaction makes a multi-statement change all-or-nothing; keep it short.
+
+**Còn bỏ ngỏ →** mọi lần ghi giờ đã an toàn, nhưng chưa có gì cho thấy một request gửi bao nhiêu query.
 
 ## 5. N+1: số query không ai thấy
 
-Tracker giờ liệt kê case kèm ghi chú, và chậm dần khi case nhiều lên mà không dòng nào trông sai. **N+1** là một query cho danh sách, rồi thêm một query mỗi dòng:
+**Vì sao có nó.** Tracker giờ liệt kê case kèm ghi chú, và chậm dần khi case nhiều lên mà không dòng nào trông sai. Mỗi query đều đúng và an toàn; vấn đề là một request gửi bao nhiêu query.
+
+**Nó giải quyết gì.** **N+1** là tên của kiểu này: một query cho danh sách, rồi thêm một query mỗi dòng. Đếm query theo request làm nó lộ ra, và một query cho tất cả dòng con loại bỏ nó.
+
+**Bên trong chạy thế nào.** Vòng lặp gây ra nó:
 
 ```go
 	for i := range list {
@@ -759,15 +863,25 @@ Với 200 case đã seed:
 
 <BeG06NPlus1 />
 
-**Ý chính:** đếm query của mỗi request; số đếm không được tăng theo danh sách.
-
+- Số đếm không được tăng theo danh sách.
 - Database lúc phát triển có ít dòng nên nó ẩn; không diff nào hiện số đếm, nên hãy khẳng định trong test (mục 6).
+
+**Khi nào dùng, khi nào không.**
+
+- Đếm và gom khi một response nạp một danh sách và mỗi dòng cần các dòng liên quan.
+- Không cần khi danh sách luôn chỉ vài dòng; query thêm tốn ít, và vòng lặp đơn giản dễ đọc hơn.
 
 > **Điểm cần nhớ khi phỏng vấn:** N+1 is one query plus one per row; count queries per request, then fetch the children in one query.
 
+**Còn bỏ ngỏ →** số đếm chỉ được kiểm bằng test, mà repository giả không chạy SQL nào.
+
 ## 6. Test với database thật
 
-SQL sai, thiếu ánh xạ `ErrNoRows` hay migration sai đều lọt qua repository giả. Vì vậy các test chạy trên PostgreSQL thật, mỗi test trong schema riêng dựng bằng `migrate` thật:
+**Vì sao có nó.** Mục 5 bảo khẳng định số query trong test, nhưng repository giả không chạy SQL nào. SQL sai, thiếu ánh xạ `ErrNoRows` hay migration sai đều lọt qua nó.
+
+**Nó giải quyết gì.** **Test trên database thật** chạy repository trên PostgreSQL thật, nên SQL, ánh xạ và migration đều được kiểm.
+
+**Bên trong chạy thế nào.** Mỗi test chạy trong schema riêng dựng bằng `migrate` thật:
 
 ```go
 	schema := fmt.Sprintf("t_%d", time.Now().UnixNano())
@@ -806,13 +920,22 @@ ok  	example.com/backend-demo/p06_database	1.027s
 ```
 </TerminalOutput>
 
-**Ý chính:** test repository ở nơi SQL thật sự chạy.
+**Khi nào dùng, khi nào không.**
+
+- Dùng cho repository và migration, nơi chính SQL là thứ được kiểm.
+- Không dùng cho luật nghiệp vụ của service; repository giả test chúng nhanh hơn và không cần Docker.
 
 > **Điểm cần nhớ khi phỏng vấn:** Test the repository on a real database: a throwaway schema per test, the real migrations.
 
+**Còn bỏ ngỏ →** repository là SQL thuần, và một team có thể muốn dùng GORM.
+
 ## 7. GORM, trong một mục
 
-Tin tuyển dụng hay đòi GORM, một **ORM**: bảng là struct và nó viết SQL. Seam có chỗ cho nó:
+**Vì sao có nó.** SQL thuần nghĩa là tự viết từng query và từng ánh xạ cột, và một team có thể muốn GORM, thứ mà tin tuyển dụng cũng hay đòi.
+
+**Nó giải quyết gì.** **ORM** ánh xạ bảng thành struct và viết SQL thay bạn. Interface repository đã có chỗ cho nó.
+
+**Bên trong chạy thế nào.** Bảng dưới dạng struct:
 
 ```go
 type caseRow struct {
@@ -839,14 +962,17 @@ type caseRow struct {
 
 <BeG06Gorm />
 
-**Ý chính:** ORM đặt được sau cùng interface repository, và cái bẫy của nó nằm gọn trong một file.
-
 - Cập nhật bằng struct bỏ qua giá trị zero ("GORM will only update non-zero fields"). Mình đã chạy thử: `Updates(caseRow{Detective: ""})` không trả lỗi, báo 0 dòng bị ảnh hưởng và để nguyên `wren`, còn map thì ghi được chuỗi rỗng. Vì vậy `Save` dùng map:
 
 ```go
 	res := r.db.Model(&caseRow{}).Where("id = ?", n).
 		Updates(map[string]any{"title": c.Title, "status": c.Status, "detective": c.Detective})
 ```
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi nhiều thao tác tạo, đọc, sửa đơn giản làm SQL viết tay lặp lại, và team quen công cụ này.
+- Không dùng cho query phức tạp hoặc nhạy với tốc độ; hãy viết SQL tay như mục 2 đến 5, vì ORM có thể giấu số query đang chạy.
 
 > **Điểm cần nhớ khi phỏng vấn:** An ORM fits behind the same interface, but its quirks (hidden N+1, skipped updates) stay in one file, so keep counting queries and testing on the real database.
 

@@ -48,7 +48,11 @@ Users say opening a case in the tracker is sometimes slow, yet the dashboard ave
 
 ## 1. The mean hides the slow 1%
 
-Sort the response times. The **p50** is the middle one; the **p95** is the time 95% of requests beat; the **p99** is the time 99% beat. These **percentiles** show the tail a mean smears out.
+**Why it exists.** Users say opening a case is sometimes slow, yet the dashboard average looks fast. A mean adds every request into one number, so a small slow group vanishes inside it.
+
+**What it solves.** **Percentiles** (p50, p95, p99) show the slow tail the mean smears out. Report them instead of the mean.
+
+**How it works.** Sort the response times. The **p50** is the middle one; the **p95** is the time 95% of requests beat; the **p99** is the time 99% beat. These **percentiles** show the tail a mean smears out.
 
 `GET /cases/:id` reads one case from a stand-in database: 8 connections, 5 ms per query. Cases 64, 128 and so on are "big" and take 120 ms, about 1.3% of ids. The load is 5,000 requests at 250 a second.
 
@@ -76,13 +80,22 @@ Assume a page makes 100 calls, each slow 1% of the time: 1 − 0.99^100 is about
 
 <BeG11Fanout />
 
-**The core idea:** report p50, p95 and p99 instead of the mean.
+**When to use it, when not.**
+
+- Use it when requests differ a lot in cost, or when one page makes many calls, so the tail reaches most users.
+- Skip it when you have only a handful of samples; a percentile of a few requests is noise, so look at the raw values.
 
 > **Say it in an interview:** The mean hides the slow 1%: report p50, p95, p99 and the sample count.
 
+**Left open →** the p99 names the tail, but a load test can hide that tail from us.
+
 ## 2. A load test can lie
 
-To see the tail before users do, we run a **load test**: many requests, each timed. A **closed loop** has N workers, each sending its next request after the previous reply. An **open loop** starts requests on a fixed schedule, like users who do not wait for each other.
+**Why it exists.** The p99 names the tail, but to see it before users do we must send load, and a test can hide it. A closed loop sends its next request only after the previous reply, so when the server stalls, the test sends fewer requests exactly while the server is slow.
+
+**What it solves.** An **open-loop load test** starts requests on a fixed schedule and times each from its scheduled start, so a stall is counted.
+
+**How it works.** To see the tail before users do, we run a **load test**: many requests, each timed. A **closed loop** has N workers, each sending its next request after the previous reply. An **open loop** starts requests on a fixed schedule, like users who do not wait for each other.
 
 The closed loop has a trap: when the server stalls, every worker waits, so the test sends fewer requests exactly while the server is slow. Gil Tene calls this coordinated omission.
 
@@ -113,13 +126,22 @@ The single worker met the freeze in one of 695 samples; the open loop had about 
 
 <BeG11Omission />
 
-**The core idea:** time each request from when it should have started.
+**When to use it, when not.**
+
+- Use it when real users arrive on their own schedule and do not wait for each other, as on a public web service.
+- Skip it when the real client really does wait for each reply, such as a single worker draining a queue; a closed loop matches that.
 
 > **Say it in an interview:** A closed loop sends less while the server stalls and hides the tail; time from the schedule.
 
+**Left open →** the test shows the tail, but in production nobody keeps every sample.
+
 ## 3. Reading a latency histogram
 
-In production nobody keeps every sample. The tracker keeps a **histogram**: cumulative counts per bucket, so `le="0.01"` counts requests of 10 ms or less. This is `/metrics` after the run in section 1.
+**Why it exists.** The load test shows the tail, but in production nobody keeps every sample: that is far too much data. Something small must stand in for it.
+
+**What it solves.** A **histogram** keeps only a count per time bucket, and p99 is read from those counts.
+
+**How it works.** In production nobody keeps every sample. The tracker keeps a **histogram**: cumulative counts per bucket, so `le="0.01"` counts requests of 10 ms or less. This is `/metrics` after the run in section 1.
 
 <TerminalOutput command="curl -s localhost:4333/metrics | grep -E 'duration_seconds_(bucket|count|sum)' | grep 'route=&quot;/cases/:id&quot;' (lines for le 0.01, 0.1, 0.25 and the totals)" label="Go 1.27.1 · Gin v1.12.0 · prometheus/client_golang v1.25.0" caption="4,926 of 5,000 finished within 10 ms; the 99% line (4,950) is first crossed at le=0.25.">
 ```text
@@ -135,13 +157,22 @@ For p99, take 99% of the count (4,950) and find the first bucket that reaches it
 
 <BeG11Buckets />
 
-**The core idea:** a histogram answers "what is p99?" with a bucket range.
+**When to use it, when not.**
+
+- Use it when many requests must be summarised cheaply, and you can add counts from many instances.
+- Skip it when you need an exact value or a few outliers: a histogram gives a range, so keep raw samples for a short test.
 
 > **Say it in an interview:** p99 is the first bucket whose cumulative count crosses 99%; bucket edges set the precision.
 
+**Left open →** the histogram says p99 is high, not which code makes it high.
+
 ## 4. A profile finds where the CPU goes
 
-We know some requests are slow, not where the work happens. A **profile** tells: the Go profiler samples the stack about a hundred times a second, and a function in more samples uses more CPU. It belongs on a loopback-only port, never the users' port:
+**Why it exists.** The histogram says the service is slow, not where the work happens. Guessing wastes time, and the suspect is often wrong.
+
+**What it solves.** A **profile** shows which functions use the CPU, so we fix the real cost.
+
+**How it works.** The Go profiler samples the stack about a hundred times a second, and a function in more samples uses more CPU. It belongs on a loopback-only port, never the users' port:
 
 ```go
 	go func() { log.Println(http.ListenAndServe("127.0.0.1:4334", nil)) }()
@@ -184,15 +215,24 @@ mean 0.3ms  p50 0.2ms  p90 0.6ms  p95 0.8ms  p99 1.5ms  max 35.3ms
 
 SoundCloud saw the same in August 2026: p99 fell from about 48 ms to 18 ms once a warning log and four counters stopped running on every request.
 
-**The core idea:** measure first, then fix the widest box that is your code.
-
 - The top of the flat list is not always the cause.
+
+**When to use it, when not.**
+
+- Use it when the CPU is busy and you do not know which code burns it.
+- Skip it when the CPU is quiet: a request that only waits leaves no samples, so look at waiting instead.
 
 > **Say it in an interview:** A percentile says it is slow; a profile says where: fix the widest box, not your suspect.
 
+**Left open →** a profile sees only CPU, and some slow requests burn none: they wait.
+
 ## 5. Waiting for a connection is latency too
 
-Not every slow request burns CPU. If every connection is busy, the next request queues, and a CPU profile shows nothing for a request that only waits. A pool of N connections serves about N divided by the query time per second, no more.
+**Why it exists.** A CPU profile shows nothing for a request that only waits, yet it is slow. If every database connection is busy, the next request queues. A pool of N connections serves about N divided by the query time per second, no more.
+
+**What it solves.** Sizing the **pool** to the arrival rate, and adding a **deadline** so a wait cannot grow without limit.
+
+**How it works.** The pool is a fixed set of connections, and a request without one waits for a free slot or its deadline.
 
 ```go
 	select {
@@ -219,13 +259,22 @@ Pools of 4 and 8 behave the same; the 120 ms p99 is the big cases' own time. The
 
 <BeG11Wait />
 
-**The core idea:** size the pool to the arrival rate and add a deadline.
+**When to use it, when not.**
+
+- Use it when requests are slow while the CPU is quiet and the pool is full.
+- Skip it when the pool already has spare connections: a bigger pool then changes nothing and loads the database for no gain.
 
 > **Say it in an interview:** Waiting for a connection is slow without CPU; size the pool and set a deadline.
 
+**Left open →** we have named the causes, and each fix still needs a number that proves it worked.
+
 ## 6. Fix N+1 and add a cache, then measure
 
-Two earlier fixes finally get numbers. First, a list of 20 cases that each need an owner. N+1 asks for the list, then each owner: 21 queries. The batched version asks for all owners at once: 2.
+**Why it exists.** We named the causes, and a fix with no number is a guess. Two fixes from earlier posts finally get measured here.
+
+**What it solves.** **Fix, then re-measure**: change one thing, re-run the same test, and compare percentiles and work counts.
+
+**How it works.** Two earlier fixes finally get numbers. First, a list of 20 cases that each need an owner. N+1 asks for the list, then each owner: 21 queries. The batched version asks for all owners at once: 2.
 
 ```go
 			name, err := s.db.Owner(ctx, cases[i].OwnerID)
@@ -255,16 +304,25 @@ cache:    {"queries":201,"cache_hits":3799,"cache_misses":201}   mean 0.9ms  p50
 
 <BeG11CacheFix />
 
-**The core idea:** fix the cause the evidence names, then re-run the same test and compare.
-
 - A cache hides the slow path rather than removing it.
 - Each instance holds its own copy.
 
+**When to use it, when not.**
+
+- Use it when evidence names a cause; change one thing at a time so the gain has one explanation.
+- Skip it when you have no evidence yet: measure first, because a cache on an unknown cause only hides the slow path.
+
 > **Say it in an interview:** Fix the cause the evidence shows, re-run the same test, compare percentiles.
+
+**Left open →** a before-and-after that looks good can still come from a bad measurement.
 
 ## 7. Trust the number only after you check it
 
-The last step is to doubt the measurement itself. First trap: too few samples. The p99 of 100 requests is its second-largest value, so a run with no big case reports a healthy p99.
+**Why it exists.** A before-and-after that looks good can still come from a bad measurement: too few samples, a noisy machine, or averaged percentiles.
+
+**What it solves.** **Checking the number**: enough samples, a stated load, repeated runs, merged histograms.
+
+**How it works.** The last step is to doubt the measurement itself. First trap: too few samples. The p99 of 100 requests is its second-largest value, so a run with no big case reports a healthy p99.
 
 <TerminalOutput command="loadgen -mode open -rate 1000 -n 100 and -n 5000, seeds 1 to 5 (second line of each run, p99 only)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · ten runs, lines joined" caption="The same service: 100 requests gave a p99 of 5.5 ms to 128.3 ms; 5,000 requests gave 120.3 ms or 120.4 ms every time.">
 ```text
@@ -277,7 +335,10 @@ n=5000: p99 120.3ms  120.4ms  120.3ms  120.3ms  120.3ms
 
 Second: generator and service share one CPU, so run twice and compare. Third: you cannot average two instances' p99s; bucket counts add up, so merge the histograms.
 
-**The core idea:** a number is only as good as its samples, load and machine.
+**When to use it, when not.**
+
+- Use it when a number will drive a decision or be shown to someone else.
+- Skip it for a quick look while exploring; a rough number is fine to find where to dig, but do not report it.
 
 > **Say it in an interview:** A p99 needs thousands of samples and a stated load; merge histograms, never average p99s.
 
@@ -336,7 +397,11 @@ Người dùng nói đôi khi mở một case trong tracker rất chậm, vậy 
 
 ## 1. Trung bình che đi 1% chậm
 
-Sắp xếp các thời gian phản hồi. **p50** là giá trị ở giữa; **p95** là mức mà 95% request nhanh hơn; **p99** là mức mà 99% nhanh hơn. Các **percentile** cho thấy cái đuôi mà trung bình làm nhòe.
+**Vì sao có nó.** Người dùng nói đôi khi mở một case rất chậm, vậy mà trung bình trên dashboard trông nhanh. Trung bình gộp mọi request vào một con số, nên một nhóm nhỏ chậm biến mất bên trong nó.
+
+**Nó giải quyết gì.** **Percentile** (p50, p95, p99) cho thấy cái đuôi chậm mà trung bình làm nhòe. Hãy báo chúng thay cho trung bình.
+
+**Bên trong chạy thế nào.** Sắp xếp các thời gian phản hồi. **p50** là giá trị ở giữa; **p95** là mức mà 95% request nhanh hơn; **p99** là mức mà 99% nhanh hơn. Các **percentile** cho thấy cái đuôi mà trung bình làm nhòe.
 
 `GET /cases/:id` đọc một case từ database giả lập: 8 kết nối, mỗi query 5 ms. Các case 64, 128... là case "lớn" và mất 120 ms, khoảng 1,3% số id. Tải là 5.000 request, 250 request mỗi giây.
 
@@ -364,13 +429,22 @@ Giả sử một trang gọi 100 lời gọi, mỗi lời chậm 1% số lần: 
 
 <BeG11Fanout />
 
-**Ý chính:** báo p50, p95 và p99 thay cho trung bình.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi các request tốn kém rất khác nhau, hoặc một trang gọi nhiều lời gọi nên cái đuôi chạm tới đa số người dùng.
+- Không dùng khi chỉ có vài mẫu; percentile của vài request chỉ là nhiễu, hãy nhìn thẳng các giá trị thô.
 
 > **Điểm cần nhớ khi phỏng vấn:** The mean hides the slow 1%: report p50, p95, p99 and the sample count.
 
+**Còn bỏ ngỏ →** p99 đã gọi tên cái đuôi, nhưng một load test có thể giấu cái đuôi đó khỏi ta.
+
 ## 2. Một load test có thể nói dối
 
-Để thấy cái đuôi trước người dùng, ta chạy **load test**: nhiều request, mỗi cái được tính giờ. **Vòng đóng** có N worker, mỗi worker gửi request kế tiếp sau khi nhận phản hồi trước. **Vòng mở** bắt đầu request theo lịch cố định, như những người dùng không chờ nhau.
+**Vì sao có nó.** p99 đã gọi tên cái đuôi, nhưng để thấy nó trước người dùng ta phải gửi tải, và một bài test có thể giấu nó. Vòng đóng chỉ gửi request kế tiếp sau khi nhận phản hồi trước, nên khi server đứng hình, bài test gửi ít request đúng lúc server chậm.
+
+**Nó giải quyết gì.** **Load test vòng mở** bắt đầu request theo lịch cố định và tính giờ mỗi request từ lúc theo lịch, nên lần đứng hình được tính.
+
+**Bên trong chạy thế nào.** Để thấy cái đuôi trước người dùng, ta chạy **load test**: nhiều request, mỗi cái được tính giờ. **Vòng đóng** có N worker, mỗi worker gửi request kế tiếp sau khi nhận phản hồi trước. **Vòng mở** bắt đầu request theo lịch cố định, như những người dùng không chờ nhau.
 
 Vòng đóng có một cái bẫy: khi server đứng hình, mọi worker chờ, nên bài test gửi ít request đúng lúc server chậm. Gil Tene gọi đó là coordinated omission.
 
@@ -401,13 +475,22 @@ Một worker duy nhất gặp lần đứng hình trong một mẫu trên 695; v
 
 <BeG11Omission />
 
-**Ý chính:** tính giờ mỗi request từ lúc nó đáng ra phải bắt đầu.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi người dùng thật đến theo lịch riêng và không chờ nhau, như ở một dịch vụ web công khai.
+- Không dùng khi client thật đúng là chờ từng phản hồi, như một worker duy nhất rút hàng đợi; vòng đóng khớp với trường hợp đó.
 
 > **Điểm cần nhớ khi phỏng vấn:** A closed loop sends less while the server stalls and hides the tail; time from the schedule.
 
+**Còn bỏ ngỏ →** bài test cho thấy cái đuôi, nhưng trên production không ai giữ từng mẫu.
+
 ## 3. Đọc histogram độ trễ
 
-Trên production không ai giữ từng mẫu. Tracker giữ **histogram**: số đếm tích lũy theo bucket, nên `le="0.01"` đếm request mất 10 ms hoặc ít hơn. Đây là `/metrics` sau lượt chạy ở mục 1.
+**Vì sao có nó.** Load test cho thấy cái đuôi, nhưng trên production không ai giữ từng mẫu: dữ liệu quá nhiều. Cần một thứ nhỏ thay thế chúng.
+
+**Nó giải quyết gì.** **Histogram** chỉ giữ một số đếm cho mỗi bucket thời gian, và p99 được đọc từ các số đếm đó.
+
+**Bên trong chạy thế nào.** Trên production không ai giữ từng mẫu. Tracker giữ **histogram**: số đếm tích lũy theo bucket, nên `le="0.01"` đếm request mất 10 ms hoặc ít hơn. Đây là `/metrics` sau lượt chạy ở mục 1.
 
 <TerminalOutput command="curl -s localhost:4333/metrics | grep -E 'duration_seconds_(bucket|count|sum)' | grep 'route=&quot;/cases/:id&quot;' (các dòng le 0.01, 0.1, 0.25 và tổng)" label="Go 1.27.1 · Gin v1.12.0 · prometheus/client_golang v1.25.0" caption="4.926 trên 5.000 request xong trong 10 ms; mức 99% (4.950) lần đầu bị vượt ở le=0.25.">
 ```text
@@ -423,13 +506,22 @@ Với p99, lấy 99% tổng số (4.950) rồi tìm bucket đầu tiên đạt t
 
 <BeG11Buckets />
 
-**Ý chính:** histogram trả lời "p99 là bao nhiêu?" bằng một khoảng bucket.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi phải tóm tắt rẻ nhiều request, và cần cộng số đếm từ nhiều instance.
+- Không dùng khi cần giá trị chính xác hoặc vài điểm ngoại lai: histogram chỉ cho một khoảng, nên giữ mẫu thô trong một bài test ngắn.
 
 > **Điểm cần nhớ khi phỏng vấn:** p99 is the first bucket whose cumulative count crosses 99%; bucket edges set the precision.
 
+**Còn bỏ ngỏ →** histogram báo p99 cao, không báo code nào làm nó cao.
+
 ## 4. Profile chỉ ra CPU đi đâu
 
-Ta biết có request chậm, chưa biết việc diễn ra ở đâu. **Profile** cho biết: profiler của Go lấy mẫu stack khoảng một trăm lần mỗi giây, hàm nào trong nhiều mẫu hơn dùng nhiều CPU hơn. Nó nên đặt ở cổng chỉ nghe loopback, không bao giờ ở cổng của người dùng:
+**Vì sao có nó.** Histogram báo service chậm, không báo việc diễn ra ở đâu. Đoán tốn thời gian, và nghi phạm thường sai.
+
+**Nó giải quyết gì.** **Profile** cho biết hàm nào dùng CPU, để ta sửa đúng chi phí thật.
+
+**Bên trong chạy thế nào.** Profiler của Go lấy mẫu stack khoảng một trăm lần mỗi giây, hàm nào trong nhiều mẫu hơn dùng nhiều CPU hơn. Nó nên đặt ở cổng chỉ nghe loopback, không bao giờ ở cổng của người dùng:
 
 ```go
 	go func() { log.Println(http.ListenAndServe("127.0.0.1:4334", nil)) }()
@@ -472,15 +564,24 @@ mean 0.3ms  p50 0.2ms  p90 0.6ms  p95 0.8ms  p99 1.5ms  max 35.3ms
 
 SoundCloud gặp điều tương tự hồi tháng 8/2026: p99 giảm từ khoảng 48 ms xuống 18 ms khi một log cảnh báo và bốn bộ đếm thôi chạy ở mọi request.
 
-**Ý chính:** đo trước, rồi sửa hộp rộng nhất thuộc code của bạn.
-
 - Dòng đầu danh sách flat không phải lúc nào cũng là nguyên nhân.
+
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi CPU đang bận mà bạn không biết code nào đốt nó.
+- Không dùng khi CPU rảnh: request chỉ đang chờ không để lại mẫu nào, hãy nhìn vào chỗ chờ.
 
 > **Điểm cần nhớ khi phỏng vấn:** A percentile says it is slow; a profile says where: fix the widest box, not your suspect.
 
+**Còn bỏ ngỏ →** profile chỉ thấy CPU, mà có request chậm không đốt CPU: chúng đang chờ.
+
 ## 5. Chờ kết nối cũng là độ trễ
 
-Không phải request chậm nào cũng đốt CPU. Nếu mọi kết nối đều bận, request kế tiếp xếp hàng, và profile CPU không thấy gì ở request chỉ đang chờ. Pool N kết nối phục vụ khoảng N chia cho thời gian query mỗi giây, không hơn.
+**Vì sao có nó.** Profile CPU không thấy gì ở request chỉ đang chờ, vậy mà nó vẫn chậm. Nếu mọi kết nối database đều bận, request kế tiếp xếp hàng. Pool N kết nối phục vụ khoảng N chia cho thời gian query mỗi giây, không hơn.
+
+**Nó giải quyết gì.** Chỉnh **pool** theo tốc độ request đến, và thêm **hạn chót** để lần chờ không tăng vô hạn.
+
+**Bên trong chạy thế nào.** Pool là một tập kết nối cố định, và request không có kết nối sẽ chờ một chỗ trống hoặc tới hạn chót.
 
 ```go
 	select {
@@ -507,13 +608,22 @@ Pool 4 và 8 như nhau; p99 120 ms là thời gian riêng của các case lớn.
 
 <BeG11Wait />
 
-**Ý chính:** chỉnh pool theo tốc độ request đến và thêm hạn chót.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi request chậm mà CPU rảnh và pool đã đầy.
+- Không dùng khi pool vẫn còn kết nối trống: pool lớn hơn khi đó không đổi gì, chỉ làm database nặng thêm.
 
 > **Điểm cần nhớ khi phỏng vấn:** Waiting for a connection is slow without CPU; size the pool and set a deadline.
 
+**Còn bỏ ngỏ →** ta đã gọi tên các nguyên nhân, và mỗi cách sửa vẫn cần một con số chứng minh nó có tác dụng.
+
 ## 6. Sửa N+1 và thêm cache, rồi đo
 
-Hai cách sửa trước đây cuối cùng cũng có số đo. Thứ nhất, danh sách 20 case mà mỗi case cần một chủ sở hữu. N+1 hỏi danh sách rồi từng chủ sở hữu: 21 query. Bản gộp hỏi tất cả một lần: 2.
+**Vì sao có nó.** Ta đã gọi tên các nguyên nhân, và một cách sửa không có con số chỉ là đoán. Hai cách sửa từ các bài trước cuối cùng được đo ở đây.
+
+**Nó giải quyết gì.** **Sửa rồi đo lại**: đổi một thứ, chạy lại đúng bài test, và so percentile cùng lượng công việc.
+
+**Bên trong chạy thế nào.** Hai cách sửa trước đây cuối cùng cũng có số đo. Thứ nhất, danh sách 20 case mà mỗi case cần một chủ sở hữu. N+1 hỏi danh sách rồi từng chủ sở hữu: 21 query. Bản gộp hỏi tất cả một lần: 2.
 
 ```go
 			name, err := s.db.Owner(ctx, cases[i].OwnerID)
@@ -543,16 +653,25 @@ cache:    {"queries":201,"cache_hits":3799,"cache_misses":201}   mean 0.9ms  p50
 
 <BeG11CacheFix />
 
-**Ý chính:** sửa nguyên nhân mà bằng chứng chỉ ra, rồi chạy lại đúng bài test đó và so sánh.
-
 - Cache che đường chậm chứ không xóa nó.
 - Mỗi instance giữ bản sao riêng.
 
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi bằng chứng đã chỉ ra một nguyên nhân; đổi một thứ mỗi lần để mức cải thiện chỉ có một lời giải thích.
+- Không dùng khi chưa có bằng chứng: hãy đo trước, vì cache đặt lên nguyên nhân chưa biết chỉ che đường chậm.
+
 > **Điểm cần nhớ khi phỏng vấn:** Fix the cause the evidence shows, re-run the same test, compare percentiles.
+
+**Còn bỏ ngỏ →** một phép so trước và sau trông đẹp vẫn có thể đến từ một phép đo tồi.
 
 ## 7. Chỉ tin con số sau khi đã kiểm tra
 
-Bước cuối là nghi ngờ chính phép đo. Bẫy thứ nhất: quá ít mẫu. p99 của 100 request là giá trị lớn thứ hai, nên lượt không có case lớn nào báo p99 khỏe mạnh.
+**Vì sao có nó.** Một phép so trước và sau trông đẹp vẫn có thể đến từ một phép đo tồi: quá ít mẫu, máy nhiễu, hoặc lấy trung bình percentile.
+
+**Nó giải quyết gì.** **Kiểm tra con số**: đủ mẫu, tải được ghi rõ, chạy lặp lại, gộp histogram.
+
+**Bên trong chạy thế nào.** Bước cuối là nghi ngờ chính phép đo. Bẫy thứ nhất: quá ít mẫu. p99 của 100 request là giá trị lớn thứ hai, nên lượt không có case lớn nào báo p99 khỏe mạnh.
 
 <TerminalOutput command="loadgen -mode open -rate 1000 -n 100 và -n 5000, seed 1 tới 5 (dòng thứ hai của mỗi lượt, chỉ p99)" label="Go 1.27.1 · Gin v1.12.0 · darwin/arm64 (Apple M2) · mười lượt chạy, ghép dòng" caption="Cùng một service: 100 request cho p99 từ 5,5 ms tới 128,3 ms; 5.000 request cho 120,3 ms hoặc 120,4 ms mọi lần.">
 ```text
@@ -565,7 +684,10 @@ n=5000: p99 120.3ms  120.4ms  120.3ms  120.3ms  120.3ms
 
 Thứ hai: bộ sinh tải và service chung một CPU, nên chạy hai lần rồi so. Thứ ba: không lấy trung bình p99 của hai instance được; số đếm bucket cộng được, nên gộp histogram.
 
-**Ý chính:** một con số chỉ đáng tin bằng số mẫu, tải và máy đo của nó.
+**Khi nào dùng, khi nào không.**
+
+- Dùng khi con số sẽ dẫn tới một quyết định hoặc được đưa cho người khác xem.
+- Không dùng khi chỉ nhìn nhanh lúc khám phá; con số thô đủ để biết đào ở đâu, nhưng đừng đem đi báo cáo.
 
 > **Điểm cần nhớ khi phỏng vấn:** A p99 needs thousands of samples and a stated load; merge histograms, never average p99s.
 

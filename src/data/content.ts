@@ -26,6 +26,7 @@ export const ui = {
   },
   allCategory: { en: 'All', vi: 'Tất cả' },
   minRead: { en: 'min read', vi: 'phút đọc' },
+  minRound: { en: 'min', vi: 'phút' },
   updated: { en: 'Updated', vi: 'Cập nhật' },
   references: { en: 'References', vi: 'Tài liệu tham khảo' },
   rssFeed: { en: 'RSS feed', vi: 'Nguồn cấp RSS' },

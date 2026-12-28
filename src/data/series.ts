@@ -10,6 +10,7 @@ import coverGo from '../assets/series/cover-go-stones.jpg';
 import coverStocks from '../assets/series/cover-stocks-nyse-floor.jpg';
 import coverBackend from '../assets/series/cover-backend-rack.jpg';
 import coverAi from '../assets/series/cover-ai-robonaut.jpg';
+import coverDb from '../assets/series/cover-db-card-catalog.jpg';
 import coverArch from '../assets/series/cover-arch-empire-state-workman.jpg';
 
 export interface L10n { en: string; vi: string }
@@ -2326,6 +2327,787 @@ const net: Series = {
   ],
 };
 
+const DS = {
+  arrays: 'dsa-arrays-sets-binary-search',
+  bigO: 'dsa-big-o',
+  sorts: 'dsa-simple-sorts',
+  hash: 'dsa-hash-tables',
+  stacks: 'dsa-stacks-queues',
+  recursion: 'dsa-recursion',
+  dp: 'dsa-dynamic-programming',
+  quick: 'dsa-quicksort-quickselect',
+  linked: 'dsa-linked-lists',
+  bst: 'dsa-binary-search-trees',
+  heaps: 'dsa-heaps',
+  tries: 'dsa-tries',
+  graphs: 'dsa-graphs',
+  space: 'dsa-space-and-optimization',
+  ivArrays: 'dsa-interview-arrays-hashing',
+  ivStrings: 'dsa-interview-strings',
+  ivHeaps: 'dsa-interview-sorting-heaps',
+  ivGraphs: 'dsa-interview-trees-graphs',
+  ivDp: 'dsa-interview-dynamic-programming',
+  ivMock: 'dsa-mock-interview',
+};
+
+const dsa: Series = {
+  id: 'dsa',
+  title: {
+    en: 'Data structures and algorithms, the common-sense way',
+    vi: 'Cấu trúc dữ liệu và giải thuật, hiểu bằng lẽ thường',
+  },
+  kicker: { en: 'A 20-part series', vi: 'Series 20 bài' },
+  tagline: {
+    en: 'A short reference to learn the system by heart: count the steps, then pick the structure that saves them.',
+    vi: 'Bản tham khảo ngắn để thuộc cả hệ thống: đếm số bước, rồi chọn cấu trúc giúp bớt bước.',
+  },
+  pitch: [
+    {
+      en: 'Every structure here exists because a simpler one costs too many steps for some job. Each post asks four questions per idea: why it exists, what it solves, how it works, and when to use it or not.',
+      vi: 'Mỗi cấu trúc ở đây ra đời vì một cấu trúc đơn giản hơn tốn quá nhiều bước cho một việc nào đó. Mỗi bài hỏi bốn câu cho từng ý: vì sao có nó, nó giải quyết gì, bên trong chạy thế nào, khi nào dùng và khi nào không.',
+    },
+    {
+      en: 'Posts stand on the ones before them: no idea is used before it is taught. Code is short Python you can run, and step counts come from real runs.',
+      vi: 'Bài sau đứng trên bài trước: không dùng ý nào trước khi dạy. Code là Python ngắn chạy được, số bước lấy từ lần chạy thật.',
+    },
+  ],
+  credit: {
+    en: 'Built on "A Common-Sense Guide to Data Structures and Algorithms" (2nd ed.) by Jay Wengrow. Read the book to go deeper.',
+    vi: 'Dựa trên sách "A Common-Sense Guide to Data Structures and Algorithms" (bản 2) của Jay Wengrow. Muốn đi sâu thì đọc sách.',
+  },
+  cover: {
+    title: { lead: 'Data ', accent: 'Structures', rest: ' & Algorithms' },
+    tagline: 'Count the steps, pick the structure',
+    hue: 150,
+    image: coverData,
+    alt: 'An IDE hard drive with its cover removed, showing the silver platter, the actuator arm and the read/write head.',
+    position: '55% 50%',
+    credit: {
+      title: 'Open hard-drive',
+      author: 'Zzubnik',
+      url: 'https://commons.wikimedia.org/wiki/File:Open_hard-drive.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'State the Big O of reading, searching, inserting and deleting in every structure, and say why.',
+      vi: 'Nói được Big O của đọc, tìm, chèn, xóa trên từng cấu trúc, kèm lý do.',
+    },
+    {
+      en: 'Pick between arrays, hash tables, linked lists, trees, heaps, tries and graphs from the operations a job needs.',
+      vi: 'Chọn giữa mảng, hash table, linked list, cây, heap, trie và đồ thị dựa trên thao tác mà việc cần.',
+    },
+    {
+      en: 'Write and trace recursion, memoization, quicksort, BFS, DFS and Dijkstra in Python.',
+      vi: 'Viết và lần theo đệ quy, memoization, quicksort, BFS, DFS và Dijkstra bằng Python.',
+    },
+  ],
+  acts: [
+    {
+      id: 'measure',
+      label: { en: '1. Counting steps', vi: '1. Đếm số bước' },
+      blurb: {
+        en: 'Arrays, sets, binary search, Big O and the first sorts.',
+        vi: 'Mảng, set, tìm nhị phân, Big O và các thuật toán sắp xếp đầu tiên.',
+      },
+    },
+    {
+      id: 'tools',
+      label: { en: '2. Fast lookups & recursion', vi: '2. Tra nhanh & đệ quy' },
+      blurb: {
+        en: 'Hash tables, stacks and queues, recursion, dynamic programming and quicksort.',
+        vi: 'Hash table, stack và queue, đệ quy, quy hoạch động và quicksort.',
+      },
+    },
+    {
+      id: 'nodes',
+      label: { en: '3. Node-based structures', vi: '3. Cấu trúc dựa trên node' },
+      blurb: {
+        en: 'Linked lists, binary search trees, heaps, tries and graphs.',
+        vi: 'Linked list, cây nhị phân tìm kiếm, heap, trie và đồ thị.',
+      },
+    },
+    {
+      id: 'wrap',
+      label: { en: '4. Space & optimizing', vi: '4. Bộ nhớ & tối ưu' },
+      blurb: {
+        en: 'Space complexity, trade-offs and a cheat sheet for the whole series.',
+        vi: 'Độ phức tạp bộ nhớ, các đánh đổi và bảng tra cho cả series.',
+      },
+    },
+    {
+      id: 'interview',
+      label: { en: '5. Interview practice', vi: '5. Luyện phỏng vấn' },
+      blurb: {
+        en: 'An interviewer asks, you answer, and the next question depends on what you said.',
+        vi: 'Người phỏng vấn hỏi, bạn trả lời, câu tiếp theo tùy vào câu trả lời của bạn.',
+      },
+    },
+  ],
+  parts: [
+    {
+      slug: DS.arrays,
+      topic: { en: 'Arrays, sets & binary search', vi: 'Mảng, set & tìm nhị phân' },
+      hook: {
+        en: 'Measure speed in steps, not seconds; see why ordered arrays make binary search possible.',
+        vi: 'Đo tốc độ bằng số bước, không bằng giây; thấy vì sao mảng có thứ tự cho phép tìm nhị phân.',
+      },
+      act: 'measure',
+      builds: [],
+    },
+    {
+      slug: DS.bigO,
+      topic: { en: 'Big O', vi: 'Big O' },
+      hook: {
+        en: 'Describe how steps grow with N, drop constants, and read the worst case.',
+        vi: 'Mô tả số bước tăng theo N ra sao, bỏ hằng số, đọc trường hợp xấu nhất.',
+      },
+      act: 'measure',
+      builds: [DS.arrays],
+    },
+    {
+      slug: DS.sorts,
+      topic: { en: 'Simple sorts', vi: 'Sắp xếp đơn giản' },
+      hook: {
+        en: 'Bubble, selection and insertion sort: same O(N²), different real costs.',
+        vi: 'Bubble, selection và insertion sort: cùng O(N²) nhưng chi phí thật khác nhau.',
+      },
+      act: 'measure',
+      builds: [DS.bigO],
+    },
+    {
+      slug: DS.hash,
+      topic: { en: 'Hash tables', vi: 'Hash table' },
+      hook: {
+        en: 'Turn a key into a slot for O(1) lookups, and what collisions cost.',
+        vi: 'Biến khóa thành vị trí để tra O(1), và va chạm tốn gì.',
+      },
+      act: 'tools',
+      builds: [DS.bigO],
+    },
+    {
+      slug: DS.stacks,
+      topic: { en: 'Stacks & queues', vi: 'Stack & queue' },
+      hook: {
+        en: 'Constrained structures that make order-sensitive jobs simple.',
+        vi: 'Cấu trúc có giới hạn giúp việc phụ thuộc thứ tự trở nên đơn giản.',
+      },
+      act: 'tools',
+      builds: [DS.arrays],
+    },
+    {
+      slug: DS.recursion,
+      topic: { en: 'Recursion', vi: 'Đệ quy' },
+      hook: {
+        en: 'Base case, call stack, and thinking top-down instead of step by step.',
+        vi: 'Trường hợp cơ sở, call stack, và nghĩ từ trên xuống thay vì từng bước.',
+      },
+      act: 'tools',
+      builds: [DS.stacks],
+    },
+    {
+      slug: DS.dp,
+      topic: { en: 'Dynamic programming', vi: 'Quy hoạch động' },
+      hook: {
+        en: 'Stop repeating recursive calls with memoization or a bottom-up loop.',
+        vi: 'Ngừng gọi đệ quy lặp lại bằng memoization hoặc vòng lặp từ dưới lên.',
+      },
+      act: 'tools',
+      builds: [DS.recursion],
+    },
+    {
+      slug: DS.quick,
+      topic: { en: 'Quicksort & quickselect', vi: 'Quicksort & quickselect' },
+      hook: {
+        en: 'Partition around a pivot to sort in O(N log N) on average.',
+        vi: 'Phân hoạch quanh pivot để sắp xếp O(N log N) trung bình.',
+      },
+      act: 'tools',
+      builds: [DS.recursion, DS.sorts],
+    },
+    {
+      slug: DS.linked,
+      topic: { en: 'Linked lists', vi: 'Linked list' },
+      hook: {
+        en: 'Nodes scattered in memory: cheap inserts at the front, slow reads.',
+        vi: 'Node nằm rải rác trong bộ nhớ: chèn đầu rẻ, đọc chậm.',
+      },
+      act: 'nodes',
+      builds: [DS.stacks],
+    },
+    {
+      slug: DS.bst,
+      topic: { en: 'Binary search trees', vi: 'Cây nhị phân tìm kiếm' },
+      hook: {
+        en: 'Keep data ordered with O(log N) search, insert and delete.',
+        vi: 'Giữ dữ liệu có thứ tự mà vẫn tìm, chèn, xóa O(log N).',
+      },
+      act: 'nodes',
+      builds: [DS.linked, DS.recursion],
+    },
+    {
+      slug: DS.heaps,
+      topic: { en: 'Heaps & priority queues', vi: 'Heap & hàng đợi ưu tiên' },
+      hook: {
+        en: 'Always reach the top item fast, stored as an array.',
+        vi: 'Luôn lấy nhanh phần tử ưu tiên nhất, lưu bằng mảng.',
+      },
+      act: 'nodes',
+      builds: [DS.bst],
+    },
+    {
+      slug: DS.tries,
+      topic: { en: 'Tries', vi: 'Trie' },
+      hook: {
+        en: 'Store words letter by letter for fast prefix search and autocomplete.',
+        vi: 'Lưu từ theo từng chữ cái để tìm theo tiền tố và gợi ý tự động.',
+      },
+      act: 'nodes',
+      builds: [DS.hash, DS.recursion],
+    },
+    {
+      slug: DS.graphs,
+      topic: { en: 'Graphs', vi: 'Đồ thị' },
+      hook: {
+        en: 'Vertices and edges; BFS, DFS and Dijkstra for shortest paths.',
+        vi: 'Đỉnh và cạnh; BFS, DFS và Dijkstra cho đường đi ngắn nhất.',
+      },
+      act: 'nodes',
+      builds: [DS.stacks, DS.recursion, DS.hash],
+    },
+    {
+      slug: DS.space,
+      topic: { en: 'Space & optimizing', vi: 'Bộ nhớ & tối ưu' },
+      hook: {
+        en: 'Count memory like steps, trade space for time, and the series cheat sheet.',
+        vi: 'Đếm bộ nhớ như đếm bước, đổi bộ nhớ lấy thời gian, và bảng tra cả series.',
+      },
+      act: 'wrap',
+      builds: [DS.graphs, DS.dp],
+    },
+    {
+      slug: DS.ivArrays,
+      topic: { en: 'Round 1: arrays & hashing', vi: 'Buổi 1: mảng & hash table' },
+      hook: {
+        en: 'About 30 minutes: warm-up theory, one coding problem, then questions about the tools you just used.',
+        vi: 'Khoảng 30 phút: khởi động bằng lý thuyết, một đề code, rồi hỏi sâu vào chính những thứ bạn vừa dùng.',
+      },
+      act: 'interview',
+      builds: [DS.arrays, DS.hash, DS.space],
+    },
+    {
+      slug: DS.ivStrings,
+      topic: { en: 'Round 2: strings', vi: 'Buổi 2: chuỗi' },
+      hook: {
+        en: 'The longest stretch without a repeat, solved with one moving window.',
+        vi: 'Đoạn dài nhất không lặp ký tự, giải bằng một cửa sổ trượt.',
+      },
+      act: 'interview',
+      builds: [DS.hash, DS.bigO, DS.ivArrays],
+    },
+    {
+      slug: DS.ivHeaps,
+      topic: { en: 'Round 3: sorting & heaps', vi: 'Buổi 3: sắp xếp & heap' },
+      hook: {
+        en: 'The 100 highest of ten million scores, and why a small heap is enough.',
+        vi: '100 điểm cao nhất trong mười triệu, và vì sao chỉ cần một heap nhỏ.',
+      },
+      act: 'interview',
+      builds: [DS.quick, DS.heaps, DS.ivStrings],
+    },
+    {
+      slug: DS.ivGraphs,
+      topic: { en: 'Round 4: trees & graphs', vi: 'Buổi 4: cây & đồ thị' },
+      hook: {
+        en: 'Count the islands on a map, then choose between BFS, DFS and Dijkstra.',
+        vi: 'Đếm số đảo trên bản đồ, rồi chọn giữa BFS, DFS và Dijkstra.',
+      },
+      act: 'interview',
+      builds: [DS.recursion, DS.graphs, DS.ivHeaps],
+    },
+    {
+      slug: DS.ivDp,
+      topic: { en: 'Round 5: dynamic programming', vi: 'Buổi 5: quy hoạch động' },
+      hook: {
+        en: 'Pay an amount with the fewest notes, after the obvious idea fails.',
+        vi: 'Trả tiền bằng ít tờ nhất, sau khi ý tưởng hiển nhiên bị sai.',
+      },
+      act: 'interview',
+      builds: [DS.dp, DS.ivGraphs],
+    },
+    {
+      slug: DS.ivMock,
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn trọn buổi' },
+      hook: {
+        en: 'The whole series against the clock: quick questions, one problem, design choices.',
+        vi: 'Cả series có tính giờ: hỏi nhanh, một đề code, chọn cấu trúc dữ liệu.',
+      },
+      act: 'interview',
+      builds: [DS.arrays, DS.heaps, DS.space, DS.ivDp],
+    },
+  ],
+  paths: [
+    {
+      id: 'full',
+      label: { en: 'Read it all', vi: 'Đọc hết series' },
+      order: Object.values(DS),
+    },
+  ],
+};
+
+const DB = {
+  model: 'db-relational-model',
+  sql: 'db-sql-basics',
+  joins: 'db-joins-aggregates',
+  constraints: 'db-constraints-views',
+  code: 'db-sql-from-code',
+  er: 'db-er-design',
+  normal: 'db-normalization',
+  storage: 'db-storage-pages',
+  indexes: 'db-indexes',
+  processing: 'db-query-processing',
+  optimization: 'db-query-optimization',
+  tx: 'db-transactions',
+  concurrency: 'db-concurrency',
+  recovery: 'db-recovery',
+  duplicateSignups: 'db-interview-duplicate-signups',
+  schemaDesign: 'db-interview-schema-design',
+  incidents: 'db-interview-incidents',
+  reviewSql: 'db-interview-review-sql-design',
+  reviewEngine: 'db-interview-review-engine',
+  mock: 'db-mock-interview',
+};
+
+const db: Series = {
+  id: 'db',
+  title: {
+    en: 'Relational databases, from the query down to the disk',
+    vi: 'Cơ sở dữ liệu quan hệ, từ câu truy vấn xuống tận đĩa',
+  },
+  kicker: { en: 'A 20-part series', vi: 'Series 20 bài' },
+  tagline: {
+    en: 'Use a database well, then open it up: what happens to a query, a write and a crash on a single machine.',
+    vi: 'Dùng database cho tốt, rồi mở nó ra: chuyện gì xảy ra với một câu truy vấn, một lần ghi và một lần sập máy, trên một máy duy nhất.',
+  },
+  pitch: [
+    {
+      en: 'The first half is the part you use every day: the relational model, SQL, schema design and normalization. The second half is the engine under it: pages on disk, indexes, query plans, transactions, locks and the log.',
+      vi: 'Nửa đầu là phần bạn dùng mỗi ngày: mô hình quan hệ, SQL, thiết kế schema và chuẩn hóa. Nửa sau là động cơ bên dưới: trang trên đĩa, index, kế hoạch truy vấn, transaction, khóa và log.',
+    },
+    {
+      en: 'Posts stand on the ones before them: no idea is used before it is taught. Examples run on PostgreSQL, and every behaviour shown comes from a real run.',
+      vi: 'Bài sau đứng trên bài trước: không dùng ý nào trước khi dạy. Ví dụ chạy trên PostgreSQL, và mọi hành vi được nêu đều lấy từ lần chạy thật.',
+    },
+  ],
+  credit: {
+    en: 'Built on "Database System Concepts" (7th ed.) by Abraham Silberschatz, Henry F. Korth and S. Sudarshan. Read the book to go deeper.',
+    vi: 'Dựa trên sách "Database System Concepts" (bản 7) của Abraham Silberschatz, Henry F. Korth và S. Sudarshan. Muốn đi sâu thì đọc sách.',
+  },
+  cover: {
+    title: { lead: 'Relational ', accent: 'Databases' },
+    tagline: 'From the query down to the disk',
+    hue: 330,
+    image: coverDb,
+    alt: 'A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right.',
+    position: '50% 50%',
+    credit: {
+      title: 'Copyright Card Catalog Drawer',
+      author: 'Michael Holley (Swtpc6800)',
+      url: 'https://commons.wikimedia.org/wiki/File:Copyright_Card_Catalog_Drawer.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Grasp the core of both halves of a relational database: how you use it, and how it works inside.',
+      vi: 'Nắm phần cốt lõi của cả hai nửa một database quan hệ: cách dùng nó và cách nó chạy bên trong.',
+    },
+    {
+      en: 'Understand it well enough to apply it at work: write and design with it, and know which component handles a given concern.',
+      vi: 'Hiểu đủ để áp dụng khi đi làm: viết và thiết kế với nó, và biết mối quan tâm nào do thành phần nào xử lý.',
+    },
+    {
+      en: 'Answer middle-level database interview questions with reasons, not definitions.',
+      vi: 'Trả lời được câu hỏi phỏng vấn database mức middle bằng lý do, không chỉ định nghĩa.',
+    },
+  ],
+  acts: [
+    {
+      id: 'using',
+      label: { en: 'Using a database', vi: 'Dùng database' },
+      blurb: {
+        en: 'The relational model, SQL, joins, constraints, using it from code, schema design and normalization.',
+        vi: 'Mô hình quan hệ, SQL, join, ràng buộc, dùng từ code, thiết kế schema và chuẩn hóa.',
+      },
+    },
+    {
+      id: 'engine',
+      label: { en: 'Inside the engine', vi: 'Bên trong động cơ' },
+      blurb: {
+        en: 'Storage pages, indexes, query processing and optimization, transactions, concurrency and recovery.',
+        vi: 'Trang lưu trữ, index, xử lý và tối ưu truy vấn, transaction, đồng thời và khôi phục.',
+      },
+    },
+    {
+      id: 'interview',
+      label: { en: 'Interview practice', vi: 'Luyện phỏng vấn' },
+      blurb: {
+        en: 'Write SQL, design tables and debug incidents under interview conditions, then review the whole series and sit a mock round.',
+        vi: 'Viết SQL, thiết kế bảng và xử lý sự cố như trong buổi phỏng vấn, rồi ôn lại cả series và thử sức với một vòng hoàn chỉnh.',
+      },
+    },
+  ],
+  parts: [
+    {
+      slug: DB.model,
+      topic: { en: 'The relational model', vi: 'Mô hình quan hệ' },
+      hook: {
+        en: 'Tables, keys and relations: why data is split into tables, and the map of the engine used through the series.',
+        vi: 'Bảng, khóa và quan hệ: vì sao dữ liệu được tách thành bảng, và sơ đồ động cơ dùng xuyên suốt series.',
+      },
+      act: 'using',
+      builds: [],
+    },
+    {
+      slug: DB.sql,
+      topic: { en: 'SQL basics', vi: 'SQL cơ bản' },
+      hook: {
+        en: 'Ask for what you want, not how to get it: select, filter, sort, insert, update and delete.',
+        vi: 'Nói bạn muốn gì, không nói cách lấy: select, lọc, sắp xếp, insert, update và delete.',
+      },
+      act: 'using',
+      builds: [DB.model],
+    },
+    {
+      slug: DB.joins,
+      topic: { en: 'Joins & aggregates', vi: 'Join & tổng hợp' },
+      hook: {
+        en: 'Put split tables back together, group rows, and read the result of nulls and outer joins correctly.',
+        vi: 'Ghép các bảng đã tách lại, gom nhóm hàng, và đọc đúng kết quả của null và outer join.',
+      },
+      act: 'using',
+      builds: [DB.sql],
+    },
+    {
+      slug: DB.constraints,
+      topic: { en: 'Constraints & views', vi: 'Ràng buộc & view' },
+      hook: {
+        en: 'Let the database refuse bad data, and hide a query behind a name with views.',
+        vi: 'Để database từ chối dữ liệu sai, và giấu một câu truy vấn sau một cái tên bằng view.',
+      },
+      act: 'using',
+      builds: [DB.joins],
+    },
+    {
+      slug: DB.code,
+      topic: { en: 'SQL from code', vi: 'SQL từ code' },
+      hook: {
+        en: 'Connections, parameters and injection, prepared statements and triggers: how an application talks to a database.',
+        vi: 'Kết nối, tham số và injection, prepared statement và trigger: cách ứng dụng nói chuyện với database.',
+      },
+      act: 'using',
+      builds: [DB.constraints],
+    },
+    {
+      slug: DB.er,
+      topic: { en: 'ER design', vi: 'Thiết kế ER' },
+      hook: {
+        en: 'Turn a real-world description into entities and relationships, then into tables.',
+        vi: 'Biến một mô tả đời thực thành thực thể và quan hệ, rồi thành bảng.',
+      },
+      act: 'using',
+      builds: [DB.constraints],
+    },
+    {
+      slug: DB.normal,
+      topic: { en: 'Normalization', vi: 'Chuẩn hóa' },
+      hook: {
+        en: 'Spot the anomalies a bad schema causes and fix them with functional dependencies and normal forms.',
+        vi: 'Nhận ra các bất thường do schema xấu gây ra và sửa bằng phụ thuộc hàm và các dạng chuẩn.',
+      },
+      act: 'using',
+      builds: [DB.er],
+    },
+    {
+      slug: DB.storage,
+      topic: { en: 'Storage & pages', vi: 'Lưu trữ & trang' },
+      hook: {
+        en: 'How rows become pages on disk, and why the buffer pool decides most of the speed.',
+        vi: 'Hàng trở thành trang trên đĩa thế nào, và vì sao buffer pool quyết định phần lớn tốc độ.',
+      },
+      act: 'engine',
+      builds: [DB.model],
+    },
+    {
+      slug: DB.indexes,
+      topic: { en: 'Indexes', vi: 'Index' },
+      hook: {
+        en: 'B+-trees and hash indexes: what an index saves, what it costs on writes, and when it is ignored.',
+        vi: 'B+-tree và hash index: index tiết kiệm gì, tốn gì khi ghi, và khi nào bị bỏ qua.',
+      },
+      act: 'engine',
+      builds: [DB.storage],
+    },
+    {
+      slug: DB.processing,
+      topic: { en: 'Query processing', vi: 'Xử lý truy vấn' },
+      hook: {
+        en: 'How a query becomes operators: scans, join algorithms, sorting and how to read a plan.',
+        vi: 'Truy vấn biến thành các toán tử thế nào: quét, thuật toán join, sắp xếp và cách đọc một plan.',
+      },
+      act: 'engine',
+      builds: [DB.indexes],
+    },
+    {
+      slug: DB.optimization,
+      topic: { en: 'Query optimization', vi: 'Tối ưu truy vấn' },
+      hook: {
+        en: 'How the planner picks a plan from statistics, and what to do when it picks badly.',
+        vi: 'Planner chọn plan từ thống kê thế nào, và làm gì khi nó chọn sai.',
+      },
+      act: 'engine',
+      builds: [DB.processing],
+    },
+    {
+      slug: DB.tx,
+      topic: { en: 'Transactions', vi: 'Transaction' },
+      hook: {
+        en: 'Group steps into all-or-nothing units: ACID, and what each letter protects against.',
+        vi: 'Gom các bước thành đơn vị được ăn cả ngã về không: ACID, và mỗi chữ cái chống lại điều gì.',
+      },
+      act: 'engine',
+      builds: [DB.code],
+    },
+    {
+      slug: DB.concurrency,
+      topic: { en: 'Concurrency', vi: 'Đồng thời' },
+      hook: {
+        en: 'Many transactions at once: locks, MVCC, isolation levels and deadlocks.',
+        vi: 'Nhiều transaction cùng lúc: khóa, MVCC, mức cô lập và deadlock.',
+      },
+      act: 'engine',
+      builds: [DB.tx],
+    },
+    {
+      slug: DB.recovery,
+      topic: { en: 'Recovery', vi: 'Khôi phục' },
+      hook: {
+        en: 'Survive a crash: the write-ahead log, checkpoints and redo/undo.',
+        vi: 'Sống sót qua sập máy: write-ahead log, checkpoint và redo/undo.',
+      },
+      act: 'engine',
+      builds: [DB.concurrency, DB.storage],
+    },
+    {
+      slug: DB.duplicateSignups,
+      topic: { en: 'Duplicate signups', vi: 'Đăng ký trùng' },
+      hook: {
+        en: 'One table, and some people are in it more than once.',
+        vi: 'Một bảng đăng ký, và có người nằm trong đó nhiều lần.',
+      },
+      act: 'interview',
+      builds: [DB.joins, DB.indexes, DB.concurrency, DB.recovery],
+    },
+    {
+      slug: DB.schemaDesign,
+      topic: { en: 'Schema design', vi: 'Thiết kế schema' },
+      hook: {
+        en: 'A cinema booking app, from a one-line brief.',
+        vi: 'Ứng dụng đặt vé xem phim, từ một câu đề bài.',
+      },
+      act: 'interview',
+      builds: [DB.er, DB.normal, DB.indexes],
+    },
+    {
+      slug: DB.incidents,
+      topic: { en: 'Incidents', vi: 'Xử lý sự cố' },
+      hook: {
+        en: 'The order history page was fast last week. Nobody deployed anything.',
+        vi: 'Trang lịch sử đơn hàng tuần trước còn nhanh, mà không ai deploy gì cả.',
+      },
+      act: 'interview',
+      builds: [DB.optimization, DB.concurrency, DB.recovery],
+    },
+    {
+      slug: DB.reviewSql,
+      topic: { en: 'Review: SQL & design', vi: 'Tổng hợp: SQL & thiết kế' },
+      hook: {
+        en: 'Review of posts 1 to 7: a revenue report shows twice the real total.',
+        vi: 'Ôn bài 1 đến 7: báo cáo doanh thu ra gấp đôi số thật.',
+      },
+      act: 'interview',
+      builds: [DB.normal, DB.code],
+    },
+    {
+      slug: DB.reviewEngine,
+      topic: { en: 'Review: the engine', vi: 'Tổng hợp: bên trong database' },
+      hook: {
+        en: 'Review of posts 8 to 14: money moves between two accounts, and sometimes a balance is wrong.',
+        vi: 'Ôn bài 8 đến 14: chuyển tiền giữa hai tài khoản, thỉnh thoảng số dư bị sai.',
+      },
+      act: 'interview',
+      builds: [DB.recovery, DB.optimization],
+    },
+    {
+      slug: DB.mock,
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
+      hook: {
+        en: 'A flash sale: 100 units, thousands of buyers.',
+        vi: 'Flash sale: 100 món hàng, hàng nghìn người cùng bấm mua.',
+      },
+      act: 'interview',
+      builds: [DB.reviewSql, DB.reviewEngine],
+    },
+  ],
+  paths: [
+    {
+      id: 'full',
+      label: { en: 'Read it all', vi: 'Đọc hết series' },
+      order: Object.values(DB),
+    },
+  ],
+};
+
+const systemDesign: Series = {
+  id: 'system-design',
+  title: {
+    en: 'System design interviews, one round at a time',
+    vi: 'Phỏng vấn thiết kế hệ thống, từng buổi một',
+  },
+  kicker: { en: 'A 6-part series', vi: 'Series 6 buổi' },
+  tagline: {
+    en: 'You get an open question and lead the conversation: scope, numbers, a drawing, and what breaks.',
+    vi: 'Bạn nhận một đề mở và tự dẫn dắt: phạm vi, con số, bản vẽ, và những gì sẽ hỏng.',
+  },
+  pitch: [
+    {
+      en: 'Each round is one design problem. An interviewer asks, you answer aloud and draw on paper, then you compare with a sample answer and choose how close you were. The next question depends on that choice.',
+      vi: 'Mỗi buổi là một đề thiết kế. Người phỏng vấn hỏi, bạn trả lời thành tiếng và vẽ ra giấy, rồi so với câu trả lời mẫu và tự chọn mức gần nhất. Câu tiếp theo tùy vào lựa chọn đó.',
+    },
+    {
+      en: 'Every question also comes with a tip on how to answer it. The background is in the data systems, database, backend and networking series, and each round links back to the part you may want to read again.',
+      vi: 'Câu nào cũng kèm mẹo cách trả lời. Kiến thức nền nằm ở các series về hệ thống dữ liệu, database, backend và mạng; mỗi buổi đều dẫn về đúng phần bạn nên đọc lại.',
+    },
+  ],
+  credit: {
+    en: 'The background reading leans on "Designing Data-Intensive Applications" (2nd ed.) by Martin Kleppmann and Chris Riccomini.',
+    vi: 'Phần kiến thức nền dựa nhiều vào sách "Designing Data-Intensive Applications" (bản 2) của Martin Kleppmann và Chris Riccomini.',
+  },
+  cover: {
+    title: { lead: 'System ', accent: 'Design', rest: ' Interviews' },
+    tagline: 'Lead the conversation, defend the drawing',
+    hue: 40,
+    image: coverArch,
+    alt: 'A construction worker bolting a beam high on the steel frame of the Empire State Building, with Manhattan far below, photographed by Lewis Hine in 1930.',
+    position: '50% 50%',
+    credit: {
+      title: 'Photograph of a Workman on the Framework of the Empire State Building (NARA 518290)',
+      author: 'Lewis Hine',
+      url: 'https://commons.wikimedia.org/wiki/File:Photograph_of_a_Workman_on_the_Framework_of_the_Empire_State_Building_-_NARA_-_518290.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Lead a 45-minute design interview: agree on the scope, estimate, draw, go deep, and finish on time.',
+      vi: 'Dẫn dắt một buổi thiết kế 45 phút: chốt phạm vi, ước lượng, vẽ, đi sâu, và kết thúc đúng giờ.',
+    },
+    {
+      en: 'Compare two or three options for the hard part and say what your choice costs.',
+      vi: 'So hai, ba phương án cho phần khó và nói được lựa chọn của mình phải trả giá gì.',
+    },
+    {
+      en: 'Say what breaks first when a server, a cache or a database fails, and limit the damage.',
+      vi: 'Nói được cái gì hỏng trước khi server, cache hay database gặp sự cố, và chặn bớt thiệt hại.',
+    },
+  ],
+  acts: [
+    {
+      id: 'rounds',
+      label: { en: 'Practice rounds', vi: 'Các buổi luyện tập' },
+      blurb: { en: 'One system per round, always against the clock.', vi: 'Mỗi buổi một hệ thống, luôn có tính giờ.' },
+    },
+    {
+      id: 'mock',
+      label: { en: 'The real thing', vi: 'Như thi thật' },
+      blurb: { en: 'A problem you have not seen, with no hints.', vi: 'Một đề chưa biết trước, không gợi ý.' },
+    },
+  ],
+  parts: [
+    {
+      slug: 'sd-interview-url-shortener',
+      topic: { en: 'Round 1: a link shortener', vi: 'Buổi 1: rút gọn link' },
+      hook: {
+        en: 'Six billion links, 20,000 opens a second, and a cache that goes down at the worst time.',
+        vi: 'Sáu tỷ link, 20.000 lượt mở mỗi giây, và một cache sập đúng lúc không nên sập.',
+      },
+      act: 'rounds',
+      builds: [],
+    },
+    {
+      slug: 'sd-interview-rate-limiter',
+      topic: { en: 'Round 2: a rate limiter', vi: 'Buổi 2: giới hạn request' },
+      hook: {
+        en: 'One noisy customer, 20 servers, and a counter they all have to share.',
+        vi: 'Một khách gửi quá nhiều, 20 server, và một con số mà tất cả phải dùng chung.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-url-shortener'],
+    },
+    {
+      slug: 'sd-interview-notifications',
+      topic: { en: 'Round 3: notifications', vi: 'Buổi 3: gửi thông báo' },
+      hook: {
+        en: 'One click, 10 million phones, while someone waits for a login code.',
+        vi: 'Một cú bấm, 10 triệu điện thoại, và có người đang chờ mã đăng nhập.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-rate-limiter'],
+    },
+    {
+      slug: 'sd-interview-payments',
+      topic: { en: 'Round 4: payments', vi: 'Buổi 4: thanh toán' },
+      hook: {
+        en: 'The provider goes silent. Was the card charged or not?',
+        vi: 'Nhà cung cấp im lặng. Thẻ đã bị trừ tiền hay chưa?',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-notifications'],
+    },
+    {
+      slug: 'sd-interview-live-prices',
+      topic: { en: 'Round 5: live prices', vi: 'Buổi 5: bảng giá trực tiếp' },
+      hook: {
+        en: '10,000 price changes a second for 100,000 screens, and never an old price.',
+        vi: '10.000 lần đổi giá mỗi giây cho 100.000 màn hình, và không bao giờ hiện giá cũ.',
+      },
+      act: 'rounds',
+      builds: ['sd-interview-notifications'],
+    },
+    {
+      slug: 'sd-mock-interview',
+      topic: { en: 'Mock interview', vi: 'Phỏng vấn thử' },
+      hook: {
+        en: 'A problem you only see when you start, and no hints.',
+        vi: 'Đề chỉ biết khi bắt đầu, và không có gợi ý.',
+      },
+      act: 'mock',
+      builds: ['sd-interview-payments', 'sd-interview-live-prices'],
+    },
+  ],
+  paths: [
+    { id: 'full', label: { en: 'All rounds', vi: 'Tất cả các buổi' }, order: [
+      'sd-interview-url-shortener',
+      'sd-interview-rate-limiter',
+      'sd-interview-notifications',
+      'sd-interview-payments',
+      'sd-interview-live-prices',
+      'sd-mock-interview',
+    ] },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
@@ -2335,6 +3117,9 @@ export const SERIES: Record<string, Series> = {
   [stocksBasics.id]: stocksBasics,
   [softwareArchitecture.id]: softwareArchitecture,
   [net.id]: net,
+  [dsa.id]: dsa,
+  [db.id]: db,
+  [systemDesign.id]: systemDesign,
 };
 export const SERIES_IDS = Object.keys(SERIES);
 

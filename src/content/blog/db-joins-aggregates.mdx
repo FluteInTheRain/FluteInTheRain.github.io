@@ -1,0 +1,1230 @@
+---
+title: "Joins and aggregates: putting tables back together and boiling them down"
+title_vi: "Join và aggregate: ghép các bảng và gộp nhiều dòng thành một con số"
+description: "How inner and left joins match rows by key, how GROUP BY, HAVING and aggregates treat NULL, why a join inflates a total, and how window functions and subqueries answer the rest."
+description_vi: "Inner join và left join ghép dòng theo khóa ra sao, GROUP BY, HAVING và aggregate xử lý NULL thế nào, vì sao join có thể làm tổng bị đội lên, và khi nào dùng window function hay subquery."
+date: 2026-12-21
+category: "database"
+tags: ["database", "sql", "joins", "aggregates", "window-functions", "postgresql", "interview"]
+cover: "../../assets/series/cover-db-card-catalog.jpg"
+cover_alt: "A beige metal library card-catalogue drawer packed with index cards, sitting on a wooden table with its handle at the front right."
+sources:
+  - { title: "Database System Concepts, 7th ed.", author: "Abraham Silberschatz, Henry F. Korth, S. Sudarshan (McGraw Hill, 2019)", url: "https://www.db-book.com/" }
+  - { title: "Cloudflare outage on November 18, 2025", author: "Cloudflare", url: "https://blog.cloudflare.com/18-november-2025-outage/" }
+  - { title: "PostgreSQL 17 documentation: Table expressions (joins, GROUP BY and HAVING)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/queries-table-expressions.html" }
+  - { title: "PostgreSQL 17 documentation: Window functions (tutorial)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/tutorial-window.html" }
+  - { title: "PostgreSQL 17 documentation: Aggregate functions", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/functions-aggregate.html" }
+  - { title: "PostgreSQL 17 documentation: Subquery expressions (EXISTS, IN)", author: "PostgreSQL Global Development Group", url: "https://www.postgresql.org/docs/17/functions-subquery.html" }
+---
+
+import Db01Engine from '../../components/mdx/Db01Engine.astro';
+import Db03Cloudflare from '../../components/mdx/Db03Cloudflare.astro';
+import Db03Correlated from '../../components/mdx/Db03Correlated.astro';
+import Db03Count from '../../components/mdx/Db03Count.astro';
+import Db03Exists from '../../components/mdx/Db03Exists.astro';
+import Db03Fanout from '../../components/mdx/Db03Fanout.astro';
+import Db03Group from '../../components/mdx/Db03Group.astro';
+import Db03Match from '../../components/mdx/Db03Match.astro';
+import Db03Outer from '../../components/mdx/Db03Outer.astro';
+import Db03Pipeline from '../../components/mdx/Db03Pipeline.astro';
+import Db03Window from '../../components/mdx/Db03Window.astro';
+import En from '../../components/mdx/En.astro';
+import InterviewQ from '../../components/mdx/InterviewQ.astro';
+import TerminalOutput from '../../components/mdx/TerminalOutput.astro';
+import Vi from '../../components/mdx/Vi.astro';
+
+<En>
+
+Data about one thing is spread over several tables: a trade points at an order, an order at an account, an account at a customer. The questions people ask cut across them: how much cash does each customer hold, which orders never filled, which orders were bigger than usual for their stock. This post shows how SQL puts tables back together (joins), how it boils many rows down to a few (grouping and aggregates), how it writes a total beside every row (window functions) and how one query can ask another (subqueries). The executor does all of this work.
+
+| Idea | The problem it removes |
+|---|---|
+| **Inner join** | The facts about one thing sit in different tables. |
+| **Outer join** | A row with no partner silently vanishes from the answer. |
+| **GROUP BY, HAVING, aggregate** | Thousands of rows when you want one number per group. |
+| **Join fan-out** | A total that a join silently multiplied. |
+| **Window function** | Needing a group total beside each row without losing the rows. |
+| **Subquery, EXISTS** | A question whose answer depends on another question. |
+
+<Db01Engine highlight="executor" />
+
+## 1. Joins: matching rows by key
+
+A customer's name sits in `customer`. The cash they hold sits in `account`. The foreign key from post 1 ties them: `account.customer_id` holds a `customer.id`. To print a name beside a balance, a query has to put the two tables back together.
+
+A **join** does that by matching rows. `JOIN customer c ON c.id = a.customer_id` says: take pairs made of one account row and one customer row, and keep a pair when the condition is true. (`a` and `c` are short names for the tables, used only inside this query.) The result has one row per matching pair, with the columns of both rows. The executor, the part of the engine that runs the chosen steps, does the matching; how it finds matches quickly is the subject of post 10. A plain `JOIN` is an **inner join**: only pairs that match survive.
+
+Two rows are added for this post so that something has no partner: a customer with no account yet, and an instrument nobody has ordered.
+
+```sql
+INSERT INTO customer (id, name, email) VALUES (6, 'Giang Do', 'giang@example.com');
+INSERT INTO instrument (symbol, name, exchange) VALUES ('MWG', 'Mobile World', 'HOSE');
+```
+
+<Db03Match />
+
+```sql
+SELECT a.id AS account, c.name, a.cash_balance
+FROM account a
+JOIN customer c ON c.id = a.customer_id
+ORDER BY a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Six accounts, six rows, each with its owner's name. An Nguyen appears twice, once per account.">
+```text
+ account |   name    | cash_balance 
+---------+-----------+--------------
+     101 | An Nguyen |     50000.00
+     102 | Binh Tran |     12000.00
+     103 | Chi Le    |     80000.00
+     104 | Dung Pham |      5000.00
+     105 | Em Vo     |     20000.00
+     106 | An Nguyen |      7500.00
+(6 rows)
+```
+</TerminalOutput>
+
+An inner join answers "only the things that have both sides". That is right for printing balances next to owners. It is wrong when the question is about things that have nothing on the other side: Giang Do exists in `customer` and is missing from the result, and nothing said so. The next section keeps such rows.
+
+> **Say it in an interview:** A join pairs rows of two tables where the ON condition holds; an inner join keeps only the matching pairs, so a row without a partner disappears from the result.
+
+## 2. Outer joins: rows with no match
+
+Ask "which customers have no account?" with an inner join and the answer is always empty: the customers you want are exactly the ones the join drops. The same goes for "which orders have no trade yet?".
+
+A **left join** keeps every row of the left table. Where no right row matches, it still outputs the left row and fills the columns of the right table with NULL, the marker for "no value" from post 2. A **right join** is the mirror image, and a **full join** keeps the unmatched rows of both sides.
+
+<Db03Outer />
+
+```sql
+SELECT c.name, a.id AS account
+FROM customer c
+LEFT JOIN account a ON a.customer_id = c.id
+ORDER BY c.id, a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Giang Do is back, with NULL where the account would be. psql prints NULL as empty unless you run \pset null NULL, which these runs do.">
+```text
+   name    | account 
+-----------+---------
+ An Nguyen |     101
+ An Nguyen |     106
+ Binh Tran |     102
+ Chi Le    |     103
+ Dung Pham |     104
+ Em Vo     |     105
+ Giang Do  |    NULL
+(7 rows)
+```
+</TerminalOutput>
+
+To list only the rows without a partner, keep the rows where a column of the right table that can never be NULL in a real match (its primary key) is NULL. Five of the 30 orders were cancelled or are still open, so they have no trade:
+
+```sql
+SELECT o.id, o.status, t.id AS trade_id
+FROM orders o
+LEFT JOIN trade t ON t.order_id = o.id
+WHERE t.id IS NULL
+ORDER BY o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The five orders that never produced a trade.">
+```text
+ id |  status   | trade_id 
+----+-----------+----------
+  6 | cancelled |     NULL
+ 14 | open      |     NULL
+ 18 | open      |     NULL
+ 20 | cancelled |     NULL
+ 26 | open      |     NULL
+(5 rows)
+```
+</TerminalOutput>
+
+A left join has a trap. A condition on the right table written in WHERE runs after the join. It sees the NULLs the join just made, a comparison with NULL is not true (post 2), and so every unmatched left row is removed: the left join quietly turns into an inner join. The same condition written in ON is applied while matching, so unmatched left rows survive.
+
+```sql
+SELECT count(*) AS orders_seen
+FROM orders o
+LEFT JOIN trade t ON t.order_id = o.id
+WHERE t.price > 0;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Condition in WHERE: the five unmatched orders are gone, 25 of 30 remain.">
+```text
+ orders_seen 
+-------------
+          25
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+SELECT count(*) AS orders_seen
+FROM orders o
+LEFT JOIN trade t ON t.order_id = o.id AND t.price > 0;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Condition in ON: all 30 orders are kept.">
+```text
+ orders_seen 
+-------------
+          30
+(1 row)
+```
+</TerminalOutput>
+
+Use a left join when the question starts from a list you must not lose (all customers, all orders). When both sides must exist, an inner join says so and reads more clearly.
+
+> **Say it in an interview:** A left join keeps every left row and fills the right columns with NULL when nothing matches; a filter on the right table belongs in ON, because in WHERE it removes the NULL rows and turns the left join back into an inner join.
+
+## 3. GROUP BY, aggregates and HAVING
+
+A report wants one number per symbol, not thirty rows. An **aggregate function** (`count`, `sum`, `avg`, `min`, `max`) boils many rows down to one value. `GROUP BY symbol` first sorts the rows into groups that share a symbol, then the aggregate runs once per group, and each group becomes one output row.
+
+<Db03Group />
+
+```sql
+SELECT symbol, count(*) AS orders, sum(qty) AS shares
+FROM orders
+GROUP BY symbol
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One row per symbol: 30 orders became 6 rows.">
+```text
+ symbol | orders | shares 
+--------+--------+--------
+ FPT    |      7 |    380
+ HPG    |      6 |   1750
+ PVS    |      4 |    750
+ SHB    |      4 |   2500
+ VCB    |      5 |    460
+ VNM    |      4 |    580
+(6 rows)
+```
+</TerminalOutput>
+
+Aggregates treat NULL in a specific way. `sum`, `avg`, `min`, `max` and `count(column)` skip NULL values, and a sum over nothing is NULL, not 0. `count(*)` is the exception: it counts rows, whatever they hold. The left join from section 2 shows the difference. For Giang Do the join made one row, full of NULLs on the right, so `count(*)` says 1 account and `count(a.id)` says 0.
+
+<Db03Count />
+
+```sql
+SELECT c.name, count(*) AS count_star, count(a.id) AS count_id, sum(a.cash_balance) AS cash
+FROM customer c
+LEFT JOIN account a ON a.customer_id = c.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Giang Do: one row, no account, and a NULL cash total.">
+```text
+   name    | count_star | count_id |   cash   
+-----------+------------+----------+----------
+ An Nguyen |          2 |        2 | 57500.00
+ Binh Tran |          1 |        1 | 12000.00
+ Chi Le    |          1 |        1 | 80000.00
+ Dung Pham |          1 |        1 |  5000.00
+ Em Vo     |          1 |        1 | 20000.00
+ Giang Do  |          1 |        0 |     NULL
+(6 rows)
+```
+</TerminalOutput>
+
+When you count "how many of X does each Y have" over a left join, count a column of X. Counting `*` reports 1 for the Y that has none.
+
+Two filters fit a grouped query, and they act at different moments. WHERE runs before the grouping and removes rows. HAVING runs after and removes groups, so it is the only place that can test an aggregate such as `count(*) >= 5`. Put a test on a plain column in WHERE, so that fewer rows reach the grouping; put a test on an aggregate in HAVING.
+
+<Db03Pipeline />
+
+```sql
+SELECT symbol, count(*) AS filled_orders
+FROM orders
+WHERE status = 'filled'
+GROUP BY symbol
+HAVING count(*) >= 5
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Only FPT (5) and HPG (6) have five or more filled orders. VCB has five orders in all, but one is not filled, so WHERE leaves it with four.">
+```text
+ symbol | filled_orders 
+--------+---------------
+ FPT    |             5
+ HPG    |             6
+(2 rows)
+```
+</TerminalOutput>
+
+Every column in the SELECT list of a grouped query must be a grouping column or sit inside an aggregate. Otherwise the database would not know which row's value to show for the group, and refuses.
+
+> **Say it in an interview:** GROUP BY turns each group of rows into one row; WHERE filters rows before grouping and HAVING filters groups after, and aggregates skip NULL except `count(*)`, which counts rows.
+
+## 4. Fan-out: when a join inflates a total
+
+On 18 November 2025 a large part of Cloudflare's network failed for hours. The cause was a query that matched more rows than its author meant. Cloudflare builds a configuration file for its bot detection from a query on the database's own metadata: `SELECT name, type FROM system.columns WHERE table = 'http_requests_features' order by name;`. The query names the table but not the database. At 11:05 UTC a permissions change let it see the columns of that table in a second database, `r0`, as well, so every column came back twice. Cloudflare's write-up says this was "effectively more than doubling the rows in the response". The software that reads the file allows 200 features and normal use is about 60; the bad file went past 200, the limit was hit and the program panicked. Main impact was resolved at 14:30 UTC and all services at 17:06 UTC.
+
+<Db03Cloudflare />
+
+No JOIN appears in that query, but it is the mistake joins make easy: a match on too little of the key, so each row finds more partners than expected, and nothing reports it. A join returns one row per matching pair. Join a table to one that has many matches per row and the single side is repeated once per match. Joining `account` to `orders` gives each account as many rows as it has orders, and the 50000.00 balance of account 101 appears six times.
+
+<Db03Fanout />
+
+Anything summed from the repeated side is counted once per copy. Comparing the row count of what you sum, before and after the join, catches it:
+
+```sql
+SELECT (SELECT count(*) FROM account) AS accounts, count(*) AS joined_rows
+FROM account a
+JOIN orders o ON o.account_id = a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Six accounts become 30 rows after the join.">
+```text
+ accounts | joined_rows 
+----------+-------------
+        6 |          30
+(1 row)
+```
+</TerminalOutput>
+
+Now sum the cash per customer over that join:
+
+```sql
+SELECT c.name, sum(a.cash_balance) AS cash
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+JOIN orders o ON o.account_id = a.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="An Nguyen's cash shows as 330000.00. Giang Do is absent: the inner join dropped the customer with no account.">
+```text
+   name    |   cash    
+-----------+-----------
+ An Nguyen | 330000.00
+ Binh Tran |  60000.00
+ Chi Le    | 400000.00
+ Dung Pham |  25000.00
+ Em Vo     | 100000.00
+(5 rows)
+```
+</TerminalOutput>
+
+An Nguyen holds 57500.00 in two accounts, and the report is off by a factor of almost six. The fix is to make the many side one row per account again before joining, either by not joining it at all when the question does not need it, or by aggregating it first in a subquery (a query inside parentheses, used here as a table; section 6 covers subqueries):
+
+```sql
+SELECT c.name, sum(a.cash_balance) AS cash
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The correct cash per customer, without the orders join.">
+```text
+   name    |   cash   
+-----------+----------
+ An Nguyen | 57500.00
+ Binh Tran | 12000.00
+ Chi Le    | 80000.00
+ Dung Pham |  5000.00
+ Em Vo     | 20000.00
+(5 rows)
+```
+</TerminalOutput>
+
+```sql
+SELECT c.name, sum(a.cash_balance) AS cash, sum(o.n) AS orders
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+JOIN (SELECT account_id, count(*) AS n FROM orders GROUP BY account_id) o ON o.account_id = a.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Cash and order count together: the orders are counted per account first, so each account is still one row.">
+```text
+   name    |   cash   | orders 
+-----------+----------+--------
+ An Nguyen | 57500.00 |     10
+ Binh Tran | 12000.00 |      5
+ Chi Le    | 80000.00 |      5
+ Dung Pham |  5000.00 |      5
+ Em Vo     | 20000.00 |      5
+(5 rows)
+```
+</TerminalOutput>
+
+The rule: before summing across a join, ask which side is "one" and which is "many". If a column of the "one" side is summed, the "many" side must not multiply it. A fan-out is not an error, so the database cannot warn you; only a check of the numbers will.
+
+> **Say it in an interview:** A one-to-many join repeats the "one" row once per match, so summing a column of the "one" side over-counts; compare row counts before and after the join, and aggregate the "many" side first.
+
+## 5. Window functions: totals without collapsing rows
+
+GROUP BY answers "how much in total per account" but loses the individual orders. "Show every order with the running total of its account so far" needs both: the row, and a number computed from other rows. A **window function** computes an aggregate over a set of related rows, the window, and writes the result next to each row without merging rows.
+
+<Db03Window />
+
+GROUP BY gives one row per account:
+
+```sql
+SELECT account_id, count(*) AS orders, sum(qty * price) AS traded
+FROM orders
+WHERE account_id IN (101, 102)
+GROUP BY account_id
+ORDER BY account_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Two accounts, two rows: the individual orders are gone.">
+```text
+ account_id | orders |  traded  
+------------+--------+----------
+        101 |      6 | 60072.00
+        102 |      5 | 31230.00
+(2 rows)
+```
+</TerminalOutput>
+
+The window version keeps all eleven orders:
+
+```sql
+SELECT account_id, id AS order_id, qty * price AS value,
+       sum(qty * price) OVER (PARTITION BY account_id ORDER BY created_at) AS running_total
+FROM orders
+WHERE account_id IN (101, 102)
+ORDER BY account_id, created_at;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Every order stays, with the account's running total beside it. The last row of each account equals the GROUP BY total above.">
+```text
+ account_id | order_id |  value   | running_total 
+------------+----------+----------+---------------
+        101 |        1 | 12050.00 |      12050.00
+        101 |        2 | 19040.00 |      31090.00
+        101 |        7 |  6150.00 |      37240.00
+        101 |       13 | 10560.00 |      47800.00
+        101 |       19 |  5472.00 |      53272.00
+        101 |       25 |  6800.00 |      60072.00
+        102 |        3 | 13550.00 |      13550.00
+        102 |        8 |  5520.00 |      19070.00
+        102 |       14 |  4820.00 |      23890.00
+        102 |       20 |  3590.00 |      27480.00
+        102 |       26 |  3750.00 |      31230.00
+(11 rows)
+```
+</TerminalOutput>
+
+`OVER (PARTITION BY account_id ORDER BY created_at)` defines the window. PARTITION BY splits the rows into groups the way GROUP BY does, except that the rows stay. ORDER BY puts each group in time order, and `sum` runs from the first row of the group to the current row. That is why the last row of each account shows 60072.00 and 31230.00, the totals GROUP BY produced.
+
+Other window functions give a row its place instead of a total. `rank()` numbers the rows of each partition, and rows that tie share a rank. "The biggest filled order of each symbol" cannot be done with GROUP BY, because `max(qty)` returns the quantity but not which order it belongs to. A window function is computed after WHERE and GROUP BY, so it cannot be used in WHERE; wrap the query in a subquery and filter the rank outside:
+
+```sql
+SELECT symbol, order_id, qty
+FROM (
+  SELECT symbol, id AS order_id, qty,
+         rank() OVER (PARTITION BY symbol ORDER BY qty DESC) AS size_rank
+  FROM orders
+  WHERE status = 'filled'
+) ranked
+WHERE size_rank = 1
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The largest filled order of each symbol, with its id.">
+```text
+ symbol | order_id | qty  
+--------+----------+------
+ FPT    |        1 |  100
+ HPG    |        3 |  500
+ PVS    |       13 |  300
+ SHB    |        5 | 1000
+ VCB    |        2 |  200
+ VNM    |        4 |  300
+(6 rows)
+```
+</TerminalOutput>
+
+The engine has to order each partition before it can compute the window, which costs time on millions of rows. If you only need one number per group, GROUP BY is simpler and cheaper; reach for a window when the row itself must stay.
+
+> **Say it in an interview:** A window function computes an aggregate or a rank over related rows and puts it beside each row, so no row is lost; GROUP BY returns one row per group.
+
+## 6. Subqueries and EXISTS
+
+Some questions contain another question: "orders larger than the average order". The average is itself a query. A **subquery** is a SELECT inside parentheses. If it uses nothing from the outer query, the database answers it once and hands the result, here one number, to the outer query.
+
+```sql
+SELECT id, symbol, qty
+FROM orders
+WHERE qty > (SELECT avg(qty) FROM orders)
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ten orders are larger than the overall average quantity of 214.">
+```text
+ id | symbol | qty  
+----+--------+------
+  3 | HPG    |  500
+  4 | VNM    |  300
+  5 | SHB    | 1000
+ 10 | SHB    |  400
+ 13 | PVS    |  300
+ 16 | HPG    |  300
+ 17 | SHB    |  600
+ 21 | HPG    |  400
+ 24 | SHB    |  500
+ 25 | HPG    |  250
+(10 rows)
+```
+</TerminalOutput>
+
+"Larger than the average of their own symbol" changes the average for every row. A **correlated subquery** refers to a column of the outer row (`o.symbol` below), so its answer depends on that row and it has to be answered once per outer row. The database may rewrite it internally (post 11), but read it as "once per row" and the meaning is right. On a large outer table it can be slow; a join to a pre-aggregated subquery, as in section 4, says the same thing.
+
+<Db03Correlated />
+
+```sql
+SELECT o.id, o.symbol, o.qty
+FROM orders o
+WHERE o.qty > (SELECT avg(x.qty) FROM orders x WHERE x.symbol = o.symbol)
+ORDER BY o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Twelve orders are above the average of their own symbol.">
+```text
+ id | symbol | qty  
+----+--------+------
+  1 | FPT    |  100
+  2 | VCB    |  200
+  3 | HPG    |  500
+  4 | VNM    |  300
+  5 | SHB    | 1000
+  6 | PVS    |  200
+  9 | VCB    |  100
+ 11 | FPT    |   80
+ 13 | PVS    |  300
+ 15 | FPT    |   60
+ 16 | HPG    |  300
+ 21 | HPG    |  400
+(12 rows)
+```
+</TerminalOutput>
+
+Sometimes the only question is "is there at least one?". `EXISTS (subquery)` is true as soon as the inner query returns a row, and the database need not look further. A join to find customers with an open order returns Binh Tran twice, once per open order, which is fan-out again:
+
+```sql
+SELECT c.name, o.id AS order_id
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+JOIN orders o ON o.account_id = a.id
+WHERE o.status = 'open'
+ORDER BY c.id, o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Three rows for two customers.">
+```text
+   name    | order_id 
+-----------+----------
+ An Nguyen |       18
+ Binh Tran |       14
+ Binh Tran |       26
+(3 rows)
+```
+</TerminalOutput>
+
+<Db03Exists />
+
+```sql
+SELECT c.name
+FROM customer c
+WHERE EXISTS (
+  SELECT 1
+  FROM account a
+  JOIN orders o ON o.account_id = a.id
+  WHERE a.customer_id = c.id AND o.status = 'open'
+)
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="One row per customer, whatever the number of open orders.">
+```text
+   name    
+-----------
+ An Nguyen
+ Binh Tran
+(2 rows)
+```
+</TerminalOutput>
+
+`NOT EXISTS` is the "no partner" test of section 2. It finds instruments nobody has ordered, gives the same set as a left join with an IS NULL test, and cannot be fooled by duplicates:
+
+```sql
+SELECT i.symbol
+FROM instrument i
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.symbol = i.symbol)
+ORDER BY i.symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="The instrument added at the start has no orders.">
+```text
+ symbol 
+--------
+ MWG
+(1 row)
+```
+</TerminalOutput>
+
+> **Say it in an interview:** A subquery is a query inside a query; a correlated one uses the outer row and is answered once per row, and EXISTS asks only whether a match exists, so it never multiplies rows the way a join can.
+
+## Remember this
+
+| Term | In one line |
+|---|---|
+| **Inner join** | One output row per matching pair; rows without a partner disappear. |
+| **Left join** | Every left row stays; missing right columns are NULL. |
+| **Aggregate function** | Boils many rows down to one value; skips NULL except `count(*)`. |
+| **GROUP BY** | Sorts rows into groups, one output row per group. |
+| **WHERE, HAVING** | Filter rows before grouping; filter groups after. |
+| **Fan-out** | A one-to-many join repeating the "one" row, inflating a sum. |
+| **Window function** | An aggregate or rank computed over related rows, written beside each row. |
+| **Subquery, correlated subquery** | A query inside a query; one that uses the outer row, answered once per row. |
+| **EXISTS** | True when the inner query returns at least one row. |
+
+1. Need only things that have both sides: inner join. Must not lose the left rows: left join.
+2. Test on the right table of a left join goes in ON, unless you want inner-join behaviour.
+3. Counting related rows over a left join: count a column of the right table, not `*`.
+4. A test on a column goes in WHERE; a test on an aggregate goes in HAVING.
+5. Before summing across a join, compare row counts before and after. If a many side multiplied the rows, aggregate it first.
+6. Need the row and a group number together: window function. Need only the group number: GROUP BY.
+7. "At least one" or "none": EXISTS or NOT EXISTS.
+
+## Asked in interviews
+
+<InterviewQ q="What is the difference between an inner join and a left join? How do you find customers with no orders?">
+- Inner join keeps only matching pairs; left join keeps every left row and fills the right columns with NULL.
+- Left join the customers to their orders and keep the rows where an order column is NULL (or use NOT EXISTS).
+- A filter on the right table goes in ON; in WHERE it turns the left join into an inner join.
+</InterviewQ>
+
+<InterviewQ q="What is the difference between WHERE and HAVING? What do count(*) and count(column) return when some values are NULL?">
+- WHERE filters rows before grouping; HAVING filters groups after, so only HAVING can test an aggregate.
+- `count(*)` counts rows; `count(column)` counts non-NULL values.
+- Aggregates other than `count(*)` skip NULL, and a sum over nothing is NULL.
+</InterviewQ>
+
+<InterviewQ q="A revenue report doubled after someone added a join. What happened, and how do you find and fix it?">
+- Fan-out: the join to a table with many matches per row repeated the "one" row, so the sum counted it once per match.
+- Compare the row count before and after the join, and check the key the join uses.
+- Aggregate the many side first, or do not join it, so each row of the "one" side stays one row.
+</InterviewQ>
+
+<InterviewQ q="When do you use a window function instead of GROUP BY?">
+- GROUP BY collapses a group into one row; a window function keeps every row and adds the aggregate beside it.
+- Use a window for running totals and for rank per group, such as the top order of each symbol.
+- It cannot be used in WHERE; filter its result in an outer query.
+</InterviewQ>
+
+<InterviewQ q="What is a correlated subquery, and when is EXISTS better than a join?">
+- A correlated subquery uses a column of the outer row, so it is answered once per outer row.
+- EXISTS asks only whether a match exists; a join returns one row per match and can duplicate the outer row.
+- Use EXISTS for "has at least one" and NOT EXISTS for "has none".
+</InterviewQ>
+
+</En>
+
+<Vi>
+
+Thông tin về một đối tượng nằm rải rác ở nhiều bảng: trade trỏ tới order, order trỏ tới account, account trỏ tới customer. Còn câu hỏi thực tế thì thường cần nhiều bảng cùng lúc: mỗi khách hàng đang có bao nhiêu tiền mặt, lệnh nào chưa từng khớp, lệnh nào lớn bất thường so với mã của nó. Bài này nói về cách SQL ghép các bảng (join), gộp nhiều dòng thành vài dòng (nhóm và aggregate), đặt một con số tổng bên cạnh từng dòng (window function), và đặt một truy vấn trong một truy vấn khác (subquery). Tất cả những việc này đều do executor làm.
+
+| Khái niệm | Giải quyết chuyện gì |
+|---|---|
+| **Inner join** | Thông tin về một đối tượng nằm ở nhiều bảng khác nhau. |
+| **Outer join** | Dòng không ghép được với dòng nào bị rơi khỏi kết quả mà không ai hay. |
+| **GROUP BY, HAVING, aggregate** | Có hàng nghìn dòng mà chỉ cần một con số cho mỗi nhóm. |
+| **Join fan-out** | Tổng bị join nhân lên mà không báo gì. |
+| **Window function** | Cần con số của cả nhóm bên cạnh từng dòng mà không mất dòng nào. |
+| **Subquery, EXISTS** | Câu hỏi này phải có đáp án của câu hỏi khác mới trả lời được. |
+
+<Db01Engine highlight="executor" />
+
+## 1. Join: ghép dòng theo khóa
+
+Tên khách hàng nằm trong `customer`, còn số tiền của họ nằm trong `account`. Khóa ngoại ở bài 1 nối hai bảng: `account.customer_id` chứa một `customer.id`. Muốn in tên bên cạnh số dư thì truy vấn phải ghép hai bảng lại.
+
+**Join** làm việc đó. `JOIN customer c ON c.id = a.customer_id` nghĩa là: xét từng cặp gồm một dòng account và một dòng customer, cặp nào thỏa điều kiện thì giữ. (`a` và `c` là tên tắt của hai bảng, chỉ dùng trong truy vấn này.) Mỗi cặp khớp thành một dòng kết quả, có đủ cột của cả hai bên. Executor, phần chạy các bước đã chọn, lo việc ghép; còn làm sao tìm ra các cặp cho nhanh là chuyện của bài 10. Viết `JOIN` không thêm gì tức là **inner join**: chỉ giữ các cặp khớp.
+
+Bài này thêm hai dòng chưa ghép được với ai: một customer chưa có account, và một instrument chưa ai đặt lệnh.
+
+```sql
+INSERT INTO customer (id, name, email) VALUES (6, 'Giang Do', 'giang@example.com');
+INSERT INTO instrument (symbol, name, exchange) VALUES ('MWG', 'Mobile World', 'HOSE');
+```
+
+<Db03Match />
+
+```sql
+SELECT a.id AS account, c.name, a.cash_balance
+FROM account a
+JOIN customer c ON c.id = a.customer_id
+ORDER BY a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Sáu account, sáu dòng, mỗi dòng kèm tên chủ. An Nguyen xuất hiện hai lần vì có hai account.">
+```text
+ account |   name    | cash_balance 
+---------+-----------+--------------
+     101 | An Nguyen |     50000.00
+     102 | Binh Tran |     12000.00
+     103 | Chi Le    |     80000.00
+     104 | Dung Pham |      5000.00
+     105 | Em Vo     |     20000.00
+     106 | An Nguyen |      7500.00
+(6 rows)
+```
+</TerminalOutput>
+
+Inner join chỉ trả về những gì có ở cả hai bên. In số dư kèm tên chủ tài khoản thì vậy là đúng. Nhưng nếu câu hỏi nhắm vào những thứ còn thiếu ở bên kia thì lại sai: Giang Do có trong `customer` mà không có trong kết quả, và không có gì báo cho bạn biết. Mục sau sẽ giữ lại những dòng như vậy.
+
+> **Nói khi phỏng vấn:** Join ghép các dòng của hai bảng thỏa điều kiện ON. Inner join chỉ giữ các cặp khớp, nên dòng nào không ghép được thì không có trong kết quả.
+
+## 2. Outer join: giữ cả dòng không ghép được
+
+Dùng inner join để hỏi "khách hàng nào chưa có account?" thì lúc nào kết quả cũng rỗng, vì những khách hàng bạn cần lại chính là những dòng bị join bỏ đi. Câu "lệnh nào chưa có trade?" cũng vậy.
+
+**Left join** giữ mọi dòng của bảng bên trái. Dòng nào không tìm được dòng khớp bên phải thì vẫn có mặt, còn các cột của bảng bên phải được điền NULL, dấu hiệu "chưa có giá trị" ở bài 2. **Right join** là chiều ngược lại, còn **full join** giữ các dòng không khớp của cả hai bên.
+
+<Db03Outer />
+
+```sql
+SELECT c.name, a.id AS account
+FROM customer c
+LEFT JOIN account a ON a.customer_id = c.id
+ORDER BY c.id, a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Giang Do đã có mặt, cột account là NULL. Mặc định psql in NULL thành ô trống; các lần chạy ở đây đã đặt \pset null NULL.">
+```text
+   name    | account 
+-----------+---------
+ An Nguyen |     101
+ An Nguyen |     106
+ Binh Tran |     102
+ Chi Le    |     103
+ Dung Pham |     104
+ Em Vo     |     105
+ Giang Do  |    NULL
+(7 rows)
+```
+</TerminalOutput>
+
+Nếu chỉ muốn lấy những dòng không ghép được, hãy chọn một cột bên phải mà bình thường không bao giờ NULL (khóa chính của bảng đó) rồi lọc những dòng cột ấy là NULL. Trong 30 lệnh có năm lệnh đã hủy hoặc còn mở nên chưa có trade:
+
+```sql
+SELECT o.id, o.status, t.id AS trade_id
+FROM orders o
+LEFT JOIN trade t ON t.order_id = o.id
+WHERE t.id IS NULL
+ORDER BY o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Năm lệnh chưa từng có trade.">
+```text
+ id |  status   | trade_id 
+----+-----------+----------
+  6 | cancelled |     NULL
+ 14 | open      |     NULL
+ 18 | open      |     NULL
+ 20 | cancelled |     NULL
+ 26 | open      |     NULL
+(5 rows)
+```
+</TerminalOutput>
+
+Left join có một cái bẫy. Điều kiện trên bảng bên phải mà viết trong WHERE thì chạy sau khi join. Lúc đó nó gặp các ô NULL do join vừa điền, so sánh với NULL thì không bao giờ đúng (bài 2), nên mọi dòng bên trái không ghép được đều bị loại. Left join thế là thành inner join mà bạn không hay. Cũng điều kiện đó viết trong ON thì được xét ngay lúc ghép, nên các dòng bên trái vẫn còn đủ.
+
+```sql
+SELECT count(*) AS orders_seen
+FROM orders o
+LEFT JOIN trade t ON t.order_id = o.id
+WHERE t.price > 0;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Điều kiện trong WHERE: mất năm lệnh không ghép được, còn 25 trên 30.">
+```text
+ orders_seen 
+-------------
+          25
+(1 row)
+```
+</TerminalOutput>
+
+```sql
+SELECT count(*) AS orders_seen
+FROM orders o
+LEFT JOIN trade t ON t.order_id = o.id AND t.price > 0;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Điều kiện trong ON: còn đủ 30 lệnh.">
+```text
+ orders_seen 
+-------------
+          30
+(1 row)
+```
+</TerminalOutput>
+
+Dùng left join khi câu hỏi bắt đầu từ một danh sách không được thiếu ai (mọi customer, mọi order). Nếu cả hai bên đều phải có thì dùng inner join, vừa đúng ý vừa dễ đọc hơn.
+
+> **Nói khi phỏng vấn:** Left join giữ mọi dòng bên trái và điền NULL khi không ghép được. Điều kiện lọc bảng bên phải phải đặt trong ON, vì đặt trong WHERE sẽ loại hết các dòng NULL và left join trở thành inner join.
+
+## 3. GROUP BY, aggregate và HAVING
+
+Báo cáo cần một con số cho mỗi mã, không cần ba mươi dòng. **Aggregate function** (`count`, `sum`, `avg`, `min`, `max`) tính nhiều dòng thành một giá trị. `GROUP BY symbol` gom các dòng cùng symbol vào một nhóm, rồi aggregate chạy một lần trên mỗi nhóm, và mỗi nhóm cho ra một dòng kết quả.
+
+<Db03Group />
+
+```sql
+SELECT symbol, count(*) AS orders, sum(qty) AS shares
+FROM orders
+GROUP BY symbol
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mỗi symbol một dòng: 30 lệnh gộp thành 6 dòng.">
+```text
+ symbol | orders | shares 
+--------+--------+--------
+ FPT    |      7 |    380
+ HPG    |      6 |   1750
+ PVS    |      4 |    750
+ SHB    |      4 |   2500
+ VCB    |      5 |    460
+ VNM    |      4 |    580
+(6 rows)
+```
+</TerminalOutput>
+
+Aggregate có cách xử lý NULL riêng. `sum`, `avg`, `min`, `max` và `count(cột)` bỏ qua NULL, và nếu không có giá trị nào để cộng thì tổng là NULL chứ không phải 0. `count(*)` thì khác: nó đếm dòng, trong dòng có gì cũng đếm. Lấy lại left join ở mục 2 sẽ thấy ngay. Giang Do có một dòng trong kết quả join, các cột bên phải toàn NULL, nên `count(*)` báo 1 account còn `count(a.id)` báo 0.
+
+<Db03Count />
+
+```sql
+SELECT c.name, count(*) AS count_star, count(a.id) AS count_id, sum(a.cash_balance) AS cash
+FROM customer c
+LEFT JOIN account a ON a.customer_id = c.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Giang Do: một dòng, không có account nào, tổng tiền là NULL.">
+```text
+   name    | count_star | count_id |   cash   
+-----------+------------+----------+----------
+ An Nguyen |          2 |        2 | 57500.00
+ Binh Tran |          1 |        1 | 12000.00
+ Chi Le    |          1 |        1 | 80000.00
+ Dung Pham |          1 |        1 |  5000.00
+ Em Vo     |          1 |        1 | 20000.00
+ Giang Do  |          1 |        0 |     NULL
+(6 rows)
+```
+</TerminalOutput>
+
+Khi dùng left join để đếm "mỗi Y có bao nhiêu X", hãy đếm một cột của X. Đếm `*` thì Y không có X nào vẫn ra 1.
+
+Truy vấn có nhóm lọc được ở hai chỗ, vào hai thời điểm khác nhau. WHERE chạy trước khi nhóm và loại từng dòng. HAVING chạy sau khi nhóm và loại cả nhóm, nên chỉ HAVING mới kiểm tra được aggregate như `count(*) >= 5`. Điều kiện trên cột bình thường thì để ở WHERE, cho bớt dòng phải nhóm. Điều kiện trên aggregate thì để ở HAVING.
+
+<Db03Pipeline />
+
+```sql
+SELECT symbol, count(*) AS filled_orders
+FROM orders
+WHERE status = 'filled'
+GROUP BY symbol
+HAVING count(*) >= 5
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Chỉ FPT (5) và HPG (6) có từ năm lệnh đã khớp trở lên. VCB có năm lệnh nhưng một lệnh chưa khớp, nên qua WHERE chỉ còn bốn.">
+```text
+ symbol | filled_orders 
+--------+---------------
+ FPT    |             5
+ HPG    |             6
+(2 rows)
+```
+</TerminalOutput>
+
+Trong truy vấn có nhóm, cột nào nằm ở SELECT cũng phải là cột dùng để nhóm, hoặc nằm trong một aggregate. Nếu không, database không biết phải lấy giá trị của dòng nào trong nhóm, và báo lỗi.
+
+> **Nói khi phỏng vấn:** GROUP BY gộp mỗi nhóm thành một dòng. WHERE lọc dòng trước khi nhóm, HAVING lọc nhóm sau đó. Aggregate bỏ qua NULL, trừ `count(*)` vì nó đếm dòng.
+
+## 4. Fan-out: khi join làm tổng bị đội lên
+
+Ngày 18/11/2025, một phần lớn mạng của Cloudflare gặp sự cố trong nhiều giờ. Nguyên nhân là một truy vấn trả về nhiều dòng hơn người viết nghĩ. Cloudflare tạo file cấu hình cho hệ thống phát hiện bot bằng một truy vấn trên metadata của chính database: `SELECT name, type FROM system.columns WHERE table = 'http_requests_features' order by name;`. Truy vấn có ghi tên bảng nhưng không ghi database nào. Lúc 11:05 UTC, sau một thay đổi về quyền, nó thấy thêm các cột của bảng đó ở một database thứ hai, `r0`, nên cột nào cũng trả về hai lần. Báo cáo sự cố của Cloudflare viết rằng điều này "effectively more than doubling the rows in the response". Phần mềm đọc file chỉ cho phép 200 feature, bình thường dùng khoảng 60. File lỗi vượt quá 200, chạm giới hạn và chương trình panic. Ảnh hưởng chính được khắc phục lúc 14:30 UTC, toàn bộ dịch vụ trở lại lúc 17:06 UTC.
+
+<Db03Cloudflare />
+
+Truy vấn đó không có JOIN nào, nhưng đây đúng là lỗi mà join rất dễ gây ra: ghép theo một phần của khóa thôi, nên mỗi dòng khớp với nhiều dòng hơn dự tính, mà không ai báo. Join trả về một dòng cho mỗi cặp khớp. Ghép một bảng với một bảng có nhiều dòng khớp thì dòng ở phía "một" bị lặp lại, khớp bao nhiêu lần thì lặp bấy nhiêu lần. Join `account` với `orders` thì mỗi account có số dòng bằng số lệnh của nó, và số dư 50000.00 của account 101 xuất hiện sáu lần.
+
+<Db03Fanout />
+
+Cộng một cột ở phía bị lặp thì mỗi bản lặp đều được cộng thêm một lần. Muốn phát hiện, hãy so số dòng trước và sau khi join:
+
+```sql
+SELECT (SELECT count(*) FROM account) AS accounts, count(*) AS joined_rows
+FROM account a
+JOIN orders o ON o.account_id = a.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Sáu account thành 30 dòng sau khi join.">
+```text
+ accounts | joined_rows 
+----------+-------------
+        6 |          30
+(1 row)
+```
+</TerminalOutput>
+
+Giờ thử tính tổng tiền mặt theo customer trên kết quả join đó:
+
+```sql
+SELECT c.name, sum(a.cash_balance) AS cash
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+JOIN orders o ON o.account_id = a.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Tiền mặt của An Nguyen thành 330000.00. Không thấy Giang Do vì inner join bỏ customer chưa có account.">
+```text
+   name    |   cash    
+-----------+-----------
+ An Nguyen | 330000.00
+ Binh Tran |  60000.00
+ Chi Le    | 400000.00
+ Dung Pham |  25000.00
+ Em Vo     | 100000.00
+(5 rows)
+```
+</TerminalOutput>
+
+An Nguyen có 57500.00 trong hai account, vậy mà báo cáo ra con số gấp gần sáu lần. Có ba cách sửa: đưa phía "nhiều" về một dòng cho mỗi account rồi mới join, bỏ hẳn bảng đó nếu câu hỏi không cần, hoặc aggregate nó trước trong một subquery (một truy vấn trong ngoặc, ở đây dùng như một bảng; mục 6 nói thêm):
+
+```sql
+SELECT c.name, sum(a.cash_balance) AS cash
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Tiền mặt đúng cho từng customer, không join orders.">
+```text
+   name    |   cash   
+-----------+----------
+ An Nguyen | 57500.00
+ Binh Tran | 12000.00
+ Chi Le    | 80000.00
+ Dung Pham |  5000.00
+ Em Vo     | 20000.00
+(5 rows)
+```
+</TerminalOutput>
+
+```sql
+SELECT c.name, sum(a.cash_balance) AS cash, sum(o.n) AS orders
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+JOIN (SELECT account_id, count(*) AS n FROM orders GROUP BY account_id) o ON o.account_id = a.id
+GROUP BY c.id, c.name
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Vừa có tiền mặt vừa có số lệnh: lệnh được đếm theo account trước, nên mỗi account vẫn là một dòng.">
+```text
+   name    |   cash   | orders 
+-----------+----------+--------
+ An Nguyen | 57500.00 |     10
+ Binh Tran | 12000.00 |      5
+ Chi Le    | 80000.00 |      5
+ Dung Pham |  5000.00 |      5
+ Em Vo     | 20000.00 |      5
+(5 rows)
+```
+</TerminalOutput>
+
+Quy tắc: trước khi tính tổng trên kết quả join, hãy tự hỏi phía nào là "một", phía nào là "nhiều". Nếu cộng một cột của phía "một" thì đừng để phía "nhiều" nhân nó lên. Với database, fan-out không phải là lỗi nên nó không báo gì. Chỉ có bạn kiểm tra lại con số mới phát hiện ra.
+
+> **Nói khi phỏng vấn:** Join một-nhiều lặp lại dòng ở phía "một" theo số lần khớp, nên cộng một cột ở phía đó sẽ ra dư. Tôi so số dòng trước và sau khi join, và aggregate phía "nhiều" trước.
+
+## 5. Window function: có tổng mà vẫn còn đủ dòng
+
+GROUP BY trả lời được "mỗi account giao dịch tổng cộng bao nhiêu" nhưng làm mất từng lệnh. Còn "hiện mọi lệnh kèm tổng lũy kế của account tới lúc đó" thì cần cả hai: từng dòng, và một con số tính từ các dòng khác. **Window function** tính aggregate trên một nhóm dòng liên quan, gọi là cửa sổ, rồi ghi kết quả bên cạnh từng dòng mà không gộp dòng nào.
+
+<Db03Window />
+
+Với GROUP BY, mỗi account một dòng:
+
+```sql
+SELECT account_id, count(*) AS orders, sum(qty * price) AS traded
+FROM orders
+WHERE account_id IN (101, 102)
+GROUP BY account_id
+ORDER BY account_id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Hai account, hai dòng, không còn thấy từng lệnh.">
+```text
+ account_id | orders |  traded  
+------------+--------+----------
+        101 |      6 | 60072.00
+        102 |      5 | 31230.00
+(2 rows)
+```
+</TerminalOutput>
+
+Với window function, cả mười một lệnh vẫn còn:
+
+```sql
+SELECT account_id, id AS order_id, qty * price AS value,
+       sum(qty * price) OVER (PARTITION BY account_id ORDER BY created_at) AS running_total
+FROM orders
+WHERE account_id IN (101, 102)
+ORDER BY account_id, created_at;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lệnh nào cũng còn, bên cạnh là tổng lũy kế của account. Dòng cuối của mỗi account bằng đúng tổng GROUP BY ở trên.">
+```text
+ account_id | order_id |  value   | running_total 
+------------+----------+----------+---------------
+        101 |        1 | 12050.00 |      12050.00
+        101 |        2 | 19040.00 |      31090.00
+        101 |        7 |  6150.00 |      37240.00
+        101 |       13 | 10560.00 |      47800.00
+        101 |       19 |  5472.00 |      53272.00
+        101 |       25 |  6800.00 |      60072.00
+        102 |        3 | 13550.00 |      13550.00
+        102 |        8 |  5520.00 |      19070.00
+        102 |       14 |  4820.00 |      23890.00
+        102 |       20 |  3590.00 |      27480.00
+        102 |       26 |  3750.00 |      31230.00
+(11 rows)
+```
+</TerminalOutput>
+
+`OVER (PARTITION BY account_id ORDER BY created_at)` cho biết cửa sổ gồm những dòng nào. PARTITION BY chia dòng thành nhóm giống GROUP BY, chỉ khác là không gộp. ORDER BY xếp từng nhóm theo thời gian, và `sum` cộng từ dòng đầu nhóm tới dòng hiện tại. Vì vậy dòng cuối của hai account là 60072.00 và 31230.00, đúng bằng tổng mà GROUP BY đã tính.
+
+Có window function cho biết thứ hạng thay vì tổng. `rank()` xếp hạng các dòng trong mỗi partition, bằng nhau thì cùng hạng. GROUP BY không trả lời được câu "lệnh đã khớp lớn nhất của mỗi symbol", vì `max(qty)` chỉ cho số lượng chứ không cho biết đó là lệnh nào. Window function được tính sau WHERE và GROUP BY nên không dùng trong WHERE được. Hãy đặt truy vấn vào một subquery rồi lọc hạng ở bên ngoài:
+
+```sql
+SELECT symbol, order_id, qty
+FROM (
+  SELECT symbol, id AS order_id, qty,
+         rank() OVER (PARTITION BY symbol ORDER BY qty DESC) AS size_rank
+  FROM orders
+  WHERE status = 'filled'
+) ranked
+WHERE size_rank = 1
+ORDER BY symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Lệnh đã khớp lớn nhất của mỗi symbol, kèm id của nó.">
+```text
+ symbol | order_id | qty  
+--------+----------+------
+ FPT    |        1 |  100
+ HPG    |        3 |  500
+ PVS    |       13 |  300
+ SHB    |        5 | 1000
+ VCB    |        2 |  200
+ VNM    |        4 |  300
+(6 rows)
+```
+</TerminalOutput>
+
+Trước khi tính, engine phải sắp xếp từng partition, có hàng triệu dòng thì việc này khá tốn. Nếu chỉ cần một con số cho mỗi nhóm thì GROUP BY đơn giản và nhẹ hơn. Dùng window function khi cần giữ lại từng dòng.
+
+> **Nói khi phỏng vấn:** Window function tính tổng hoặc thứ hạng trên các dòng liên quan rồi ghi bên cạnh từng dòng, nên không mất dòng nào. GROUP BY thì gộp mỗi nhóm còn một dòng.
+
+## 6. Subquery và EXISTS
+
+Có câu hỏi phải trả lời một câu khác trước đã, như "những lệnh lớn hơn mức trung bình". Muốn có mức trung bình thì phải chạy một truy vấn. **Subquery** là một câu SELECT đặt trong ngoặc. Nếu nó không dùng gì của truy vấn bên ngoài, database chỉ cần tính một lần rồi đưa kết quả, ở đây là một con số, cho truy vấn ngoài dùng.
+
+```sql
+SELECT id, symbol, qty
+FROM orders
+WHERE qty > (SELECT avg(qty) FROM orders)
+ORDER BY id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mười lệnh lớn hơn số lượng trung bình chung là 214.">
+```text
+ id | symbol | qty  
+----+--------+------
+  3 | HPG    |  500
+  4 | VNM    |  300
+  5 | SHB    | 1000
+ 10 | SHB    |  400
+ 13 | PVS    |  300
+ 16 | HPG    |  300
+ 17 | SHB    |  600
+ 21 | HPG    |  400
+ 24 | SHB    |  500
+ 25 | HPG    |  250
+(10 rows)
+```
+</TerminalOutput>
+
+Còn "lớn hơn trung bình của chính mã đó" thì mỗi dòng có một mức trung bình khác. **Correlated subquery** dùng một cột của dòng bên ngoài (`o.symbol` bên dưới), nên kết quả tùy vào từng dòng và phải tính lại cho mỗi dòng ngoài. Bên trong, database có thể viết lại cho nhanh hơn (bài 11), nhưng cứ hiểu là "mỗi dòng tính một lần" thì không sai ý. Bảng ngoài lớn thì cách này có thể chậm. Khi đó có thể join với một subquery đã aggregate sẵn như ở mục 4, kết quả vẫn vậy.
+
+<Db03Correlated />
+
+```sql
+SELECT o.id, o.symbol, o.qty
+FROM orders o
+WHERE o.qty > (SELECT avg(x.qty) FROM orders x WHERE x.symbol = o.symbol)
+ORDER BY o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mười hai lệnh lớn hơn mức trung bình của chính mã đó.">
+```text
+ id | symbol | qty  
+----+--------+------
+  1 | FPT    |  100
+  2 | VCB    |  200
+  3 | HPG    |  500
+  4 | VNM    |  300
+  5 | SHB    | 1000
+  6 | PVS    |  200
+  9 | VCB    |  100
+ 11 | FPT    |   80
+ 13 | PVS    |  300
+ 15 | FPT    |   60
+ 16 | HPG    |  300
+ 21 | HPG    |  400
+(12 rows)
+```
+</TerminalOutput>
+
+Đôi khi bạn chỉ cần biết "có hay không". `EXISTS (subquery)` đúng ngay khi truy vấn bên trong tìm được một dòng, database không cần tìm tiếp. Nếu dùng join để tìm customer đang có lệnh mở thì Binh Tran ra hai lần, mỗi lệnh mở một lần, lại là fan-out:
+
+```sql
+SELECT c.name, o.id AS order_id
+FROM customer c
+JOIN account a ON a.customer_id = c.id
+JOIN orders o ON o.account_id = a.id
+WHERE o.status = 'open'
+ORDER BY c.id, o.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Ba dòng nhưng chỉ có hai customer.">
+```text
+   name    | order_id 
+-----------+----------
+ An Nguyen |       18
+ Binh Tran |       14
+ Binh Tran |       26
+(3 rows)
+```
+</TerminalOutput>
+
+<Db03Exists />
+
+```sql
+SELECT c.name
+FROM customer c
+WHERE EXISTS (
+  SELECT 1
+  FROM account a
+  JOIN orders o ON o.account_id = a.id
+  WHERE a.customer_id = c.id AND o.status = 'open'
+)
+ORDER BY c.id;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Mỗi customer một dòng, dù đang mở bao nhiêu lệnh.">
+```text
+   name    
+-----------
+ An Nguyen
+ Binh Tran
+(2 rows)
+```
+</TerminalOutput>
+
+`NOT EXISTS` trả lời câu "chưa có gì khớp" ở mục 2. Dưới đây nó tìm các instrument chưa ai đặt lệnh. Kết quả giống hệt left join kèm IS NULL, mà không phải lo dòng bị lặp:
+
+```sql
+SELECT i.symbol
+FROM instrument i
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.symbol = i.symbol)
+ORDER BY i.symbol;
+```
+
+<TerminalOutput command="psql -d demo" label="PostgreSQL 17 · psql" caption="Instrument thêm ở đầu bài chưa có lệnh nào.">
+```text
+ symbol 
+--------
+ MWG
+(1 row)
+```
+</TerminalOutput>
+
+> **Nói khi phỏng vấn:** Subquery là truy vấn nằm trong truy vấn. Correlated subquery dùng giá trị của dòng ngoài nên phải tính lại cho từng dòng. EXISTS chỉ hỏi có hay không, nên không bao giờ làm lặp dòng như join.
+
+## Cần nhớ
+
+| Thuật ngữ | Nói gọn |
+|---|---|
+| **Inner join** | Mỗi cặp khớp một dòng; dòng không ghép được thì bị bỏ. |
+| **Left join** | Giữ mọi dòng bên trái; bên phải không có thì điền NULL. |
+| **Aggregate function** | Tính nhiều dòng thành một giá trị; bỏ qua NULL, trừ `count(*)`. |
+| **GROUP BY** | Gom dòng thành nhóm, mỗi nhóm một dòng kết quả. |
+| **WHERE, HAVING** | WHERE lọc dòng trước khi nhóm; HAVING lọc nhóm sau đó. |
+| **Fan-out** | Join một-nhiều làm lặp dòng ở phía "một", nên tổng bị đội lên. |
+| **Window function** | Tổng hoặc thứ hạng tính trên các dòng liên quan, ghi bên cạnh từng dòng. |
+| **Subquery, correlated subquery** | Truy vấn trong truy vấn; loại correlated dùng giá trị của dòng ngoài nên tính lại cho từng dòng. |
+| **EXISTS** | Đúng khi truy vấn bên trong có ít nhất một dòng. |
+
+1. Chỉ cần thứ có ở cả hai bên: inner join. Không được thiếu dòng nào bên trái: left join.
+2. Với left join, điều kiện trên bảng bên phải đặt trong ON, trừ khi bạn thật sự muốn inner join.
+3. Đếm qua left join thì đếm một cột của bảng bên phải, đừng đếm `*`.
+4. Điều kiện trên cột đặt trong WHERE, điều kiện trên aggregate đặt trong HAVING.
+5. Trước khi tính tổng trên kết quả join, so số dòng trước và sau. Nếu phía "nhiều" làm lặp dòng thì aggregate nó trước.
+6. Cần cả từng dòng lẫn con số của nhóm: window function. Chỉ cần con số của nhóm: GROUP BY.
+7. "Có ít nhất một" hoặc "không có": EXISTS hoặc NOT EXISTS.
+
+## Câu hỏi phỏng vấn
+
+<InterviewQ q="Inner join và left join khác nhau thế nào? Làm sao tìm khách hàng chưa có lệnh nào?" label="Gợi ý trả lời">
+- Inner join chỉ giữ các cặp khớp; left join giữ mọi dòng bên trái, bên phải không có thì điền NULL.
+- Left join customer với lệnh của họ rồi lấy những dòng có cột của lệnh là NULL (hoặc dùng NOT EXISTS).
+- Điều kiện trên bảng bên phải đặt trong ON; đặt trong WHERE thì left join thành inner join.
+</InterviewQ>
+
+<InterviewQ q="WHERE và HAVING khác nhau thế nào? count(*) và count(cột) trả về gì khi có NULL?" label="Gợi ý trả lời">
+- WHERE lọc dòng trước khi nhóm; HAVING lọc nhóm sau đó, nên chỉ HAVING mới kiểm tra được aggregate.
+- `count(*)` đếm dòng; `count(cột)` chỉ đếm giá trị khác NULL.
+- Các aggregate khác bỏ qua NULL, và tổng khi không có giá trị nào là NULL chứ không phải 0.
+</InterviewQ>
+
+<InterviewQ q="Báo cáo doanh thu tăng gấp đôi sau khi ai đó thêm một join. Chuyện gì đã xảy ra, bạn tìm và sửa thế nào?" label="Gợi ý trả lời">
+- Fan-out: ghép với bảng có nhiều dòng khớp làm lặp dòng ở phía "một", nên mỗi lần khớp lại cộng thêm một lần.
+- So số dòng trước và sau khi join, và xem lại join theo khóa nào.
+- Aggregate phía "nhiều" trước, hoặc bỏ join đó đi, sao cho mỗi dòng ở phía "một" vẫn chỉ là một dòng.
+</InterviewQ>
+
+<InterviewQ q="Khi nào dùng window function thay vì GROUP BY?" label="Gợi ý trả lời">
+- GROUP BY gộp cả nhóm còn một dòng; window function giữ mọi dòng và ghi thêm con số bên cạnh.
+- Hợp với tổng lũy kế và xếp hạng trong nhóm, như lệnh lớn nhất của mỗi symbol.
+- Không dùng trong WHERE được; phải lọc kết quả ở truy vấn ngoài.
+</InterviewQ>
+
+<InterviewQ q="Correlated subquery là gì, và khi nào EXISTS tốt hơn join?" label="Gợi ý trả lời">
+- Correlated subquery dùng một cột của dòng ngoài, nên phải tính lại cho mỗi dòng ngoài.
+- EXISTS chỉ hỏi có hay không; join trả về một dòng cho mỗi lần khớp nên có thể làm lặp dòng ngoài.
+- Dùng EXISTS cho "có ít nhất một", NOT EXISTS cho "không có cái nào".
+</InterviewQ>
+
+</Vi>

@@ -1,4 +1,7 @@
 import { getCollection } from 'astro:content';
+import { interviewMinutes } from './interview';
+import type { Interview } from '../data/interviews/types';
+import { ui } from '../data/content';
 import { CATEGORY_IDS, CATEGORY_LABELS, CATEGORY_LABELS_VI, type CategoryId } from '../data/categories';
 
 export async function getPublishedPosts() {
@@ -6,10 +9,21 @@ export async function getPublishedPosts() {
   return posts.sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
 }
 
+const INTERVIEW = /<Interview slug="([^"]+)"/;
+const interviews = import.meta.glob<Interview>('../data/interviews/*.json', { eager: true, import: 'default' });
+
+/** Minutes for a post: the planned length of an interview round, else the reading time of its text. */
 export function readingTime(body = '') {
+  const slug = body.match(INTERVIEW)?.[1];
+  if (slug) return interviewMinutes(interviews[`../data/interviews/${slug}.json`]);
   const singleLang = body.replace(/<Vi\b[^>]*>[\s\S]*?<\/Vi>/g, '');
   const words = singleLang.trim().split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.ceil(words / 220));
+}
+
+/** The words after that number: an interview round is practised, not read. */
+export function minutesLabel(body = '') {
+  return INTERVIEW.test(body) ? ui.minRound : ui.minRead;
 }
 
 export function formatDate(d: Date) {
