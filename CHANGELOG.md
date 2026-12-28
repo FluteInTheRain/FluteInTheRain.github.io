@@ -3,6 +3,11 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Bỏ hẳn blog khỏi portfolio (nhánh `chore/remove-blog-links`)
+
+- **Đã làm:** gỡ link "Blog" trên menu và mục "Series on the blog" ở trang chủ. Blog là trang riêng https://learnwithkhang.github.io.
+- **Ai quyết:** Khang (hai trang web tách hẳn).
+
 ## 2026-12-28 — Chuyển blog và quiz sang repo `FluteInTheRain/blog` (nhánh `chore/move-blog-out`)
 
 - **Đã làm:** xóa khỏi repo này bài viết, series, quiz, demo, Worker đồng bộ, script và spec của blog; tất cả nằm ở repo `blog` cùng đủ lịch sử git. Địa chỉ `/blog/...` không đổi. Trang chủ thay "Bài viết mới nhất" bằng ba series chọn tay. RSS chuyển từ `/rss.xml` sang `/blog/rss.xml`.

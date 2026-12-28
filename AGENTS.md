@@ -6,7 +6,7 @@ Trạng thái công việc đang chạy: xem `CHANGELOG.md` (authoritative) và 
 ## Project
 
 - Portfolio cá nhân một trang (Khang Nguyen). Astro 7 (static), deploy GitHub Pages qua `.github/workflows/deploy.yml` — push vào `main` là tự động lên site.
-- **Blog và quiz nằm ở repo riêng `FluteInTheRain/blog`** (tách ra 2026-12-28), lên site ở `/blog/` cùng tên miền. Bài viết, series, quiz: làm ở repo đó. Repo này không được tạo trang nào dưới `/blog/`.
+- **Blog và quiz là trang riêng** https://learnwithkhang.github.io (repo `learnwithkhang/learnwithkhang.github.io`); không làm bài viết ở đây và không link tới từ trang này. Repo này không được tạo trang nào dưới `/blog/`: đường dẫn đó thuộc trang chuyển hướng ở repo `FluteInTheRain/blog`.
 - **Site song ngữ EN/VI:** nội dung ở `src/data/content.json` (EN) + `src/data/content-vi.json` (VI); chuỗi UI ở object `ui` trong `src/data/content.ts`. Mỗi chuỗi hiện ra người đọc phải có cả `{ en, vi }` — sửa content là sửa cả hai file.
 - Gate mỗi bước: `npm run build` sạch. Repo này không còn test tự động.
 - Không tự thêm dependency khi không có lý do rõ.

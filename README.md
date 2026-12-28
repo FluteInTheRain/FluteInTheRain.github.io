@@ -6,9 +6,7 @@ A bilingual (English / Vietnamese) one-page developer portfolio.
 
 [![Deploy to GitHub Pages](https://github.com/FluteInTheRain/FluteInTheRain.github.io/actions/workflows/deploy.yml/badge.svg)](https://github.com/FluteInTheRain/FluteInTheRain.github.io/actions/workflows/deploy.yml)
 
-> **Tóm tắt (VI):** Mã nguồn trang portfolio song ngữ của Khang Nguyen, xây bằng Astro, chạy trên GitHub Pages. Blog và quiz nằm ở repo riêng: [FluteInTheRain/blog](https://github.com/FluteInTheRain/blog).
-
-The blog and its quizzes live in a separate repository, [FluteInTheRain/blog](https://github.com/FluteInTheRain/blog), served at [`/blog/`](https://fluteintherain.github.io/blog/) on the same domain. Nothing in this repository may publish a `/blog/` page.
+> **Tóm tắt (VI):** Mã nguồn trang portfolio song ngữ của Khang Nguyen, xây bằng Astro, chạy trên GitHub Pages.
 
 ## Getting started
 
@@ -21,8 +19,6 @@ npm ci
 npm run dev          # http://localhost:4321
 npm run build        # production build into dist/
 ```
-
-`/blog/` links return 404 on the local dev server, because the blog is not part of this site.
 
 ## Where things are
 
