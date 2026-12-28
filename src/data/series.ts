@@ -4,6 +4,7 @@
 // are skipped by the prev/next links in production.
 
 import type { ImageMetadata } from 'astro';
+import coverFrontend from '../assets/series/cover-frontend-mission-control.jpg';
 import coverUi from '../assets/series/cover-ui-bauhaus-stair.jpg';
 import coverData from '../assets/series/cover-data-hard-drive.jpg';
 import coverGo from '../assets/series/cover-go-stones.jpg';
@@ -3108,7 +3109,85 @@ const systemDesign: Series = {
   ],
 };
 
+const frontend: Series = {
+  id: 'frontend',
+  title: {
+    en: 'Frontend for interviews: the Web, then React',
+    vi: 'Frontend để đi phỏng vấn: nền tảng Web, rồi tới React',
+  },
+  kicker: { en: 'An 8-part series', vi: 'Series 8 bài' },
+  tagline: {
+    en: 'What you must know about the Web, HTML, CSS and JavaScript, then the React built on top of it.',
+    vi: 'Những điều phải nắm về Web, HTML, CSS và JavaScript, rồi tới React đứng trên nền đó.',
+  },
+  pitch: [
+    {
+      en: 'The questions interviewers ask are connected. Each post starts from what the previous one could not do, so you can reason to an answer instead of memorising it.',
+      vi: 'Các câu phỏng vấn hay hỏi đều dính với nhau. Bài nào cũng bắt đầu từ chỗ bài trước chưa giải quyết được, nên bạn suy ra được câu trả lời thay vì học thuộc.',
+    },
+    {
+      en: 'Every post keeps to one small example, with diagrams and demos you can try in the page.',
+      vi: 'Mỗi bài bám theo một ví dụ nhỏ, kèm sơ đồ và demo bấm thử ngay trong trang.',
+    },
+  ],
+  credit: {
+    en: 'Facts are checked against MDN, web.dev, OWASP and the React documentation.',
+    vi: 'Kiến thức được đối chiếu với MDN, web.dev, OWASP và tài liệu của React.',
+  },
+  cover: {
+    title: { lead: 'Frontend ', accent: 'Interviews' },
+    tagline: 'Web foundations, then React',
+    hue: 200,
+    image: coverFrontend,
+    alt: 'Rows of consoles with small screens in the Mission Operations Control Room of NASA during Apollo 13, facing a large world map and a video screen.',
+    position: '50% 45%',
+    credit: {
+      title: 'Mission Operations Control Room during Apollo 13',
+      author: 'NASA',
+      url: 'https://commons.wikimedia.org/wiki/File:Mission_Operations_Control_Room_during_Apollo_13.jpg',
+      license: 'Public domain',
+    },
+  },
+  outcomes: [
+    {
+      en: 'Tell the whole story from a URL to a page, and go deeper at any step.',
+      vi: 'Kể trọn câu chuyện từ URL tới trang, và đi sâu được ở bất kỳ bước nào.',
+    },
+    {
+      en: 'Explain why a page is slow, unsafe, unusable by keyboard or jumping around.',
+      vi: 'Giải thích được vì sao trang chậm, không an toàn, không dùng được bằng bàn phím hay bị nhảy bố cục.',
+    },
+  ],
+  acts: [
+    {
+      id: 'foundations',
+      label: { en: '1. Foundations', vi: '1. Nền tảng' },
+      blurb: { en: 'The Web, HTML, CSS and JavaScript.', vi: 'Web, HTML, CSS và JavaScript.' },
+    },
+  ],
+  parts: [
+    {
+      slug: 'fe-how-the-web-works',
+      topic: { en: 'How the Web works', vi: 'Web hoạt động thế nào' },
+      hook: { en: 'The browser sends your cookie by itself. Who else can use that?', vi: 'Trình duyệt tự gửi cookie của bạn. Còn ai lợi dụng được điều đó?' },
+      act: 'foundations',
+      builds: [],
+    },
+    {
+      slug: 'fe-html',
+      topic: { en: 'HTML', vi: 'HTML' },
+      hook: { en: 'It looks like a button and works with a mouse. Why is it not a button?', vi: 'Trông như nút, bấm chuột được. Vì sao vẫn chưa phải là nút?' },
+      act: 'foundations',
+      builds: ['fe-how-the-web-works'],
+    },
+  ],
+  paths: [
+    { id: 'full', label: { en: 'Read it all', vi: 'Đọc trọn bộ' }, order: ['fe-how-the-web-works', 'fe-html'] },
+  ],
+};
+
 export const SERIES: Record<string, Series> = {
+  [frontend.id]: frontend,
   [refactoringUi.id]: refactoringUi,
   [ddia.id]: ddia,
   [golang.id]: golang,
