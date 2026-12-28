@@ -35,20 +35,20 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'arch-intersections-and-laws': 'human',
   'arch-summary': 'human',
   // DDIA series
-  'stream-processing-event-logs-cdc-windows-joins': 'code',
-  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 'code',
-  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 'code',
-  'reliable-scalable-maintainable-data-systems': 'code',
-  'trade-offs-in-data-systems-architecture': 'code',
-  'data-models-and-query-languages': 'code',
-  'storage-engines-logs-lsm-btree-columns': 'code',
-  'encoding-and-schema-evolution': 'code',
+  'stream-processing-event-logs-cdc-windows-joins': 'interview',
+  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 'interview',
+  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 'interview',
+  'reliable-scalable-maintainable-data-systems': 'interview',
+  'trade-offs-in-data-systems-architecture': 'interview',
+  'data-models-and-query-languages': 'interview',
+  'storage-engines-logs-lsm-btree-columns': 'interview',
+  'encoding-and-schema-evolution': 'interview',
   'replication-when-copies-disagree': 'interview',
-  'sharding-keys-ranges-hashes-hot-spots': 'code',
-  'transactions-acid-isolation-anomalies-serializability': 'code',
-  'trouble-with-distributed-systems-networks-clocks-fencing': 'code',
-  'consistency-consensus-linearizability-logical-clocks-raft': 'code',
-  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 'code',
+  'sharding-keys-ranges-hashes-hot-spots': 'interview',
+  'transactions-acid-isolation-anomalies-serializability': 'interview',
+  'trouble-with-distributed-systems-networks-clocks-fencing': 'interview',
+  'consistency-consensus-linearizability-logical-clocks-raft': 'interview',
+  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 'interview',
   // AI trading series: about building AI/data systems, so AI-output questions still fit
   'ai-trading-the-market': 'code',
   'ai-trading-data': 'code',
@@ -164,10 +164,23 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'db-recovery': 'interview',
 };
 
-// Which target mix a quiz follows. Absent = 'v1' (the original DDIA mix: 8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
+// Which target mix a quiz follows. Absent = 'v1' (8 sets, Remember 3 / Understand 7 / Apply 14 / Analyze 9 / Evaluate 7).
 // 'v2' = src/data/quiz/matrix.ts: 40 questions (8 sets) for big posts or 20 (4 sets) for light ones, every question tagged with a `kind`.
 // New series use v2. Spec: docs/superpowers/specs/2026-11-26-quiz-matrix-v2.md
 export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
+  'trade-offs-in-data-systems-architecture': 'v2', // 25 questions
+  'reliable-scalable-maintainable-data-systems': 'v2', // 25 questions
+  'data-models-and-query-languages': 'v2', // 25 questions
+  'storage-engines-logs-lsm-btree-columns': 'v2', // 25 questions
+  'encoding-and-schema-evolution': 'v2', // 25 questions
+  'sharding-keys-ranges-hashes-hot-spots': 'v2', // 25 questions
+  'transactions-acid-isolation-anomalies-serializability': 'v2', // 25 questions
+  'trouble-with-distributed-systems-networks-clocks-fencing': 'v2', // 25 questions
+  'consistency-consensus-linearizability-logical-clocks-raft': 'v2', // 25 questions
+  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 'v2', // 25 questions
+  'stream-processing-event-logs-cdc-windows-joins': 'v2', // 25 questions
+  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 'v2', // 25 questions
+  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 'v2', // 25 questions
   'replication-when-copies-disagree': 'v2', // 25 questions
   'arch-big-picture': 'v2', // 25 questions
   'arch-thinking-like-an-architect': 'v2', // 25 questions
@@ -313,20 +326,20 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'typography-is-a-scale-not-a-slider': 3,
   'visual-hierarchy-rank-before-you-style': 3,
   // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
-  'trade-offs-in-data-systems-architecture': 3, // condensed for interviews, 2026-12-10
-  'reliable-scalable-maintainable-data-systems': 3, // condensed for interviews, 2026-12-10
-  'data-models-and-query-languages': 3, // condensed for interviews, 2026-12-10
-  'storage-engines-logs-lsm-btree-columns': 3, // condensed for interviews, 2026-12-10
+  'trade-offs-in-data-systems-architecture': 4, // 25 interview questions, 2026-12-28
+  'reliable-scalable-maintainable-data-systems': 4, // 25 interview questions, 2026-12-28
+  'data-models-and-query-languages': 4, // 25 interview questions, 2026-12-28
+  'storage-engines-logs-lsm-btree-columns': 4, // 25 interview questions, 2026-12-28
   'replication-when-copies-disagree': 4, // 25 interview questions, 2026-12-28
-  'encoding-and-schema-evolution': 3, // condensed for interviews, 2026-12-10
-  'sharding-keys-ranges-hashes-hot-spots': 3, // condensed for interviews, 2026-12-10
-  'transactions-acid-isolation-anomalies-serializability': 3, // condensed for interviews, 2026-12-10
-  'trouble-with-distributed-systems-networks-clocks-fencing': 3, // condensed for interviews, 2026-12-10
-  'consistency-consensus-linearizability-logical-clocks-raft': 3, // condensed for interviews, 2026-12-10
-  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 3, // condensed for interviews, 2026-12-10
-  'stream-processing-event-logs-cdc-windows-joins': 3, // condensed for interviews, 2026-12-10
-  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 3, // condensed for interviews, 2026-12-10
-  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 3, // condensed for interviews, 2026-12-10
+  'encoding-and-schema-evolution': 4, // 25 interview questions, 2026-12-28
+  'sharding-keys-ranges-hashes-hot-spots': 4, // 25 interview questions, 2026-12-28
+  'transactions-acid-isolation-anomalies-serializability': 4, // 25 interview questions, 2026-12-28
+  'trouble-with-distributed-systems-networks-clocks-fencing': 4, // 25 interview questions, 2026-12-28
+  'consistency-consensus-linearizability-logical-clocks-raft': 4, // 25 interview questions, 2026-12-28
+  'batch-processing-unix-pipes-shuffle-dataflow-lakehouse': 4, // 25 interview questions, 2026-12-28
+  'stream-processing-event-logs-cdc-windows-joins': 4, // 25 interview questions, 2026-12-28
+  'philosophy-of-streaming-systems-unbundling-end-to-end-correctness': 4, // 25 interview questions, 2026-12-28
+  'doing-the-right-thing-ethics-privacy-algorithmic-bias': 4, // 25 interview questions, 2026-12-28
   // Software Architecture: sets that replayed series cases rewritten (docs/superpowers/specs/2026-12-04-arch-quiz-applied-design.md)
   'arch-thinking-like-an-architect': 2, // pilot, 2026-12-04
   'arch-diagramming-c4': 2,
@@ -418,10 +431,6 @@ export const QUIZ_APPLIED: Record<string, number> = {
   'db-concurrency': 2,
   'db-recovery': 2,
 };
-
-// DDIA posts condensed for interviews: their 8-set quiz follows v1Targets(..., true) (src/data/quiz/matrix.ts).
-// Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
-export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse', 'stream-processing-event-logs-cdc-windows-joins', 'philosophy-of-streaming-systems-unbundling-end-to-end-correctness', 'doing-the-right-thing-ethics-privacy-algorithmic-bias']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
 export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set<string>();
