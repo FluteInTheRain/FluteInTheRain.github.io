@@ -2,7 +2,7 @@
 
 > Khang edits this file freely. What he writes here overrides the defaults below.
 
-Default profile (Khang has no writing samples yet). For the tone in practice, read the opening of `src/content/blog/event-sourced-order-view.mdx`.
+Default profile (Khang has no writing samples yet). For the tone in practice, read the opening of `src/content/blog/arch-event-driven-broker-mediator.mdx`.
 
 ## Who is talking
 

@@ -110,15 +110,11 @@ test('formatHours', () => {
   assert.equal(formatHours(25), '0.4h');
 });
 
-test('every post except ag-grid has a cover', () => {
+test('every post has a cover', () => {
   const dir = path.join(import.meta.dirname, '../content/blog');
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.mdx'))) {
     const src = fs.readFileSync(path.join(dir, f), 'utf8');
     const m = src.match(/^cover:\s*"([^"]+)"\s*$/m);
-    if (f === 'ag-grid-realtime-streaming.mdx') {
-      assert.equal(m, null, `${f} should have no cover`);
-      continue;
-    }
     assert.ok(m, `${f} has no cover`);
     assert.ok(fs.existsSync(path.resolve(dir, m[1])), `${f}: cover file missing: ${m[1]}`);
     assert.match(src, /^cover_alt:\s*"[^"]+"/m, `${f} has no cover_alt`);
