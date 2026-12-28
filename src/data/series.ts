@@ -3126,8 +3126,8 @@ const frontend: Series = {
       vi: 'Kiến thức frontend dính với nhau. Bài nào cũng bắt đầu từ chỗ bài trước chưa giải quyết được, nên bạn suy ra được câu trả lời thay vì học thuộc.',
     },
     {
-      en: 'Each post reviews its whole subject, with diagrams, demos you can try in the page, a quick-reference table and a quiz.',
-      vi: 'Mỗi bài ôn trọn một mảng, kèm sơ đồ, demo bấm thử ngay trong trang, bảng tra nhanh và quiz.',
+      en: 'Each post comes with diagrams, demos you can try in the page, a quick-reference table and a quiz.',
+      vi: 'Mỗi bài có sơ đồ, demo bấm thử ngay trong trang, bảng tra nhanh và quiz.',
     },
   ],
   credit: {
