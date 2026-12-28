@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 
-// The four personality levers from chapter 1 on one small sign-up card:
-// typeface, colour, border radius and wording. Change one and watch how the same card feels.
-// The "what it says" notes paraphrase the book's mapping; the card itself is illustrative.
+// One borrow card from the library app with four switches: typeface, colour, corner radius and wording.
 
 type Opt<T extends string> = { id: T; en: string; vi: string };
 
@@ -51,14 +49,14 @@ const NOTES = {
 
 const COPY = {
   official: {
-    title: { en: 'Account registration', vi: 'Đăng ký tài khoản' },
-    body: { en: 'Enter your email address to create an account.', vi: 'Nhập địa chỉ email để tạo tài khoản.' },
-    button: { en: 'Submit', vi: 'Gửi' },
+    title: { en: 'The Little Prince', vi: 'Hoàng tử bé' },
+    body: { en: 'One copy is available. The return date is 15 January.', vi: 'Còn một bản. Hạn trả là ngày 15/1.' },
+    button: { en: 'Confirm loan', vi: 'Xác nhận mượn' },
   },
   friendly: {
-    title: { en: 'Come on in!', vi: 'Vào chơi nào!' },
-    body: { en: 'Pop in your email and you are good to go.', vi: 'Điền email là xong, dễ lắm.' },
-    button: { en: "Let's go", vi: 'Đi thôi' },
+    title: { en: 'The Little Prince', vi: 'Hoàng tử bé' },
+    body: { en: 'It is on the shelf! Bring it back by 15 January.', vi: 'Sách đang trên kệ đó! Nhớ trả trước ngày 15/1 nhé.' },
+    button: { en: 'Borrow it', vi: 'Mượn luôn' },
   },
 };
 
@@ -115,19 +113,6 @@ export default function PersonalityDemo() {
         >
           <p style={{ margin: '0 0 6px', fontSize: 22, fontWeight: 700, lineHeight: 1.2 }}>{L(copy.title)}</p>
           <p style={{ margin: '0 0 16px', fontSize: 15, lineHeight: 1.5, color: '#4b5563' }}>{L(copy.body)}</p>
-          <div
-            style={{
-              border: '1px solid #c9c5bc',
-              borderRadius: r,
-              padding: '10px 12px',
-              fontSize: 15,
-              color: '#6b7280',
-              marginBottom: 12,
-              background: '#ffffff',
-            }}
-          >
-            name@example.com
-          </div>
           <div
             style={{
               background: c.bg,

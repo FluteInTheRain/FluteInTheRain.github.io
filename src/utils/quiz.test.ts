@@ -7,7 +7,7 @@ import {
   loadProgress, saveProgress, headingSlugPairs, englishAnchors, quizProgressId, mentionsPost, type Store,
 } from './quiz.ts';
 import type { QuizSet, QuizQuestion, Level, Track, QuizDomain } from '../data/quiz/types.ts';
-import { QUIZ_DOMAIN, QUIZ_MATRIX, QUIZ_APPLIED, QUIZ_AI_MENTION_OK, QUIZ_DDIA_INTERVIEW } from '../data/quiz/domains.ts';
+import { QUIZ_DOMAIN, QUIZ_MATRIX, QUIZ_APPLIED, QUIZ_AI_MENTION_OK } from '../data/quiz/domains.ts';
 import { MATRIX_V2, v1Targets } from '../data/quiz/matrix.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -218,8 +218,8 @@ test('allowAiMention lets a human post mention AI but keeps the other human-doma
   assert.ok(has(validateSet(s, anchors(), 'human', false, true), /judges AI output/));
 });
 
-test('only design-before-you-prompt may mention AI', () => {
-  assert.deepEqual([...QUIZ_AI_MENTION_OK], ['design-before-you-prompt']);
+test('no human-skill post is exempt from the AI-mention rule', () => {
+  assert.deepEqual([...QUIZ_AI_MENTION_OK], []);
 });
 
 test('a human-skill quiz allows the Vietnamese word "ai" (who)', () => {
@@ -323,16 +323,13 @@ for (const slug of contentDirs) {
       const near = (got: Record<string, number>, want: Record<string, number>) => {
         for (const [k, w] of Object.entries(want)) assert.ok(Math.abs((got[k] ?? 0) - w) <= 1, `${k}: ${got[k] ?? 0} questions, target ${w}`);
       };
-      // code posts: 20 interview + 20 AI-output questions; human-skill posts: 20 interview + 20 real-case questions;
-      // condensed DDIA posts: 25 interview + 15 AI-output, leaning to remember/understand
-      const t = v1Targets(domainOf(slug), QUIZ_DDIA_INTERVIEW.has(slug));
+      // code posts: 20 interview + 20 AI-output questions; human-skill posts: 20 interview + 20 real-case questions
+      const t = v1Targets(domainOf(slug));
       near(count((q) => q.level as Level), t.levels);
       near(count((q) => q.track as Track), t.tracks);
       assert.equal(qs.filter((q) => q.type === 'multi').length, t.multi);
-      if (t.multiSets) {
-        const multiSets = files.filter((f) => read(path.join(dir, f)).questions.some((q) => q.type === 'multi')).map((f) => f.slice(4, 6));
-        assert.deepEqual(multiSets, t.multiSets);
-      }
+      const multiSets = files.filter((f) => read(path.join(dir, f)).questions.some((q) => q.type === 'multi')).map((f) => f.slice(4, 6));
+      assert.deepEqual(multiSets, t.multiSets);
     });
   }
 }
@@ -366,26 +363,15 @@ for (const size of [40, 25, 20] as const) {
   });
 }
 
-// ---- v1 (8-set) targets, with the DDIA interview mix (spec docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md)
-test('v1Targets keeps the original mix for posts not opted in', () => {
-  assert.deepEqual(v1Targets('code', false), {
+// ---- v1 (8-set) targets
+test('v1Targets: 8-set mix per domain', () => {
+  assert.deepEqual(v1Targets('code'), {
     levels: { remember: 3, understand: 7, apply: 14, analyze: 9, evaluate: 7 },
     tracks: { interview: 20, ai: 20 },
     multi: 4,
     multiSets: ['04', '06', '07', '08'],
   });
-  assert.deepEqual(v1Targets('human', false).tracks, { interview: 20, case: 20 });
-});
-
-test('v1Targets gives the DDIA interview mix to opted-in posts', () => {
-  const t = v1Targets('code', true);
-  assert.deepEqual(t, {
-    levels: { remember: 7, understand: 11, apply: 10, analyze: 7, evaluate: 5 },
-    tracks: { interview: 25, ai: 15 },
-    multi: 4,
-    multiSets: null,
-  });
-  assert.equal(Object.values(t.levels).reduce((a, b) => a + b, 0), 40);
+  assert.deepEqual(v1Targets('human').tracks, { interview: 20, case: 20 });
 });
 
 // ---- applied quizzes (spec docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md)

@@ -1,6 +1,6 @@
 import React, { useId, useState } from 'react';
 
-// Interactive color system playground for Chapter 5 of Refactoring UI:
+// Interactive color system playground for the colour post:
 // Explore how hue shifting and saturation boosting keep a 9-step shade ladder vivid,
 // how tinted greys change UI temperature, and how flipping contrast hits WCAG 2.1 AA/AAA.
 
@@ -211,7 +211,7 @@ export default function ColorPaletteDemo() {
             {L('Save changes', 'Lưu thay đổi')}
           </div>
           <div style={{ marginTop: 8, fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: whiteOn500 >= 4.5 ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
-            {whiteOn500.toFixed(2)}:1 — {whiteOn500 >= 4.5 ? L('Passes WCAG AA (≥ 4.5:1)', 'Đạt WCAG AA (≥ 4.5:1)') : L('Fails WCAG AA for normal text', 'Rớt WCAG AA cho chữ thường')}
+            {L(whiteOn500.toFixed(2), whiteOn500.toFixed(2).replace('.', ','))}:1 — {whiteOn500 >= 4.5 ? L('Passes WCAG AA (≥ 4.5:1)', 'Đạt WCAG AA (≥ 4,5:1)') : L('Fails WCAG AA for normal text', 'Rớt WCAG AA cho chữ thường')}
           </div>
         </div>
 
@@ -220,10 +220,10 @@ export default function ColorPaletteDemo() {
             {L('Flipped contrast: 900 text on 100 tint', 'Đảo tương phản: chữ 900 trên nền 100')}
           </div>
           <div style={{ padding: '7px 12px', borderRadius: 6, background: c100.css, border: `1px solid ${c700.css}`, color: c900.css, fontWeight: 600, fontSize: 13.5 }}>
-            {L('Invoice paid · Receipt sent', 'Đã thanh toán · Đã gửi biên lai')}
+            {L('Budget saved · Alerts on', 'Đã lưu ngân sách · Đã bật cảnh báo')}
           </div>
-          <div style={{ marginTop: 8, fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: darkOn100 >= 7 ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
-            {darkOn100.toFixed(2)}:1 — {darkOn100 >= 7 ? L('Passes WCAG AAA (≥ 7:1)', 'Đạt WCAG AAA (≥ 7:1)') : L('Passes WCAG AA', 'Đạt WCAG AA')}
+          <div style={{ marginTop: 8, fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: darkOn100 >= 4.5 ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
+            {L(darkOn100.toFixed(2), darkOn100.toFixed(2).replace('.', ','))}:1 — {darkOn100 >= 7 ? L('Passes WCAG AAA (≥ 7:1)', 'Đạt WCAG AAA (≥ 7:1)') : darkOn100 >= 4.5 ? L('Passes WCAG AA (≥ 4.5:1)', 'Đạt WCAG AA (≥ 4,5:1)') : L('Fails WCAG AA for normal text', 'Rớt WCAG AA cho chữ thường')}
           </div>
         </div>
       </div>

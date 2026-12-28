@@ -12,7 +12,23 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Tên bài:** Khang yêu cầu bỏ cụm "để đi phỏng vấn" / "for interviews" khỏi tên bài, mô tả, trang series và bìa. Sau đó bỏ tiếp các cụm kiểu "ôn trọn kiến thức" / "the full review". Ô "Nói khi phỏng vấn" và mục "Câu hỏi phỏng vấn" trong bài vẫn giữ.
 - **Cổng:** test, build, ladder, `check:quiz-mix` sạch; demo chạy thử trong Chrome EN/VI, nền tối, 360px; demo bàn phím thử bằng phím thật.
 - **Ai quyết:** Khang chia 2 phần, chốt khung 8 bài, bỏ Next.js và phỏng vấn thử ở đợt này, yêu cầu thêm sơ đồ và tương tác, đổi bài 2–5 thành dạng ôn toàn bộ kiến thức. AI: ví dụ của từng bài, bối cảnh quiz, ảnh bìa (NASA, public domain).
-- **Chưa chốt:** cả tám bài còn `draft: true`, chưa push. Bản thử cũ ở nhánh `feat/frontend-series` không dùng nữa. Chưa thử bằng screen reader thật.
+- **Chưa chốt:** cả tám bài đã bỏ nháp, chờ Khang xem PR rồi merge. Bản thử cũ ở nhánh `feat/frontend-series` không dùng nữa. Chưa thử bằng screen reader thật.
+
+## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
+
+- **Đã làm:** mỗi bài từ 40 câu / 8 bộ còn 25 câu / 5 bộ, toàn `track: interview`: 10 câu hỏi thẳng, 15 câu tình huống có sơ đồ hệ thống. 42 tình huống mới, không lấy từ bài. Bỏ các câu chấm câu trả lời của AI. Xóa 72 hình của quiz cũ không còn chỗ dùng và luật riêng `QUIZ_DDIA_INTERVIEW`. Bài viết không đổi.
+- **Vì sao:** quiz cũ lộ đáp án (câu đúng là câu dài nhất ở khoảng 11–22 trên 36 câu một đáp án mỗi bài).
+- **Cổng:** test, build, `check:quiz-mix` cả 14 bài, `scripts/ddia/ladder.ts --all --strict`; quét trình duyệt 42 hình ở hai ngôn ngữ không có chữ đè hay tràn.
+- **Ai quyết:** Khang yêu cầu làm lại và duyệt bài mẫu Replication (thay quyết định giữ 40 câu ngày 2026-12-10). AI: chọn tình huống.
+- **Lưu ý:** `QUIZ_APPLIED` của 14 bài lên 4, nên tiến độ quiz cũ của người đọc bắt đầu lại.
+
+## 2026-12-28 — UI/UX: viết lại trọn 9 bài theo khuôn "chương bậc thang" (nhánh `feat/uiux-ladder`)
+
+- **Đã làm:** cả 9 bài Refactoring UI viết lại: mỗi bài một màn hình chạy xuyên suốt, mỗi mục mở bằng câu nối nói màn hình còn sai gì, rồi vì sao / giải quyết gì / bên trong / khi nào dùng, kết bằng câu phỏng vấn; cuối bài `Cần nhớ` + 5 `<InterviewQ>`. Quiz viết lại còn 5 bộ / 25 câu mỗi bài, toàn `track: interview`. Bỏ góc nhìn AI/prompt ở bài và ở trang series. Xóa 73 file hình, demo và ảnh không còn bài nào dùng.
+- **Cổng:** 877 test, build sạch, `scripts/uiux/ladder.ts --all --strict` 0 lỗi, nhãn quiz khớp tên mục, `check:quiz-mix` đạt cả 9 bài; hình chụp VI tối 1000px và EN sáng 360px không tràn ngang trang.
+- **Ai quyết:** Khang duyệt bài mẫu (`spacing-is-a-system`), câu nối, độ dài 3.000–4.200 từ và bảo làm nốt 8 bài. AI: màn hình ví dụ của từng bài, chữ mới ở trang series.
+- **Đăng:** Khang đồng ý đổi tên bài 1 thành "Thiết kế trước khi dựng" (giữ nguyên đường dẫn), mở PR và merge.
+- **Chưa chốt:** `scripts/quiz/verify/*.js` của 6 bài tính lại số của quiz cũ, nay không còn dùng tới.
 
 ## 2026-12-25 — Database: đọc mượt lại tiếng Việt trong quiz của 14 bài đầu (nhánh `content/db-quiz-vi-polish`)
 
@@ -111,6 +127,13 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Cổng:** `codecheck` 12/12, `ladder` 12/12, `check:quiz-mix` 12/12, 300 neo quiz trỏ đúng, mọi khối code/output y nguyên so với trước, hình EN/VI khớp, 761 test, build sạch.
 - **Ai quyết:** Khang chọn khuôn bốn câu hỏi, câu thứ tư là "khi nào dùng / không dùng", cần nối các mục, chấp nhận bài dài hơn. Khang thử kiểu kể chuyện theo ngày trong tuần rồi bỏ vì khó hiểu hơn.
 - **Chưa chốt:** Khang chưa đọc 11 bài. Các câu "không dùng khi" là lời khuyên chung do agent viết, chưa đối chiếu nguồn. Khang duyệt và merge (PR #167), rồi chốt chỉ áp dụng cho series Backend; Net, Go, Arch, DDIA giữ khuôn hiện tại.
+
+## 2026-12-18 — UI/UX: viết lại series thành "chương bậc thang", bản thử bài `spacing-is-a-system` (nhánh `feat/uiux-ladder`)
+
+- **Đã làm:** spec `docs/superpowers/specs/2026-12-18-uiux-series-ladder-rewrite-design.md`, plan `docs/superpowers/plans/2026-12-18-uiux-ladder-pilot.md`. Script `scripts/uiux/ladder.ts` (+ test) kiểm bài trước không dùng thuật ngữ bài sau. Bài 3 viết lại: một trang đặt lịch phòng khám sửa dần qua 6 mục, mỗi mục kết bằng `Say it in an interview`, cuối bài `Remember this` + 5 `<InterviewQ>`; bỏ khung "dev dùng AI", "Key takeaways", "Review questions"; 2.750 chữ EN+VI (cũ 4.836). Quiz 40 → 25 câu (10 hỏi thẳng + 15 tình huống, 3 hình mới `Uxq03MealCart/AdminPage/PhoneLanding`), domain `human` → `interview`, `QUIZ_APPLIED` = 3.
+- **Kiểm tra:** ladder `--strict` sạch, `node --test` 768/768, `check:quiz-mix` on target, build sạch. Đã gộp `main` (2026-12-28), chụp hình tiếng Việt sáng/tối ở 1000 và 360px: không tràn ngang, không lỗi console; sửa chữ bị cắt trong `RelativeSizing`. Trang quiz: không tràn ngang, không lỗi console ở cả hai ngôn ngữ. Sau đó thêm câu nối ở đầu mục 2–6 và viết lại tiếng Việt cho mượt (Khang đồng ý 2026-12-28); bài dài 3.918 chữ, vượt mức 3.400 của spec, chờ Khang quyết.
+- **Ai quyết:** Khang chọn mục tiêu (trả lời phỏng vấn + đánh giá UI khi đi làm), cách A (giữ 9 bài, viết lại từng bài), 4 câu hỏi tư duy (vì sao có, giải quyết gì, chạy thế nào, khi nào không dùng) viết thành văn ngắn liền mạch, không in nhãn. AI quyết: khoảng chữ theo series Mạng, domain `interview`.
+- **Chưa chốt:** Khang duyệt bài thử rồi mới làm 8 bài còn lại (plan riêng). `ladder --all` hiện báo bài 1 có 5 chỗ dùng thuật ngữ bài sau.
 
 ## 2026-12-18 — Backend with Go and Gin: viết lại 11 bài còn lại theo kiểu "bài toán lớn dần" (nhánh `feat/backend-go-simplify`)
 
