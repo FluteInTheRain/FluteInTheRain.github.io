@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Go: mỗi mục mở bằng một dòng "Khái niệm" (nhánh `feat/go-concept-lines`)
+
+- **Đã làm:** thêm định nghĩa 1–2 câu ngay dưới tiêu đề của cả 127 mục trong bài 1–12 (`> **Concept:**` ở bản EN, `> **Khái niệm:**` ở bản VI, viết bằng ngôn ngữ của từng bản). Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Ai quyết:** Khang yêu cầu để học thuộc và trả lời phỏng vấn, đưa mẫu ở mục Generics. AI: vị trí, nhãn, câu chữ, và bỏ qua bài 13 vì bài đó đã là hỏi đáp.
+- **Chưa chốt:** Khang chưa đọc lại câu chữ.
+
 ## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
 
 - **Đã làm:** mỗi bài từ 40 câu / 8 bộ còn 25 câu / 5 bộ, toàn `track: interview`: 10 câu hỏi thẳng, 15 câu tình huống có sơ đồ hệ thống. 42 tình huống mới, không lấy từ bài. Bỏ các câu chấm câu trả lời của AI. Xóa 72 hình của quiz cũ không còn chỗ dùng và luật riêng `QUIZ_DDIA_INTERVIEW`. Bài viết không đổi.
