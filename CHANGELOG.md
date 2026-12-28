@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Chuyển blog và quiz sang repo `FluteInTheRain/blog` (nhánh `chore/move-blog-out`)
+
+- **Đã làm:** xóa khỏi repo này bài viết, series, quiz, demo, Worker đồng bộ, script và spec của blog; tất cả nằm ở repo `blog` cùng đủ lịch sử git. Địa chỉ `/blog/...` không đổi. Trang chủ thay "Bài viết mới nhất" bằng ba series chọn tay. RSS chuyển từ `/rss.xml` sang `/blog/rss.xml`.
+- **Ai quyết:** Khang (tách blog, xóa ở repo này sau khi chuyển). AI: chọn ba series trên trang chủ.
+- **Đọc lại changelog cũ:** các mục bên dưới nói về blog là lịch sử trước khi tách.
+
 ## 2026-12-28 — Xóa bốn bài lẻ không thuộc series (nhánh `chore/remove-standalone-posts`)
 
 - **Đã làm:** xóa bốn bài `ag-grid-realtime-streaming`, `event-sourced-order-view`, `fix-gateway-trading-system-architecture`, `nautilus-trader-trading-system-architecture`, cùng demo, hình, ảnh, CSS và thư viện AG Grid chỉ phục vụ các bài đó. Hai bài kiến trúc từng link sang bài Event-sourced đã bỏ link. Test ảnh bìa không còn ngoại lệ. Bài mẫu giọng văn trong skill `book-to-post` đổi sang `arch-event-driven-broker-mediator`.

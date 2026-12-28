@@ -1,56 +1,8 @@
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
-import mdx from '@astrojs/mdx';
-import react from '@astrojs/react';
 
 export default defineConfig({
   site: 'https://fluteintherain.github.io',
   base: '/',
-  redirects: {
-    '/blog/go-fundamentals-toolchain-modules-packages-types/': '/blog/go-first-program-modules-packages/',
-    '/blog/go-fundamentals-composite-types-structs-methods-interfaces/': '/blog/go-structs-methods-interfaces/',
-    '/blog/go-fundamentals-errors-concurrency-goroutines-channels-testing/': '/blog/go-goroutines-channels-select/',
-    '/blog/go-variables-types-pointers-functions/': '/blog/go-first-program-modules-packages/',
-    '/blog/go-memory-data-types-slices-maps-strings/': '/blog/go-slices-maps-strings/',
-    '/blog/go-abstractions-interfaces-generics-errors/': '/blog/go-structs-methods-interfaces/',
-    '/blog/go-concurrency-scheduler-channels-context-mutexes/': '/blog/go-runtime-scheduler-memory-gc/',
-    '/blog/go-hardware-cpu-caches-virtual-memory-gc-allocator/': '/blog/go-runtime-scheduler-memory-gc/',
-    '/blog/go-production-stdlib-cpu-cache-gc-kubernetes/': '/blog/go-http-service-net-http-json-middleware/',
-    '/blog/go-observability-metrics-microbenchmarks-benchstat/': '/blog/go-benchmarking-and-profiling/',
-    '/blog/go-profiling-pprof-flamegraphs-off-cpu-continuous/': '/blog/go-benchmarking-and-profiling/',
-    '/blog/go-efficiency-workflow-raer-tfbo-hardware-memory/': '/blog/go-optimization-when-and-how/',
-    '/blog/go-three-rs-optimization-patterns-streaming-pooling/': '/blog/go-optimization-when-and-how/',
-    '/blog/backend-http-request-lifecycle/': '/blog/backend-go-http-request-lifecycle/',
-    '/blog/backend-http-request-lifecycle/quiz/': '/blog/backend-go-http-request-lifecycle/quiz/',
-    '/blog/backend-rest-api-design/': '/blog/backend-go-rest-api-design/',
-    '/blog/backend-rest-api-design/quiz/': '/blog/backend-go-rest-api-design/quiz/',
-    '/blog/backend-validation-schemas/': '/blog/backend-go-validation-schemas/',
-    '/blog/backend-validation-schemas/quiz/': '/blog/backend-go-validation-schemas/quiz/',
-    '/blog/backend-layered-architecture/': '/blog/backend-go-layered-architecture/',
-    '/blog/backend-layered-architecture/quiz/': '/blog/backend-go-layered-architecture/quiz/',
-    '/blog/backend-database-access-layer/': '/blog/backend-go-database-access-layer/',
-    '/blog/backend-database-access-layer/quiz/': '/blog/backend-go-database-access-layer/quiz/',
-    '/blog/backend-async-concurrency-workers/': '/blog/backend-go-concurrency-in-a-service/',
-    '/blog/backend-async-concurrency-workers/quiz/': '/blog/backend-go-concurrency-in-a-service/quiz/',
-    '/blog/backend-auth-oauth2-jwt/': '/blog/backend-go-auth-oauth2-jwt/',
-    '/blog/backend-auth-oauth2-jwt/quiz/': '/blog/backend-go-auth-oauth2-jwt/quiz/',
-    '/blog/backend-caching-queues/': '/blog/backend-go-caching-queues/',
-    '/blog/backend-caching-queues/quiz/': '/blog/backend-go-caching-queues/quiz/',
-    '/blog/backend-testing-strategy/': '/blog/backend-go-testing-strategy/',
-    '/blog/backend-testing-strategy/quiz/': '/blog/backend-go-testing-strategy/quiz/',
-    '/blog/backend-observability/': '/blog/backend-go-observability/',
-    '/blog/backend-observability/quiz/': '/blog/backend-go-observability/quiz/',
-    '/blog/backend-performance-p99/': '/blog/backend-go-performance-p99/',
-    '/blog/backend-performance-p99/quiz/': '/blog/backend-go-performance-p99/quiz/',
-    '/blog/backend-production-deploy/': '/blog/backend-go-production-deploy/',
-    '/blog/backend-production-deploy/quiz/': '/blog/backend-go-production-deploy/quiz/',
-  },
-  integrations: [mdx(), react(), sitemap()],
-  markdown: {
-    shikiConfig: {
-      themes: { light: 'github-light-high-contrast', dark: 'github-dark' },
-      defaultColor: false,
-      wrap: true,
-    },
-  },
+  integrations: [sitemap()],
 });
