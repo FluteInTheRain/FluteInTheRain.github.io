@@ -24,7 +24,7 @@ export const CARDS: Card[] = [
     why: { en: 'Every string except "" is truthy, whatever it says.', vi: 'Chuỗi nào khác "" cũng là truthy, bất kể nội dung.' } },
   { code: '0 || 10', options: ['0', '10', 'true'], run: () => (0 as any) || 10,
     why: { en: '|| takes the right side for any falsy value, and 0 is falsy.', vi: '|| lấy vế phải khi vế trái falsy, mà 0 là falsy.' } },
-  { code: '0 ?? 10', options: ['0', '10', 'false'], run: () => (0 as any) ?? 10,
+  { code: '0 ?? 10', options: ['0', '10', 'false'], run: () => { const zero: any = 0; return zero ?? 10; },
     why: { en: '?? takes the right side only for null and undefined.', vi: '?? chỉ lấy vế phải khi vế trái là null hoặc undefined.' } },
   { code: 'NaN === NaN', options: ['true', 'false', 'TypeError'], run: () => { const n: any = NaN; return n === n; },
     why: { en: 'NaN is not equal to anything, itself included. Use Number.isNaN.', vi: 'NaN không bằng bất cứ gì, kể cả chính nó. Muốn kiểm tra thì dùng Number.isNaN.' } },
@@ -62,6 +62,7 @@ export function runScope(kind: Kind): string[] {
   const size = 'global';
   const programs: Record<Kind, () => void> = {
     var() {
+      // @ts-expect-error reading before the assignment is the point
       out.push(show(size_));
       var size_ = 'local';
       out.push(show(size_));

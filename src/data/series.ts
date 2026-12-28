@@ -3126,8 +3126,8 @@ const frontend: Series = {
       vi: 'Các câu phỏng vấn hay hỏi đều dính với nhau. Bài nào cũng bắt đầu từ chỗ bài trước chưa giải quyết được, nên bạn suy ra được câu trả lời thay vì học thuộc.',
     },
     {
-      en: 'Each foundation post reviews its whole subject, with diagrams, demos you can try in the page, a quick-reference table and a quiz.',
-      vi: 'Mỗi bài nền tảng ôn trọn một mảng, kèm sơ đồ, demo bấm thử ngay trong trang, bảng tra nhanh và quiz.',
+      en: 'Each post reviews its whole subject, with diagrams, demos you can try in the page, a quick-reference table and a quiz.',
+      vi: 'Mỗi bài ôn trọn một mảng, kèm sơ đồ, demo bấm thử ngay trong trang, bảng tra nhanh và quiz.',
     },
   ],
   credit: {
@@ -3161,12 +3161,21 @@ const frontend: Series = {
       en: 'Predict what CSS and JavaScript will do before running them, and say why.',
       vi: 'Đoán được CSS và JavaScript sẽ chạy ra sao trước khi chạy, và nói được vì sao.',
     },
+    {
+      en: 'Say why a React component re-rendered, when an effect is the wrong tool, and where each piece of state should live.',
+      vi: 'Nói được vì sao một component React re-render, khi nào không nên dùng effect, và mỗi state nên đặt ở đâu.',
+    },
   ],
   acts: [
     {
       id: 'foundations',
       label: { en: '1. Foundations', vi: '1. Nền tảng' },
       blurb: { en: 'The Web, HTML, CSS and JavaScript.', vi: 'Web, HTML, CSS và JavaScript.' },
+    },
+    {
+      id: 'react',
+      label: { en: '2. React', vi: '2. React' },
+      blurb: { en: 'Rendering, hooks, then state and performance.', vi: 'Render, hooks, rồi tới state và hiệu năng.' },
     },
   ],
   parts: [
@@ -3205,9 +3214,30 @@ const frontend: Series = {
       act: 'foundations',
       builds: ['fe-javascript-language'],
     },
+    {
+      slug: 'fe-react-rendering',
+      topic: { en: 'React: rendering', vi: 'React: component và render' },
+      hook: { en: 'When did this function run, and what did it see?', vi: 'Function này chạy lúc nào, và lúc đó nó nhìn thấy gì?' },
+      act: 'react',
+      builds: ['fe-javascript-language', 'fe-javascript-browser'],
+    },
+    {
+      slug: 'fe-react-hooks',
+      topic: { en: 'React: hooks', vi: 'React: hooks' },
+      hook: { en: 'The interval ticks every second. Why does the counter stop at 1?', vi: 'Interval vẫn chạy mỗi giây. Vì sao số đếm đứng im ở 1?' },
+      act: 'react',
+      builds: ['fe-react-rendering'],
+    },
+    {
+      slug: 'fe-react-state-performance',
+      topic: { en: 'React: state, data, performance', vi: 'React: state, dữ liệu, hiệu năng' },
+      hook: { en: 'Who owns this data, and who re-renders when it changes?', vi: 'Dữ liệu này ai giữ, và khi nó đổi thì ai phải render lại?' },
+      act: 'react',
+      builds: ['fe-react-hooks'],
+    },
   ],
   paths: [
-    { id: 'full', label: { en: 'Read it all', vi: 'Đọc trọn bộ' }, order: ['fe-how-the-web-works', 'fe-html', 'fe-css', 'fe-javascript-language', 'fe-javascript-browser'] },
+    { id: 'full', label: { en: 'Read it all', vi: 'Đọc trọn bộ' }, order: ['fe-how-the-web-works', 'fe-html', 'fe-css', 'fe-javascript-language', 'fe-javascript-browser', 'fe-react-rendering', 'fe-react-hooks', 'fe-react-state-performance'] },
   ],
 };
 
