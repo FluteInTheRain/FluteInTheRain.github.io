@@ -1,7 +1,6 @@
 # UI/UX series (Refactoring UI): rewrite the 9 posts as ladder chapters
 
-Date: 2026-12-18. Status: **design approved in chat; pilot `spacing-is-a-system` first, roll out the other 8 only after
-Khang approves the pilot.** Branch `feat/uiux-ladder` (worktree `../portfolio-uiux-ladder`), cut from `main`.
+Date: 2026-12-18. Status: **pilot approved by Khang on 2026-12-28; the other 8 posts are being rolled out.** Branch `feat/uiux-ladder` (worktree `../portfolio-uiux-ladder`), cut from `main`.
 
 ## Why
 
@@ -69,8 +68,9 @@ Khang picked A (2026-12-18).
   questions" are removed.
 - EN and VI mirror each other (same sections, same order, VI headings translated); site rules unchanged (tokens only,
   light + dark, works without JS, real numbers or stated assumptions, no "illustrative" labels).
-- Length: prose **EN + VI together** 2,400-3,400 words (current posts are ~4,800; the four-paragraph sections need a bit more
-  than the net range). Measure with `node scripts/go/prose-words.ts <file> --min 2400 --max 3400`.
+- Length: prose **EN + VI together** 3,000-4,200 words. Khang approved the 3,918-word pilot on 2026-12-28; natural
+  Vietnamese needs more room than the earlier 3,400 cap. Measure with
+  `node scripts/go/prose-words.ts <file> --min 3000 --max 4200`.
 
 ### Voice sample (approved tone, Vietnamese side)
 

@@ -73,15 +73,15 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'ai-trading-agents': 'code',
   'ai-trading-investment-os': 'code',
   // UI/UX series (Refactoring UI): design judgement, so no AI-output questions
-  'design-before-you-prompt': 'human',
-  'visual-hierarchy-rank-before-you-style': 'human',
+  'design-before-you-prompt': 'interview',
+  'visual-hierarchy-rank-before-you-style': 'interview',
   'spacing-is-a-system': 'interview',
-  'typography-is-a-scale-not-a-slider': 'human',
-  'color-is-a-palette-not-a-picker': 'human',
-  'depth-is-light-not-drop-shadow': 'human',
-  'images-need-containers-not-hope': 'human',
-  'finishing-touches-that-make-ui-feel-real': 'human',
-  'leveling-up-your-design-eye': 'human',
+  'typography-is-a-scale-not-a-slider': 'interview',
+  'color-is-a-palette-not-a-picker': 'interview',
+  'depth-is-light-not-drop-shadow': 'interview',
+  'images-need-containers-not-hope': 'interview',
+  'finishing-touches-that-make-ui-feel-real': 'interview',
+  'leveling-up-your-design-eye': 'interview',
   // Stocks basics series: investing judgement
   'what-is-a-stock-ownership-dividends': 'human',
   'vietnam-stock-market-venues-open-account': 'human',
@@ -189,15 +189,15 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'arch-teams-negotiation-leadership': 'v2', // 25 questions
   'arch-intersections-and-laws': 'v2', // 25 questions
   'arch-summary': 'v2', // 25 questions
-  'design-before-you-prompt': 'v2', // 20 questions
-  'visual-hierarchy-rank-before-you-style': 'v2', // 40 questions
+  'design-before-you-prompt': 'v2', // 25 questions
+  'visual-hierarchy-rank-before-you-style': 'v2', // 25 questions
   'spacing-is-a-system': 'v2', // 25 questions
-  'typography-is-a-scale-not-a-slider': 'v2', // 40 questions
-  'color-is-a-palette-not-a-picker': 'v2', // 40 questions
-  'depth-is-light-not-drop-shadow': 'v2', // 40 questions
-  'images-need-containers-not-hope': 'v2', // 40 questions
-  'finishing-touches-that-make-ui-feel-real': 'v2', // 20 questions
-  'leveling-up-your-design-eye': 'v2', // 20 questions
+  'typography-is-a-scale-not-a-slider': 'v2', // 25 questions
+  'color-is-a-palette-not-a-picker': 'v2', // 25 questions
+  'depth-is-light-not-drop-shadow': 'v2', // 25 questions
+  'images-need-containers-not-hope': 'v2', // 25 questions
+  'finishing-touches-that-make-ui-feel-real': 'v2', // 25 questions
+  'leveling-up-your-design-eye': 'v2', // 25 questions
   'what-is-a-stock-ownership-dividends': 'v2', // 25 questions
   'vietnam-stock-market-venues-open-account': 'v2', // 25 questions
   'vietnam-order-types-order-book-ato-atc': 'v2', // 25 questions
@@ -303,14 +303,14 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
 // (quizProgressId). Spec: docs/superpowers/specs/2026-12-03-uiux-quiz-applied-design.md
 export const QUIZ_APPLIED: Record<string, number> = {
   'spacing-is-a-system': 3, // rewritten as a ladder chapter, 2026-12-18
-  'color-is-a-palette-not-a-picker': 2,
-  'depth-is-light-not-drop-shadow': 2,
-  'design-before-you-prompt': 2,
-  'finishing-touches-that-make-ui-feel-real': 2,
-  'images-need-containers-not-hope': 2,
-  'leveling-up-your-design-eye': 2,
-  'typography-is-a-scale-not-a-slider': 2,
-  'visual-hierarchy-rank-before-you-style': 2,
+  'color-is-a-palette-not-a-picker': 3,
+  'depth-is-light-not-drop-shadow': 3,
+  'design-before-you-prompt': 3,
+  'finishing-touches-that-make-ui-feel-real': 3,
+  'images-need-containers-not-hope': 3,
+  'leveling-up-your-design-eye': 3,
+  'typography-is-a-scale-not-a-slider': 3,
+  'visual-hierarchy-rank-before-you-style': 3,
   // DDIA: sets that replayed the post's own cases rewritten (docs/superpowers/specs/2026-12-03-ddia-quiz-applied-design.md)
   'trade-offs-in-data-systems-architecture': 3, // condensed for interviews, 2026-12-10
   'reliable-scalable-maintainable-data-systems': 3, // condensed for interviews, 2026-12-10
@@ -423,4 +423,4 @@ export const QUIZ_APPLIED: Record<string, number> = {
 export const QUIZ_DDIA_INTERVIEW: ReadonlySet<string> = new Set<string>(['replication-when-copies-disagree', 'trade-offs-in-data-systems-architecture', 'reliable-scalable-maintainable-data-systems', 'data-models-and-query-languages', 'storage-engines-logs-lsm-btree-columns', 'encoding-and-schema-evolution', 'sharding-keys-ranges-hashes-hot-spots', 'transactions-acid-isolation-anomalies-serializability', 'trouble-with-distributed-systems-networks-clocks-fencing', 'consistency-consensus-linearizability-logical-clocks-raft', 'batch-processing-unix-pipes-shuffle-dataflow-lakehouse', 'stream-processing-event-logs-cdc-windows-joins', 'philosophy-of-streaming-systems-unbundling-end-to-end-correctness', 'doing-the-right-thing-ethics-privacy-algorithmic-bias']);
 
 // Human-skill posts whose subject is briefing an AI, so their quiz may mention AI (validateSet allowAiMention).
-export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set(['design-before-you-prompt']);
+export const QUIZ_AI_MENTION_OK: ReadonlySet<string> = new Set<string>();
