@@ -30,6 +30,25 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang yêu cầu để học thuộc và trả lời phỏng vấn, đưa mẫu ở mục Generics. AI: vị trí, câu chữ.
 - **Chưa chốt:** Khang chưa đọc lại câu chữ.
 
+## 2026-12-28 — Frontend: làm lại series phỏng vấn, viết xong đủ 8 bài (nhánh `feat/frontend-foundations`)
+
+- **Đã làm:** khung mới 8 bài: 5 bài nền tảng (Web, HTML, CSS, JavaScript ngôn ngữ, JavaScript trong trình duyệt) rồi 3 bài React; bài sau bắt đầu từ chỗ bài trước chưa giải quyết được. Xong `fe-how-the-web-works` (4 hình, 6 demo) và `fe-html` (viết lại thành bài ôn toàn bộ HTML, 10 phần, 4 hình, 7 demo, 15 câu phỏng vấn), mỗi bài 25 câu quiz, 3 sơ đồ tình huống. Thêm series `frontend`, `src/styles/fe-figures.css`, `scripts/fe/ladder.ts`. Spec: `docs/superpowers/specs/2026-12-28-frontend-foundations-react-design.md`.
+- **Bài 3–5:** `fe-css` (4 hình, 6 demo), `fe-javascript-language` (4 hình, 7 demo), `fe-javascript-browser` (4 hình, 6 demo): mỗi bài 10 phần, bảng tra nhanh, 15 câu phỏng vấn, 25 câu quiz. Ba agent Sonnet viết song song, mỗi agent một bài; AI chính đọc lại toàn bộ tiếng Việt, quiz, từng hình và sửa 6 chỗ (nhãn trục flex bị ngược, demo flex không cắt chữ trên màn hình rộng, sơ đồ scope sai tầng, chữ "thread" gây nhầm trong quiz, cỡ chữ hai demo).
+- **Bài 6–8 (React):** `fe-react-rendering` (4 hình, 7 demo), `fe-react-hooks` (5 hình, 8 demo, 9 phần, 16 câu phỏng vấn; Khang yêu cầu thêm phần 4 về vòng đời component), `fe-react-state-performance` (4 hình, 7 demo, kèm bảng "câu hay hỏi nằm ở bài nào" cho cả series): hai bài kia 8 phần, 15 câu phỏng vấn; mỗi bài 25 câu quiz, theo React 19. Demo là React chạy thật; riêng demo thứ tự hook và cache dữ liệu là mô phỏng, có ghi rõ. AI chính sửa mũi tên "tải lại" bị lẫn vào viền ở hình cache.
+- **Kiểm kiểu:** repo không cài TypeScript, `npx tsc` chỉ in banner chứ không kiểm gì. Chạy bằng bản TypeScript ngoài repo thì lộ 2 lỗi ở `src/utils/fe-js-language-demos.ts`, đã sửa; các file `fe-*` giờ sạch, các series khác còn lỗi có từ trước.
+- **Tên bài:** Khang yêu cầu bỏ cụm "để đi phỏng vấn" / "for interviews" khỏi tên bài, mô tả, trang series và bìa. Sau đó bỏ tiếp các cụm kiểu "ôn trọn kiến thức" / "the full review". Ô "Nói khi phỏng vấn" và mục "Câu hỏi phỏng vấn" trong bài vẫn giữ.
+- **Cổng:** test, build, ladder, `check:quiz-mix` sạch; demo chạy thử trong Chrome EN/VI, nền tối, 360px; demo bàn phím thử bằng phím thật.
+- **Ai quyết:** Khang chia 2 phần, chốt khung 8 bài, bỏ Next.js và phỏng vấn thử ở đợt này, yêu cầu thêm sơ đồ và tương tác, đổi bài 2–5 thành dạng ôn toàn bộ kiến thức. AI: ví dụ của từng bài, bối cảnh quiz, ảnh bìa (NASA, public domain).
+- **Chưa chốt:** cả tám bài đã bỏ nháp, chờ Khang xem PR rồi merge. Bản thử cũ ở nhánh `feat/frontend-series` không dùng nữa. Chưa thử bằng screen reader thật.
+
+## 2026-12-28 — Database: cân lại độ dài phương án quiz của 14 bài (nhánh `fix/db-quiz-option-length`)
+
+- **Đã làm:** viết lại 304 phương án (Anh hoặc Việt) để đáp án đúng không còn lộ vì dài nhất. Câu hỏi, đáp án, lời giải thích và hình giữ nguyên, nên tiến độ của người đọc không đổi.
+- **Kết quả:** đáp án đúng là câu dài nhất ở bản Việt từ 69% còn khoảng 18%, bản Anh từ 51% còn khoảng 21% (308 câu một đáp án).
+- **Vì sao lọt trước đây:** `validateSet` chỉ đo độ dài bản tiếng Anh, và chỉ chặn khi lệch quá 10 ký tự; bản Việt không được đo.
+- **Ai quyết:** Khang duyệt cách sửa (chỉ đổi độ dài phương án). AI: chữ của từng phương án.
+- **Chưa chốt:** Backend, DSA, Mạng, Go còn lệch 46–59% ở bản Việt.
+
 ## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
 
 - **Đã làm:** mỗi bài từ 40 câu / 8 bộ còn 25 câu / 5 bộ, toàn `track: interview`: 10 câu hỏi thẳng, 15 câu tình huống có sơ đồ hệ thống. 42 tình huống mới, không lấy từ bài. Bỏ các câu chấm câu trả lời của AI. Xóa 72 hình của quiz cũ không còn chỗ dùng và luật riêng `QUIZ_DDIA_INTERVIEW`. Bài viết không đổi.
