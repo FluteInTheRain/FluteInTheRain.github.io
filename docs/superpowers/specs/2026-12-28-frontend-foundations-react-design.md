@@ -117,15 +117,16 @@ Leaves open: we now update data and DOM by hand in several places, and they drif
 
 Leaves open: rendering must be pure, so where do requests, timers and subscriptions go?
 
-**7. `fe-react-hooks`: Hooks (8 sections).**
+**7. `fe-react-hooks`: Hooks (9 sections; the lifecycle was added at Khang's request).**
 1. Why hooks exist, the two rules
 2. `useEffect` and the dependency array
 3. Cleanup, why Strict Mode runs effects twice
-4. Fetching in an effect, race conditions
-5. Stale closures
-6. `useRef`, `useLayoutEffect`
-7. When you do not need an effect
-8. Custom hooks
+4. The component lifecycle: mount, update, unmount; class methods next to hooks; parent and child order
+5. Fetching in an effect, race conditions
+6. Stale closures
+7. `useRef`, `useLayoutEffect`
+8. When you do not need an effect
+9. Custom hooks
 
 Leaves open: the app grows. Where should each piece of state live, and why does typing feel slow?
 
