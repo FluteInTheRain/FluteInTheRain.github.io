@@ -132,11 +132,14 @@ export function validateSet(set: QuizSet, postAnchors: Set<string>, domain: Quiz
     }
     if (q.type === 'code-output' && blank(q.verifiedBy)) add(`${w}: a code-output question needs verifiedBy`);
 
-    // the longest option should not be the right one by a visible margin: readers learn to pick it
+    // the longest option should not be the right one by a visible margin: readers learn to pick it.
+    // Vietnamese is checked in interview quizzes only; the other quizzes are not balanced in Vietnamese yet
     if (!isMulti) {
-      const len = (id: string) => q.options.find((o) => o.id === id)?.text?.en?.length ?? 0;
-      const longestOther = Math.max(0, ...q.options.filter((o) => o.id !== q.answer[0]).map((o) => o.text?.en?.length ?? 0));
-      if (len(q.answer[0]) - longestOther > 10) add(`${w}: the correct option is ${len(q.answer[0]) - longestOther} characters longer than every other option; shorten it or lengthen the others`);
+      for (const lang of domain === 'interview' ? (['en', 'vi'] as const) : (['en'] as const)) {
+        const len = (o?: { text?: L10n }) => o?.text?.[lang]?.length ?? 0;
+        const extra = len(q.options.find((o) => o.id === q.answer[0])) - Math.max(0, ...q.options.filter((o) => o.id !== q.answer[0]).map(len));
+        if (extra > 10) add(`${w}: the correct option is ${extra} characters longer than every other option in ${lang}; shorten it or lengthen the others`);
+      }
     }
 
     const pos = q.options.findIndex((o) => o.id === q.answer[0]);
