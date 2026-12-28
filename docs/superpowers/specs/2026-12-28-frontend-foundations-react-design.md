@@ -1,6 +1,6 @@
 # Frontend interview series: web foundations, then React (8 posts)
 
-Date: 2026-12-28. Status: **8-post outline approved by Khang (2026-12-28); this document awaits approval.**
+Date: 2026-12-28. Status: **approved by Khang (2026-12-28).**
 Replaces `2026-12-25-frontend-series-design.md` on the local branch `feat/frontend-series`, which Khang dropped. Nothing is
 reused from that pilot's text.
 
@@ -18,7 +18,7 @@ Khang said the pilot was hard to understand, with no logic or system. The causes
 | Pilot | This series |
 |---|---|
 | Six unrelated topics in one post | One subject per post |
-| A new example in every section | One small example per post, reused in every section |
+| A new example in every section | One small example per post, reused in every section (posts 2-5: ordered by the subject itself) |
 | A five-stage map that was only decoration | No map. Each section answers the question the previous one left open |
 | Text squeezed under a word cap until terms piled up | No word cap. "Short" means fewer ideas; each new term is explained when the example needs it |
 | Khang saw it only after figures, demos and quiz were built | Khang approves the plain prose of post 1 first |
@@ -41,12 +41,23 @@ Leaves open: the browser builds everything from HTML, so what should the HTML sa
 The `net-*` series already teaches DNS, TCP, TLS, HTTP caching and CORS in depth. This post gives the browser's view of
 each in a few sentences and links there.
 
-**2. `fe-html`: HTML.** Example: the login form of that shop.
-1. Tags carry meaning → semantic elements, and who reads them (browser, search engine, screen reader)
-2. Forms: `label`, `name`, input types, submit, built-in validation, `button` types
-3. When a tag is not enough → accessible names, keyboard focus, when to use ARIA and when not
-4. Where files are loaded → `script`, `defer`, `async`, and why CSS blocks rendering
-5. Images: `alt`, reserved size, `loading="lazy"`, `srcset`
+**Posts 2-5 are full reviews (Khang, 2026-12-28).** After reading the first version of post 2, built around one login page,
+he asked for a review of all HTML knowledge instead. So posts 2-5 cover the whole subject at interview level, ordered by
+the structure of the subject and not by one example. The section lists of posts 3-5 below are a minimum and get the same
+treatment, with an outline shown to Khang first. Each section: short explanation, a table or figure, common mistakes, an
+interview line. Each post ends with a quick-reference table and about 15 interview questions.
+
+**2. `fe-html`: HTML, the full review.** Order: the structure of an HTML file, from the outside in.
+1. The document: doctype, `lang`, `head` and `body`, charset, viewport, tags for search and sharing
+2. Elements and attributes: nesting, void elements, block and inline, `id`, `class`, `data-*`
+3. Text: headings, lists, `strong`/`b`, `em`/`i`, links and `target="_blank"`
+4. Layout with meaning: `header`, `nav`, `main`, `article`/`section`, `aside`, `footer`, `div`/`span`
+5. Tables: `caption`, `thead`, `th scope`, when not to use one
+6. Forms: input types, `label`, `name`, buttons, validation, GET and POST
+7. Images and media: `alt`, `srcset`, `picture`, `lazy`, video, SVG and canvas, `iframe`
+8. Built-in interactive elements: `details`, `dialog`, `template`
+9. Accessibility: keyboard, `tabindex`, ARIA
+10. Loading resources: `script`, `async`/`defer`, `link`, `preload`
 
 Leaves open: the structure is right, but who decides how it looks?
 
@@ -121,12 +132,12 @@ Closes the series with one table: common question → key idea → post and sect
 ## Shape of a post
 
 - Opens with the example and the question the previous post left open. No story plot, no "chapter" wording.
-- 5-6 numbered sections. Inside each, plain connected paragraphs: problem → idea → how it works → when to use it and when
+- 5-6 numbered sections (up to 10 in the full reviews, posts 2-5). Inside each, plain connected paragraphs: problem → idea → how it works → when to use it and when
   not. **No repeated bold labels** (the `db-*` form, since the four labels were part of what made the pilot heavy).
 - Each section ends with `> **Say it in an interview:** ...` and hands a question to the next section.
 - About one on-page figure per 200-250 English words, site tokens, light and dark, no infographic images. A live React demo
   only where doing it teaches more than a figure. The post still works without JavaScript.
-- Ends with `Remember this / Cần nhớ` (5-8 lines) and `Asked in interviews / Câu hỏi phỏng vấn` (5 `<InterviewQ>`).
+- Ends with `Remember this / Cần nhớ` (5-8 lines) and `Asked in interviews / Câu hỏi phỏng vấn` (5 `<InterviewQ>`; about 15 in posts 2-5).
 - Vietnamese is written natively as its own pass.
 - Facts are checked against MDN, react.dev, web.dev, the HTML spec and OWASP, and listed under References. Code shown in a
   post is run first.
