@@ -18,7 +18,7 @@ export const LADDER: LadderPost[] = [
   { slug: 'fe-javascript-language', terms: t('closures?', 'hoisting', 'TDZ', 'prototypes?', 'arrow functions?', 'shallow cop(?:y|ies)') },
   { slug: 'fe-javascript-browser', terms: t('event loop', 'microtasks?', 'promises?', 'async/await', 'debounc\\w*', 'throttl\\w*', 'bubbling', 'event delegation') },
   { slug: 'fe-react-rendering', terms: t('JSX', 'virtual DOM', 're-?renders?', 'batching', 'controlled inputs?') },
-  { slug: 'fe-react-hooks', terms: t('hooks?', 'useEffect', 'useRef', 'stale closures?', 'Strict Mode') },
+  { slug: 'fe-react-hooks', terms: t('hooks?', 'useEffect', 'useRef', 'stale closures?', 'StrictMode', 'React Strict Mode') },
   { slug: 'fe-react-state-performance', terms: t('useReducer', 'useMemo', 'useCallback', 'React\\.memo', 'Suspense', 'error boundar(?:y|ies)') },
 ];
 

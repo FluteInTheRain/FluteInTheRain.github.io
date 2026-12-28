@@ -3126,8 +3126,8 @@ const frontend: Series = {
       vi: 'Các câu phỏng vấn hay hỏi đều dính với nhau. Bài nào cũng bắt đầu từ chỗ bài trước chưa giải quyết được, nên bạn suy ra được câu trả lời thay vì học thuộc.',
     },
     {
-      en: 'Every post keeps to one small example, with diagrams and demos you can try in the page.',
-      vi: 'Mỗi bài bám theo một ví dụ nhỏ, kèm sơ đồ và demo bấm thử ngay trong trang.',
+      en: 'Each foundation post reviews its whole subject, with diagrams, demos you can try in the page, a quick-reference table and a quiz.',
+      vi: 'Mỗi bài nền tảng ôn trọn một mảng, kèm sơ đồ, demo bấm thử ngay trong trang, bảng tra nhanh và quiz.',
     },
   ],
   credit: {
@@ -3157,6 +3157,10 @@ const frontend: Series = {
       en: 'Explain why a page is slow, unsafe, unusable by keyboard or jumping around.',
       vi: 'Giải thích được vì sao trang chậm, không an toàn, không dùng được bằng bàn phím hay bị nhảy bố cục.',
     },
+    {
+      en: 'Predict what CSS and JavaScript will do before running them, and say why.',
+      vi: 'Đoán được CSS và JavaScript sẽ chạy ra sao trước khi chạy, và nói được vì sao.',
+    },
   ],
   acts: [
     {
@@ -3180,9 +3184,30 @@ const frontend: Series = {
       act: 'foundations',
       builds: ['fe-how-the-web-works'],
     },
+    {
+      slug: 'fe-css',
+      topic: { en: 'CSS', vi: 'CSS' },
+      hook: { en: 'z-index is 9999 and it still loses. To whom?', vi: 'z-index đã 9999 mà vẫn thua. Thua ai?' },
+      act: 'foundations',
+      builds: ['fe-html'],
+    },
+    {
+      slug: 'fe-javascript-language',
+      topic: { en: 'JavaScript: the language', vi: 'JavaScript: phần ngôn ngữ' },
+      hook: { en: 'What does this name point to right now?', vi: 'Lúc này cái tên đó đang trỏ tới cái gì?' },
+      act: 'foundations',
+      builds: ['fe-html'],
+    },
+    {
+      slug: 'fe-javascript-browser',
+      topic: { en: 'JavaScript in the browser', vi: 'JavaScript trong trình duyệt' },
+      hook: { en: 'There is one thread. Who is running, and who is waiting?', vi: 'Chỉ có một thread. Ai đang chạy, ai đang chờ?' },
+      act: 'foundations',
+      builds: ['fe-javascript-language'],
+    },
   ],
   paths: [
-    { id: 'full', label: { en: 'Read it all', vi: 'Đọc trọn bộ' }, order: ['fe-how-the-web-works', 'fe-html'] },
+    { id: 'full', label: { en: 'Read it all', vi: 'Đọc trọn bộ' }, order: ['fe-how-the-web-works', 'fe-html', 'fe-css', 'fe-javascript-language', 'fe-javascript-browser'] },
   ],
 };
 
