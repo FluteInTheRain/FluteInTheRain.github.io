@@ -39,8 +39,8 @@
 ## Tasks
 
 - [x] **1. Shared setup (lead).** `domains.ts` for all 8 posts, `scripts/uiux/quiz-labels.ts`, length range in the spec.
-- [ ] **2. Eight posts and quizzes (one agent each).** Gate per post: ladder `--strict`, prose words, `quiz-labels`,
+- [x] **2. Eight posts and quizzes (one agent each).** Gate per post: ladder `--strict`, prose words, `quiz-labels`,
   `check:quiz-mix`, own figures viewed in both languages.
-- [ ] **3. Lead review.** Read every post and quiz, view figures, send fixes back once.
-- [ ] **4. Close.** Orphaned figures removed, series text and AGENTS.md updated, full tests and build, CHANGELOG. No push
+- [x] **3. Lead review.** Read every post and quiz, view figures, send fixes back once.
+- [x] **4. Close.** Orphaned figures removed, series text and AGENTS.md updated, full tests and build, CHANGELOG. No push
   before Khang has looked.

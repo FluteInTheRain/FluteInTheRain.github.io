@@ -73,27 +73,27 @@ export interface Series {
 const refactoringUi: Series = {
   id: 'refactoring-ui',
   title: {
-    en: 'UI design for developers who ship with AI',
-    vi: 'Thiết kế UI cho developer đang code cùng AI',
+    en: 'UI design for developers',
+    vi: 'Thiết kế UI cho developer',
   },
   kicker: { en: 'A 9-part series', vi: 'Series 9 bài' },
   tagline: {
-    en: 'Turn "it looks off" into a checklist you can name, fix, and prompt.',
-    vi: 'Biến cảm giác "nhìn sao sao ấy" thành danh sách lỗi bạn gọi được tên, sửa được và ra lệnh được cho AI.',
+    en: 'Turn "it looks off" into problems you can name, fix and explain in an interview.',
+    vi: 'Biến cảm giác "nhìn sao sao ấy" thành những lỗi bạn gọi được tên, sửa được và giải thích được khi phỏng vấn.',
   },
   pitch: [
     {
-      en: 'AI can build a screen in a minute. It cannot tell you why that screen looks like every other AI screen.',
-      vi: 'AI dựng một màn hình chỉ trong một phút. Nhưng nó không nói được vì sao màn hình đó trông giống hệt mọi màn hình AI khác.',
+      en: 'The code works, the data is right, and the screen still looks off. This series shows you why, one cause at a time.',
+      vi: 'Code chạy đúng, dữ liệu đúng, mà màn hình nhìn vẫn chưa ổn. Series này chỉ ra vì sao, mỗi lần một nguyên nhân.',
     },
     {
-      en: 'Each post takes one part of the problem (hierarchy, spacing, type, colour, depth, images, polish) and gives you a rule you can check by eye, a live demo you can break, and a real product that already does it right.',
-      vi: 'Mỗi bài lấy một mảnh của vấn đề (phân cấp, khoảng cách, chữ, màu, chiều sâu, ảnh, độ hoàn thiện) và đưa bạn một quy tắc kiểm tra được bằng mắt, một demo để tự bấm thử, và một sản phẩm thật đang làm đúng điều đó.',
+      en: 'Each post takes one part of the problem (hierarchy, spacing, type, colour, depth, images, polish) and fixes one example screen step by step. Every step says why the idea exists, how it works, when to skip it, and how to say it in an interview.',
+      vi: 'Mỗi bài lấy một mảnh của vấn đề (phân cấp, khoảng cách, chữ, màu, chiều sâu, ảnh, độ hoàn thiện) rồi sửa dần một màn hình ví dụ. Mỗi bước nói rõ vì sao có ý đó, nó chạy thế nào, khi nào nên bỏ qua và trả lời phỏng vấn ra sao.',
     },
   ],
   credit: {
-    en: 'Built on Refactoring UI by Adam Wathan and Steve Schoger, then extended with live demos, real-product screenshots and audits of this very site.',
-    vi: 'Dựa trên Refactoring UI của Adam Wathan và Steve Schoger, bổ sung demo tương tác, ảnh chụp sản phẩm thật và các lần soát lỗi ngay trên chính blog này.',
+    en: 'Built on Refactoring UI by Adam Wathan and Steve Schoger, then extended with worked example screens, live demos and interview questions.',
+    vi: 'Dựa trên Refactoring UI của Adam Wathan và Steve Schoger, bổ sung màn hình ví dụ sửa từng bước, demo tương tác và câu hỏi phỏng vấn.',
   },
   cover: {
     title: { accent: 'UI Design', rest: ' for Developers' },
@@ -115,23 +115,23 @@ const refactoringUi: Series = {
       vi: 'Gọi tên lỗi của một màn hình bằng một từ: phân cấp, khoảng cách, chữ, màu, chiều sâu.',
     },
     {
-      en: 'Write prompts that carry decisions instead of adjectives like "modern" and "clean".',
-      vi: 'Viết prompt mang theo quyết định thay vì những tính từ như "hiện đại", "gọn gàng".',
+      en: 'Decide features, content and personality before you draw the first screen.',
+      vi: 'Chốt tính năng, nội dung và tính cách trước khi vẽ màn hình đầu tiên.',
     },
     {
       en: 'Replace eyeballed values with scales for spacing, type, shades and shadows.',
       vi: 'Thay giá trị chọn bằng mắt bằng các thang đo cho khoảng cách, cỡ chữ, sắc độ và đổ bóng.',
     },
     {
-      en: 'Review AI-generated UI against a checklist, then train your eye past the rules.',
-      vi: 'Duyệt UI do AI tạo theo một checklist, rồi rèn mắt đi xa hơn các quy tắc.',
+      en: 'Review a screen in a fixed order, then train your eye past the rules.',
+      vi: 'Duyệt một màn hình theo thứ tự cố định, rồi rèn mắt đi xa hơn các quy tắc.',
     },
   ],
   acts: [
     {
       id: 'start',
       label: { en: 'Start here', vi: 'Bắt đầu' },
-      blurb: { en: 'Decide before you prompt', vi: 'Chốt trước khi prompt' },
+      blurb: { en: 'Decide before you build', vi: 'Chốt trước khi dựng' },
     },
     {
       id: 'structure',
@@ -154,8 +154,8 @@ const refactoringUi: Series = {
       slug: 'design-before-you-prompt',
       topic: { en: 'Start from scratch', vi: 'Bắt đầu từ đầu' },
       hook: {
-        en: 'Why AI UIs look the same, and the few decisions to lock in before you prompt.',
-        vi: 'Vì sao UI do AI trông na ná nhau, và vài quyết định cần chốt trước khi prompt.',
+        en: 'Start from a feature, sketch it, stay in greyscale, and settle a few choices before you build.',
+        vi: 'Bắt đầu từ tính năng, phác thảo, làm thang xám và chốt vài lựa chọn trước khi dựng.',
       },
       act: 'start',
       builds: [],
@@ -259,7 +259,7 @@ const refactoringUi: Series = {
     },
     {
       id: 'generic',
-      label: { en: 'My AI UI looks generic', vi: 'UI AI làm ra nhìn na ná' },
+      label: { en: 'My UI looks generic', vi: 'UI của tôi nhìn na ná' },
       who: {
         en: 'The code works but every screen looks like the average. Start with what to decide, then the biggest levers.',
         vi: 'Code chạy ổn nhưng màn nào cũng nhìn như đồ đại trà. Bắt đầu từ việc cần chốt, rồi tới những đòn bẩy lớn nhất.',
