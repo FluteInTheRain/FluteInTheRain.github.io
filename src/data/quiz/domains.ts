@@ -139,6 +139,8 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'dsa-tries': 'interview',
   'dsa-graphs': 'interview',
   'dsa-space-and-optimization': 'interview',
+  // fe: Frontend series (2026-12-28)
+  'fe-how-the-web-works': 'interview',
   'net-http-1-1': 'interview',
   'net-tls-and-https': 'interview',
   'net-http-2-http-3-quic': 'interview',
@@ -273,6 +275,7 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'dsa-tries': 'v2', // 25 questions
   'dsa-graphs': 'v2', // 25 questions
   'dsa-space-and-optimization': 'v2', // 25 questions
+  'fe-how-the-web-works': 'v2', // 25 questions
   'net-http-1-1': 'v2', // 25 questions
   'net-tls-and-https': 'v2', // 25 questions
   'net-http-2-http-3-quic': 'v2', // 25 questions
