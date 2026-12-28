@@ -3112,8 +3112,8 @@ const systemDesign: Series = {
 const frontend: Series = {
   id: 'frontend',
   title: {
-    en: 'Frontend for interviews: the Web, then React',
-    vi: 'Frontend để đi phỏng vấn: nền tảng Web, rồi tới React',
+    en: 'Frontend: the Web, then React',
+    vi: 'Frontend: nền tảng Web, rồi tới React',
   },
   kicker: { en: 'An 8-part series', vi: 'Series 8 bài' },
   tagline: {
@@ -3122,8 +3122,8 @@ const frontend: Series = {
   },
   pitch: [
     {
-      en: 'The questions interviewers ask are connected. Each post starts from what the previous one could not do, so you can reason to an answer instead of memorising it.',
-      vi: 'Các câu phỏng vấn hay hỏi đều dính với nhau. Bài nào cũng bắt đầu từ chỗ bài trước chưa giải quyết được, nên bạn suy ra được câu trả lời thay vì học thuộc.',
+      en: 'Web topics are connected. Each post starts from what the previous one could not do, so you can reason to an answer instead of memorising it.',
+      vi: 'Kiến thức frontend dính với nhau. Bài nào cũng bắt đầu từ chỗ bài trước chưa giải quyết được, nên bạn suy ra được câu trả lời thay vì học thuộc.',
     },
     {
       en: 'Each post reviews its whole subject, with diagrams, demos you can try in the page, a quick-reference table and a quiz.',
@@ -3135,7 +3135,7 @@ const frontend: Series = {
     vi: 'Kiến thức được đối chiếu với MDN, web.dev, OWASP và tài liệu của React.',
   },
   cover: {
-    title: { lead: 'Frontend ', accent: 'Interviews' },
+    title: { accent: 'Frontend' },
     tagline: 'Web foundations, then React',
     hue: 200,
     image: coverFrontend,
