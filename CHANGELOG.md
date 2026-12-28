@@ -3,7 +3,7 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
-## 2026-12-28 — Sửa 7 chỗ sai trong nội dung cũ (nhánh `fix/post-facts-found-in-review`, xếp chồng trên `feat/concept-lines-all-series`)
+## 2026-12-28 — Sửa 10 chỗ sai trong nội dung cũ (nhánh `fix/post-facts-found-in-review`, xếp chồng trên `feat/concept-lines-all-series`)
 
 - **Đã làm:**
   - `net-http-2-http-3-quic`: QUIC giữ thứ tự theo stream, còn kiểm soát tắc nghẽn tính cho cả kết nối (RFC 9002).
@@ -13,8 +13,9 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
   - `ai-trading-graphs`: bỏ đoạn văn và hình bị lặp ở cả hai ngôn ngữ.
   - `arch-quantum-scope`: demo chỉ đếm phần phải triển khai cùng nhau; lời gọi phải chờ vẫn buộc hai quantum lúc chạy.
   - `vietnam-order-types-order-book-ato-atc`, `ai-trading-the-market`, quiz và hình: từ 5/5/2025 lệnh `MP` của HOSE đổi tên thành `MTL`; `MAK`, `MOK` chỉ có ở HNX; `MTL` không có giá tối đa; ATO/ATC không còn xếp trước LO mua trần, bán sàn đã nhập trước. Quiz chọn loại lệnh chuyển sang một mã HNX (bước giá 100 đồng).
+  - Series Mạng: bắt tay TLS 1.2 mô tả theo ECDHE thay cho RSA cũ; datagram UDP quá lớn có thể bị IP phân mảnh; quy tắc "trừ 2" không áp dụng cho `/31`, `/32`.
 - **Ai quyết:** Khang đồng ý sửa. Cách viết do AI chọn.
-- **Chưa chốt:** các nguồn về KRX là bài của công ty chứng khoán quanh ngày vận hành và bảng giờ HOSE 2/2026; chưa đối chiếu quy chế gốc sau 5/5/2025. Lệnh `PLO` trên HNX có nguồn nói đã đổi thành LO, chưa sửa.
+- **Đã đối chiếu:** ưu tiên ATO/ATC và cách `MTL` chuyển phần dư theo văn bản "Quy định giao dịch đăng website HOSE" (26/4/2025). Chưa đọc được toàn văn Quyết định 22/QĐ-HĐTV. `PLO` nay là lệnh LO không ghi giá, tên `PLO` vẫn phổ biến.
 
 ## 2026-12-28 — Mọi series còn lại: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/concept-lines-all-series`, xếp chồng trên `feat/go-concept-lines`)
 
