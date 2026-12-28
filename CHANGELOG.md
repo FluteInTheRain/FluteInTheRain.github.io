@@ -5,8 +5,8 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 ## 2026-12-28 — Go: mỗi mục mở bằng một dòng "Khái niệm" (nhánh `feat/go-concept-lines`)
 
-- **Đã làm:** thêm định nghĩa 1–2 câu ngay dưới tiêu đề của cả 127 mục trong bài 1–12 (`> **Concept:**` ở bản EN, `> **Khái niệm:**` ở bản VI, viết bằng ngôn ngữ của từng bản). Nội dung cũ, tiêu đề, anchor và quiz không đổi.
-- **Ai quyết:** Khang yêu cầu để học thuộc và trả lời phỏng vấn, đưa mẫu ở mục Generics. AI: vị trí, nhãn, câu chữ, và bỏ qua bài 13 vì bài đó đã là hỏi đáp.
+- **Đã làm:** thêm định nghĩa 1–2 câu ngay dưới tiêu đề của cả 134 mục trong 13 bài (`> **Concept:**` ở bản EN, `> **Khái niệm:**` ở bản VI, viết bằng ngôn ngữ của từng bản). Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Ai quyết:** Khang yêu cầu để học thuộc và trả lời phỏng vấn, đưa mẫu ở mục Generics. AI: vị trí, nhãn, câu chữ.
 - **Chưa chốt:** Khang chưa đọc lại câu chữ.
 
 ## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
