@@ -218,8 +218,8 @@ test('allowAiMention lets a human post mention AI but keeps the other human-doma
   assert.ok(has(validateSet(s, anchors(), 'human', false, true), /judges AI output/));
 });
 
-test('only design-before-you-prompt may mention AI', () => {
-  assert.deepEqual([...QUIZ_AI_MENTION_OK], ['design-before-you-prompt']);
+test('no human-skill post is exempt from the AI-mention rule', () => {
+  assert.deepEqual([...QUIZ_AI_MENTION_OK], []);
 });
 
 test('a human-skill quiz allows the Vietnamese word "ai" (who)', () => {
