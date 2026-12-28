@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Frontend: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/concept-lines-frontend`)
+
+- **Đã làm:** thêm định nghĩa 1–2 câu dưới tiêu đề của 71 mục trong 8 bài `fe-*`, đủ EN và VI. Tới đây mọi bài thuộc series có mục đánh số đều đã có định nghĩa. Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Ai quyết:** Khang duyệt làm nốt series Frontend. AI: câu chữ.
+- **Chưa chốt:** Khang chưa đọc lại câu chữ.
+
 ## 2026-12-28 — Backend, DSA, Mạng, Go: cân lại độ dài phương án quiz của 53 bài (nhánh `fix/quiz-option-length-rest`)
 
 - **Đã làm:** viết lại hơn 850 phương án (Anh hoặc Việt) để đáp án đúng không còn lộ vì dài nhất, như đã làm với Database. Mỗi bài còn tối đa 5 trên 22 câu.
