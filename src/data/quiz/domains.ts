@@ -145,6 +145,9 @@ export const QUIZ_DOMAIN: Record<string, QuizDomain> = {
   'fe-css': 'interview',
   'fe-javascript-language': 'interview',
   'fe-javascript-browser': 'interview',
+  'fe-react-rendering': 'interview',
+  'fe-react-hooks': 'interview',
+  'fe-react-state-performance': 'interview',
   'net-http-1-1': 'interview',
   'net-tls-and-https': 'interview',
   'net-http-2-http-3-quic': 'interview',
@@ -284,6 +287,9 @@ export const QUIZ_MATRIX: Record<string, 'v1' | 'v2'> = {
   'fe-css': 'v2', // 25 questions
   'fe-javascript-language': 'v2', // 25 questions
   'fe-javascript-browser': 'v2', // 25 questions
+  'fe-react-rendering': 'v2', // 25 questions
+  'fe-react-hooks': 'v2', // 25 questions
+  'fe-react-state-performance': 'v2', // 25 questions
   'net-http-1-1': 'v2', // 25 questions
   'net-tls-and-https': 'v2', // 25 questions
   'net-http-2-http-3-quic': 'v2', // 25 questions
