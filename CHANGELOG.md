@@ -3,6 +3,12 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Go: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/go-concept-lines`)
+
+- **Đã làm:** thêm định nghĩa 1–2 câu ngay dưới tiêu đề của cả 134 mục trong 13 bài (blockquote không nhãn, viết bằng ngôn ngữ của từng bản; Khang bảo bỏ nhãn "Khái niệm:"). Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Ai quyết:** Khang yêu cầu để học thuộc và trả lời phỏng vấn, đưa mẫu ở mục Generics. AI: vị trí, câu chữ.
+- **Chưa chốt:** Khang chưa đọc lại câu chữ.
+
 ## 2026-12-28 — Frontend: làm lại series phỏng vấn, viết xong đủ 8 bài (nhánh `feat/frontend-foundations`)
 
 - **Đã làm:** khung mới 8 bài: 5 bài nền tảng (Web, HTML, CSS, JavaScript ngôn ngữ, JavaScript trong trình duyệt) rồi 3 bài React; bài sau bắt đầu từ chỗ bài trước chưa giải quyết được. Xong `fe-how-the-web-works` (4 hình, 6 demo) và `fe-html` (viết lại thành bài ôn toàn bộ HTML, 10 phần, 4 hình, 7 demo, 15 câu phỏng vấn), mỗi bài 25 câu quiz, 3 sơ đồ tình huống. Thêm series `frontend`, `src/styles/fe-figures.css`, `scripts/fe/ladder.ts`. Spec: `docs/superpowers/specs/2026-12-28-frontend-foundations-react-design.md`.
