@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Frontend: làm lại series phỏng vấn, xong bài 1–2/8 (nhánh `feat/frontend-foundations`)
+
+- **Đã làm:** khung mới 8 bài: 5 bài nền tảng (Web, HTML, CSS, JavaScript ngôn ngữ, JavaScript trong trình duyệt) rồi 3 bài React; bài sau bắt đầu từ chỗ bài trước chưa giải quyết được. Xong `fe-how-the-web-works` (4 hình, 6 demo) và `fe-html` (2 hình, 4 demo), mỗi bài 25 câu quiz, 3 sơ đồ tình huống. Thêm series `frontend`, `src/styles/fe-figures.css`, `scripts/fe/ladder.ts`. Spec: `docs/superpowers/specs/2026-12-28-frontend-foundations-react-design.md`.
+- **Cổng:** test, build, ladder, `check:quiz-mix` sạch; demo chạy thử trong Chrome EN/VI, nền tối, 360px; demo bàn phím thử bằng phím thật.
+- **Ai quyết:** Khang chia 2 phần, chốt khung 8 bài, bỏ Next.js và phỏng vấn thử ở đợt này, yêu cầu thêm sơ đồ và tương tác. AI: ví dụ của từng bài, bối cảnh quiz, ảnh bìa (NASA, public domain).
+- **Chưa chốt:** hai bài còn `draft: true`, chưa push. Bản thử cũ ở nhánh `feat/frontend-series` không dùng nữa. Chưa thử bằng screen reader thật.
+
 ## 2026-12-25 — Database: đọc mượt lại tiếng Việt trong quiz của 14 bài đầu (nhánh `content/db-quiz-vi-polish`)
 
 - **Đã làm:** viết lại tiếng Việt của 350 câu quiz (đề, phương án, giải thích, câu trả lời mẫu, mô tả hình) cho đọc tự nhiên, dùng cùng từ với bài: "page" cho page của database, "trang" cho trang web, "quy tắc" thay "luật". Đáp án và tiếng Anh giữ nguyên, trừ một chỗ sai số ở `db-storage-pages`: 800 dòng một page là gấp mười, không phải gấp tám.
