@@ -3,6 +3,13 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — Mọi series còn lại: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/concept-lines-all-series`, xếp chồng trên `feat/go-concept-lines`)
+
+- **Đã làm:** thêm định nghĩa 1–2 câu dưới tiêu đề của 837 mục trong 130 bài: AI trading, Software Architecture, DDIA, Database, Mạng, Backend Go và Gin, DSA, UI/UX, Chứng khoán cơ bản. Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Không làm:** System Design và các bài phỏng vấn thử của DSA, Database (không có mục đánh số); series Frontend (`fe-*`) đang ở nhánh khác chưa merge.
+- **Ai quyết:** Khang yêu cầu áp dụng như series Go. AI: 10 agent Sonnet viết, lead đọc soát toàn bộ.
+- **Chưa chốt:** các chỗ nghi sai trong nội dung cũ mà agent báo, chưa sửa: `net-http-2-http-3-quic` mục 4 (QUIC kiểm soát tắc nghẽn theo kết nối, không theo stream), `db-normalization` mục 4 (BCNF cần superkey, bài ghi candidate key), `ai-trading-data` mục 4 (cổ tức tiền mặt có làm giảm giá trị công ty), `ai-trading-factors` mục 6 (4,55% là hai phía), `ai-trading-graphs` mục 8 (một đoạn EN lặp hai lần), `vietnam-order-types-order-book-ato-atc` mục 5 (HOSE dùng `MP` hay `MTL`), `arch-quantum-scope` mục 4 (lời gọi đồng bộ và quantum).
+
 ## 2026-12-28 — Go: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/go-concept-lines`)
 
 - **Đã làm:** thêm định nghĩa 1–2 câu ngay dưới tiêu đề của cả 134 mục trong 13 bài (blockquote không nhãn, viết bằng ngôn ngữ của từng bản; Khang bảo bỏ nhãn "Khái niệm:"). Nội dung cũ, tiêu đề, anchor và quiz không đổi.
