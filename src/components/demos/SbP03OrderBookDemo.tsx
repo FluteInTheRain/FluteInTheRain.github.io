@@ -1,7 +1,7 @@
 import React, { useState, useId } from 'react';
 
 type Side = 'buy' | 'sell';
-type OrderType = 'lo' | 'mp' | 'atc';
+type OrderType = 'lo' | 'mtl' | 'atc';
 
 interface BookLevel {
   price: number;
@@ -47,7 +47,7 @@ export default function SbP03OrderBookDemo() {
     for (const lvl of book) {
       if (rem <= 0) break;
       const okPrice =
-        orderType === 'mp' ||
+        orderType === 'mtl' ||
         (side === 'buy' ? lvl.price <= limitPrice : lvl.price >= limitPrice);
       if (!okPrice) continue;
       const take = Math.min(rem, lvl.qty);
@@ -100,7 +100,7 @@ export default function SbP03OrderBookDemo() {
             <span data-lang-en>Order type</span>
             <span data-lang-vi>Loại lệnh</span>
           </span>
-          {(['lo', 'mp', 'atc'] as OrderType[]).map((t) => (
+          {(['lo', 'mtl', 'atc'] as OrderType[]).map((t) => (
             <button
               key={t}
               type="button"
