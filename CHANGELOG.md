@@ -12,6 +12,33 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Ai quyết:** Khang duyệt làm tiếp bốn series này. AI: chữ của từng phương án, các chỗ sửa kiến thức.
 - **Chưa chốt:** quiz ngoài nhóm `interview` (AI trading, kiến trúc, chứng khoán) chưa được đo ở bản Việt.
 
+## 2026-12-28 — Sửa 10 chỗ sai trong nội dung cũ (nhánh `fix/post-facts-found-in-review`, xếp chồng trên `feat/concept-lines-all-series`)
+
+- **Đã làm:**
+  - `net-http-2-http-3-quic`: QUIC giữ thứ tự theo stream, còn kiểm soát tắc nghẽn tính cho cả kết nối (RFC 9002).
+  - `db-normalization` và quiz: BCNF đòi superkey, không phải candidate key.
+  - `ai-trading-data` và quiz: cổ tức tiền mặt có làm giảm giá trị công ty; cổ đông thì không mất.
+  - `ai-trading-factors`: 4,55% và 1/370 là xác suất tính cả hai chiều.
+  - `ai-trading-graphs`: bỏ đoạn văn và hình bị lặp ở cả hai ngôn ngữ.
+  - `arch-quantum-scope`: demo chỉ đếm phần phải triển khai cùng nhau; lời gọi phải chờ vẫn buộc hai quantum lúc chạy.
+  - `vietnam-order-types-order-book-ato-atc`, `ai-trading-the-market`, quiz và hình: từ 5/5/2025 lệnh `MP` của HOSE đổi tên thành `MTL`; `MAK`, `MOK` chỉ có ở HNX; `MTL` không có giá tối đa; ATO/ATC không còn xếp trước LO mua trần, bán sàn đã nhập trước. Quiz chọn loại lệnh chuyển sang một mã HNX (bước giá 100 đồng).
+  - Series Mạng: bắt tay TLS 1.2 mô tả theo ECDHE thay cho RSA cũ; datagram UDP quá lớn có thể bị IP phân mảnh; quy tắc "trừ 2" không áp dụng cho `/31`, `/32`.
+- **Ai quyết:** Khang đồng ý sửa. Cách viết do AI chọn.
+- **Đã đối chiếu:** ưu tiên ATO/ATC và cách `MTL` chuyển phần dư theo văn bản "Quy định giao dịch đăng website HOSE" (26/4/2025). Chưa đọc được toàn văn Quyết định 22/QĐ-HĐTV. `PLO` nay là lệnh LO không ghi giá, tên `PLO` vẫn phổ biến.
+
+## 2026-12-28 — Mọi series còn lại: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/concept-lines-all-series`, xếp chồng trên `feat/go-concept-lines`)
+
+- **Đã làm:** thêm định nghĩa 1–2 câu dưới tiêu đề của 837 mục trong 130 bài: AI trading, Software Architecture, DDIA, Database, Mạng, Backend Go và Gin, DSA, UI/UX, Chứng khoán cơ bản. Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Không làm:** System Design và các bài phỏng vấn thử của DSA, Database (không có mục đánh số); series Frontend (`fe-*`) đang ở nhánh khác chưa merge.
+- **Ai quyết:** Khang yêu cầu áp dụng như series Go. AI: 10 agent Sonnet viết, lead đọc soát toàn bộ.
+- **Chưa chốt:** không còn; 7 chỗ nghi sai trong nội dung cũ được sửa ở nhánh `fix/post-facts-found-in-review`.
+
+## 2026-12-28 — Go: mỗi mục mở bằng một định nghĩa ngắn (nhánh `feat/go-concept-lines`)
+
+- **Đã làm:** thêm định nghĩa 1–2 câu ngay dưới tiêu đề của cả 134 mục trong 13 bài (blockquote không nhãn, viết bằng ngôn ngữ của từng bản; Khang bảo bỏ nhãn "Khái niệm:"). Nội dung cũ, tiêu đề, anchor và quiz không đổi.
+- **Ai quyết:** Khang yêu cầu để học thuộc và trả lời phỏng vấn, đưa mẫu ở mục Generics. AI: vị trí, câu chữ.
+- **Chưa chốt:** Khang chưa đọc lại câu chữ.
+
 ## 2026-12-28 — Frontend: làm lại series phỏng vấn, viết xong đủ 8 bài (nhánh `feat/frontend-foundations`)
 
 - **Đã làm:** khung mới 8 bài: 5 bài nền tảng (Web, HTML, CSS, JavaScript ngôn ngữ, JavaScript trong trình duyệt) rồi 3 bài React; bài sau bắt đầu từ chỗ bài trước chưa giải quyết được. Xong `fe-how-the-web-works` (4 hình, 6 demo) và `fe-html` (viết lại thành bài ôn toàn bộ HTML, 10 phần, 4 hình, 7 demo, 15 câu phỏng vấn), mỗi bài 25 câu quiz, 3 sơ đồ tình huống. Thêm series `frontend`, `src/styles/fe-figures.css`, `scripts/fe/ladder.ts`. Spec: `docs/superpowers/specs/2026-12-28-frontend-foundations-react-design.md`.
