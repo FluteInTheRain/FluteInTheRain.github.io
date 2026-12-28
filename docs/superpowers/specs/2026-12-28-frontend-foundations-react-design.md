@@ -43,7 +43,7 @@ each in a few sentences and links there.
 
 **Posts 2-5 are full reviews (Khang, 2026-12-28).** After reading the first version of post 2, built around one login page,
 he asked for a review of all HTML knowledge instead. So posts 2-5 cover the whole subject at interview level, ordered by
-the structure of the subject and not by one example. The section lists of posts 3-5 below are a minimum and get the same
+the structure of the subject and not by one example. Posts 3-5 get the same
 treatment, with an outline shown to Khang first. Each section: short explanation, a table or figure, common mistakes, an
 interview line. Each post ends with a quick-reference table and about 15 interview questions.
 
@@ -61,65 +61,83 @@ interview line. Each post ends with a quick-reference table and about 15 intervi
 
 Leaves open: the structure is right, but who decides how it looks?
 
-**3. `fe-css`: CSS.** Example: one product card, then a grid of them.
-1. Several rules want the same element → cascade, specificity, inheritance
-2. How big is the box → box model, `box-sizing`, margin collapse
-3. Where does the box go → normal flow, `display`, `position`, stacking context and `z-index`
-4. Arranging many boxes → flexbox (one direction) and grid (two), and how to choose
-5. Other screen sizes → responsive units, media queries, mobile first
-6. Moving things cheaply → layout vs paint vs composite, `transform` and `opacity`
+**3. `fe-css`: CSS, the full review.** Order: pick elements, which rule wins, size, position, layout, adapting, organising.
+1. Selectors, pseudo-classes, pseudo-elements
+2. Cascade, specificity, inheritance, `!important`, `@layer`
+3. Box model, `box-sizing`, margin collapse, units `px`/`rem`/`em`/`%`/`vh`
+4. `display`, `position`, `z-index` and stacking context, `overflow`
+5. Flexbox
+6. Grid, and how to choose between grid and flexbox
+7. Responsive: mobile first, media queries, container queries, `clamp()`
+8. Fonts, colours, custom properties, dark mode
+9. `transition`, `animation`, `transform`, reflow and repaint
+10. Organising CSS (BEM, CSS Modules, Tailwind) and common tasks: centring, truncating text, sticky footer
 
 Leaves open: the page still does not react to the user.
 
-**4. `fe-javascript-language`: JavaScript, the language.** Example: a shopping cart, as plain functions and objects.
-1. Values and references: primitive vs object, `===`, copying, mutation
-2. Where a name is visible → scope, `let`/`const`/`var`, hoisting, TDZ
-3. A function that remembers → closure, including the loop trap
-4. A function that needs an owner → `this`, `call`/`apply`/`bind`, arrow functions
-5. Sharing methods between objects → prototype and `class`
-6. Working without mutation → `map`/`filter`/`reduce`, spread, shallow vs deep copy
+**4. `fe-javascript-language`: JavaScript, the language, full review.** Order: values, variables, functions, objects, data.
+1. Data types, `typeof`, `null` and `undefined`
+2. Type conversion, `==` and `===`, truthy and falsy, `??` and `||`
+3. Values and references, shallow and deep copies
+4. `var`/`let`/`const`, scope, hoisting, TDZ
+5. Functions: declarations, arrows, parameters, callbacks, higher-order functions
+6. Closures
+7. `this`, `call`/`apply`/`bind`
+8. Prototypes and `class`
+9. Arrays and objects: `map`/`filter`/`reduce`, destructuring, spread, `Map`/`Set`
+10. Errors (`try`/`catch`) and modules (`import`/`export`)
 
 Leaves open: this code runs line by line; what about clicks, timers and network?
 
-**5. `fe-javascript-browser`: JavaScript in the browser.** Example: a product search box.
-1. Reading and changing the page → DOM
-2. Knowing the user did something → events, bubbling, delegation, `preventDefault`
-3. One thread, many things waiting → call stack, event loop, tasks and microtasks
-4. Waiting without blocking → callback, promise, `async`/`await`, errors, `Promise.all`
-5. Asking the server → `fetch`, HTTP errors, loading and error states
-6. The user types faster than the server answers → debounce, throttle, out-of-order answers, `AbortController`
+**5. `fe-javascript-browser`: JavaScript in the browser, full review.** Order: read the page, hear the user, wait, ask the server, stay fast.
+1. The DOM: find, change, create elements
+2. Events: bubbling, capturing, delegation, `preventDefault`
+3. Call stack, event loop, tasks and microtasks
+4. Callbacks, promises, `async`/`await`
+5. Several at once: `Promise.all`, `allSettled`, `race`, `any`
+6. `fetch`, HTTP errors, `AbortController`, answers out of order
+7. Debounce and throttle, written by hand
+8. Storage: cookies, `localStorage`, `sessionStorage`
+9. Memory leaks, Web Workers, `IntersectionObserver`
+10. Common live-coding tasks: debounce, `Promise.all`, deep clone, event emitter
 
 Leaves open: we now update data and DOM by hand in several places, and they drift apart.
 
 ### Part 2: React
 
-**6. `fe-react-rendering`: Components and rendering.** Example: the search box from post 5, in React.
-1. UI as a function of data → component, JSX, props, one-way data flow
-2. Data that changes → state, state as a snapshot, updater function, batching
-3. What happens after `setState` → render, comparison, commit; "virtual DOM" in plain words
-4. When a component re-renders, and why that is not the same as a DOM change
-5. Lists → `key`, and what breaks with the index as key
-6. Why state must not be mutated (references, post 4); controlled and uncontrolled inputs
+**6. `fe-react-rendering`: Components and rendering (8 sections).**
+1. What React solves compared with changing the DOM by hand
+2. JSX, components, props, `children`
+3. State, snapshots, updater function, batching
+4. Render, compare, commit; what "virtual DOM" means
+5. When a component re-renders
+6. Lists and `key`, what breaks with the index
+7. Why state is never mutated
+8. Forms: controlled and uncontrolled
 
 Leaves open: rendering must be pure, so where do requests, timers and subscriptions go?
 
-**7. `fe-react-hooks`: Hooks.** Example: the same search box, now calling the API.
-1. Why hooks exist and the two rules (order of calls)
-2. Leaving React → `useEffect`, dependency array, when it runs
-3. Cleaning up → cleanup function, race conditions, why Strict Mode runs effects twice in development
-4. The effect sees old values → stale closure (closure, post 4)
-5. Remembering without rendering → `useRef`
-6. When you do not need an effect; sharing logic → custom hooks
+**7. `fe-react-hooks`: Hooks (8 sections).**
+1. Why hooks exist, the two rules
+2. `useEffect` and the dependency array
+3. Cleanup, why Strict Mode runs effects twice
+4. Fetching in an effect, race conditions
+5. Stale closures
+6. `useRef`, `useLayoutEffect`
+7. When you do not need an effect
+8. Custom hooks
 
 Leaves open: the app grows. Where should each piece of state live, and why does typing feel slow?
 
-**8. `fe-react-state-performance`: State, data and performance.** Example: search, product list and cart on one page.
-1. Where state lives → local, lifted up, derived instead of stored
-2. Passing through many layers → context, and its re-render cost
-3. Related changes in one place → `useReducer`; when an external store is worth it
-4. Data from a server is a cache → what a query library handles for you
-5. Slow screen → measure with the Profiler first, then `memo`, `useMemo`, `useCallback` (references, post 4)
-6. Too much code or too many rows → `lazy` and Suspense, virtualised lists; error boundaries
+**8. `fe-react-state-performance`: State, data and performance (8 sections).**
+1. Local, lifted and derived state
+2. Context and its re-render cost
+3. `useReducer`; when Redux or Zustand is worth it
+4. Server data is a cache (React Query)
+5. Profiler first, then `memo`, `useMemo`, `useCallback`, React Compiler
+6. `lazy`, Suspense, virtualised lists
+7. Error boundaries
+8. New in React 19: Actions, `useActionState`, `useOptimistic`, `use`
 
 Closes the series with one table: common question → key idea → post and section.
 
@@ -152,7 +170,7 @@ diagram (15), as in `net-*` and `backend-go-*`. Same checks: `QUIZ_MATRIX`, `QUI
 
 - Category `frontend` (already exists), series id `frontend`, `draft: true` until Khang publishes.
 - `scripts/fe/ladder.ts` with tests, on the `scripts/db` pattern: no term before the post that teaches it.
-- Runnable samples in `demo-frontend/`. No new dependency for the site.
+- Demo logic lives in tested pure functions, `src/utils/fe-*-demos.ts`. No new dependency for the site.
 
 ## Approaches considered
 
@@ -166,7 +184,8 @@ diagram (15), as in `net-*` and `backend-go-*`. Same checks: `QUIZ_MATRIX`, `QUI
 
 1. **Prose only for post 1**, Vietnamese and English, no figures, demo or quiz. Khang reads it and settles voice and level.
 2. Post 1 completed (figures, quiz, tooling). Khang reviews on the dev server.
-3. Posts 2-5, then 6-8, one Sonnet writer agent per post. No reviewer agents; the lead runs the checks, reads all the
+3. Post 2 by the lead, then posts 3-5 in parallel, one Sonnet writer agent per post; Khang reads them before posts 6-8 start
+   the same way. No reviewer agents; the lead runs the checks, reads all the
    Vietnamese and looks at the figures.
 
 Branch: `feat/frontend-foundations`, cut from `origin/main`.
