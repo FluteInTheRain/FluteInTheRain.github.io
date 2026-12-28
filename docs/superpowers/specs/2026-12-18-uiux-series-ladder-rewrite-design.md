@@ -54,6 +54,9 @@ Khang picked A (2026-12-18).
   **How it works.** / **When to use it, when not.** (VI: **Vì sao nó tồn tại.** / **Nó giải quyết gì.** / **Bên trong nó
   chạy thế nào.** / **Khi nào dùng, khi nào không.**). Figures go after the paragraph they illustrate. The running screen
   supplies the examples, with no story or timeline. No bullets, no "Label: text" lists.
+- **Bridge (Khang, 2026-12-28):** from section 2 on, one or two plain sentences before the first lead-in say what the
+  previous section left unsolved on the running screen, so the sections read as one chain. The post opening names the screen
+  and what is wrong with it.
 - **Section closer:** exactly one fixed element, `> **Say it in an interview:** ...` (one or two sentences).
 - **Every idea has its own visual** (existing rule for UI/UX posts): mock, SVG, real screenshot or demo. A table, code
   block or callout alone does not count. Keep every existing figure and real sourced case that still fits the running
