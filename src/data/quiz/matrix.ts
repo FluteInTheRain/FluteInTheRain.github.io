@@ -79,26 +79,16 @@ export function typeHint(slot: Slot, domain: 'code' | 'human' | 'interview' = 'c
   return slot.kind === 'predict' || slot.kind === 'diagnose' ? 'ai-review' : 'ai-advice';
 }
 
-// Targets of an 8-set (v1) quiz. DDIA posts condensed for interviews (QUIZ_DDIA_INTERVIEW) trade 2 situation sets for
-// 2 direct interview sets, so their mix leans to remember/understand and the interview track.
-// Spec: docs/superpowers/specs/2026-12-10-ddia-series-condensed-design.md
+// Targets of an 8-set (v1) quiz.
 export interface V1Targets {
   levels: Record<Level, number>;
   tracks: Record<string, number>;
   multi: number;
-  /** sets that must hold the multi-select questions; null = any sets */
-  multiSets: string[] | null;
+  /** sets that must hold the multi-select questions */
+  multiSets: string[];
 }
 
-export function v1Targets(domain: QuizDomain, ddiaInterview: boolean): V1Targets {
-  if (ddiaInterview) {
-    return {
-      levels: { remember: 7, understand: 11, apply: 10, analyze: 7, evaluate: 5 },
-      tracks: { interview: 25, ai: 15 },
-      multi: 4,
-      multiSets: null,
-    };
-  }
+export function v1Targets(domain: QuizDomain): V1Targets {
   return {
     levels: { remember: 3, understand: 7, apply: 14, analyze: 9, evaluate: 7 },
     tracks: domain === 'human' ? { interview: 20, case: 20 } : { interview: 20, ai: 20 },

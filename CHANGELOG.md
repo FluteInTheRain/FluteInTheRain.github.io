@@ -3,6 +3,14 @@
 Running context cho AI agent, mới nhất trên đầu. Mỗi entry: **đã làm** / **ai quyết** / **chưa chốt**.
 Không cần đọc lại toàn bộ chat history — file này là nguồn sự thật cho trạng thái repo.
 
+## 2026-12-28 — DDIA: viết lại bộ câu hỏi của cả 14 bài (nhánh `feat/ddia-quiz-25`)
+
+- **Đã làm:** mỗi bài từ 40 câu / 8 bộ còn 25 câu / 5 bộ, toàn `track: interview`: 10 câu hỏi thẳng, 15 câu tình huống có sơ đồ hệ thống. 42 tình huống mới, không lấy từ bài. Bỏ các câu chấm câu trả lời của AI. Xóa 72 hình của quiz cũ không còn chỗ dùng và luật riêng `QUIZ_DDIA_INTERVIEW`. Bài viết không đổi.
+- **Vì sao:** quiz cũ lộ đáp án (câu đúng là câu dài nhất ở khoảng 11–22 trên 36 câu một đáp án mỗi bài).
+- **Cổng:** test, build, `check:quiz-mix` cả 14 bài, `scripts/ddia/ladder.ts --all --strict`; quét trình duyệt 42 hình ở hai ngôn ngữ không có chữ đè hay tràn.
+- **Ai quyết:** Khang yêu cầu làm lại và duyệt bài mẫu Replication (thay quyết định giữ 40 câu ngày 2026-12-10). AI: chọn tình huống.
+- **Lưu ý:** `QUIZ_APPLIED` của 14 bài lên 4, nên tiến độ quiz cũ của người đọc bắt đầu lại.
+
 ## 2026-12-28 — UI/UX: viết lại trọn 9 bài theo khuôn "chương bậc thang" (nhánh `feat/uiux-ladder`)
 
 - **Đã làm:** cả 9 bài Refactoring UI viết lại: mỗi bài một màn hình chạy xuyên suốt, mỗi mục mở bằng câu nối nói màn hình còn sai gì, rồi vì sao / giải quyết gì / bên trong / khi nào dùng, kết bằng câu phỏng vấn; cuối bài `Cần nhớ` + 5 `<InterviewQ>`. Quiz viết lại còn 5 bộ / 25 câu mỗi bài, toàn `track: interview`. Bỏ góc nhìn AI/prompt ở bài và ở trang series. Xóa 73 file hình, demo và ảnh không còn bài nào dùng.
