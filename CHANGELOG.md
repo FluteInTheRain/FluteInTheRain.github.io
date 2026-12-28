@@ -7,10 +7,21 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 
 - **Đã làm:** viết lại hơn 850 phương án (Anh hoặc Việt) để đáp án đúng không còn lộ vì dài nhất, như đã làm với Database. Mỗi bài còn tối đa 5 trên 22 câu.
 - **Kết quả (đáp án đúng là câu dài nhất, bản Việt):** Backend 59% còn 17%, DSA 53% còn 17%, Mạng 48% còn 18%, Go 46% còn 18%. Bản Anh từ 43–57% còn 15–19%.
-- **Chặn tái phát:** `validateSet` đo thêm bản tiếng Việt cho quiz thuộc nhóm `interview`, cùng ngưỡng 10 ký tự như bản Anh.
+- **Chặn tái phát:** `validateSet` đo thêm bản tiếng Việt cho quiz thuộc nhóm `interview`, cùng ngưỡng 10 ký tự như bản Anh. Khi gộp `main`, luật này bắt thêm 9 câu ở 4 quiz Frontend, đã sửa một phương án sai ở mỗi câu.
 - **Sửa kiến thức:** luật CNAME nằm ở RFC 1034 (trước ghi 1035); HTTP/2 không có giới hạn stream cho tới khi nhận SETTINGS, 100 chỉ là mức tối thiểu được khuyên (RFC 9113), sửa ở cả bài và quiz; câu "1% chậm" ở `backend-go-performance-p99` nay có số tính được. Sửa thêm vài lỗi chữ trong phương án và một từ tiếng Nga lạc ở `net-server-io-epoll`.
 - **Ai quyết:** Khang duyệt làm tiếp bốn series này. AI: chữ của từng phương án, các chỗ sửa kiến thức.
 - **Chưa chốt:** quiz ngoài nhóm `interview` (AI trading, kiến trúc, chứng khoán) chưa được đo ở bản Việt.
+
+## 2026-12-28 — Frontend: làm lại series phỏng vấn, viết xong đủ 8 bài (nhánh `feat/frontend-foundations`)
+
+- **Đã làm:** khung mới 8 bài: 5 bài nền tảng (Web, HTML, CSS, JavaScript ngôn ngữ, JavaScript trong trình duyệt) rồi 3 bài React; bài sau bắt đầu từ chỗ bài trước chưa giải quyết được. Xong `fe-how-the-web-works` (4 hình, 6 demo) và `fe-html` (viết lại thành bài ôn toàn bộ HTML, 10 phần, 4 hình, 7 demo, 15 câu phỏng vấn), mỗi bài 25 câu quiz, 3 sơ đồ tình huống. Thêm series `frontend`, `src/styles/fe-figures.css`, `scripts/fe/ladder.ts`. Spec: `docs/superpowers/specs/2026-12-28-frontend-foundations-react-design.md`.
+- **Bài 3–5:** `fe-css` (4 hình, 6 demo), `fe-javascript-language` (4 hình, 7 demo), `fe-javascript-browser` (4 hình, 6 demo): mỗi bài 10 phần, bảng tra nhanh, 15 câu phỏng vấn, 25 câu quiz. Ba agent Sonnet viết song song, mỗi agent một bài; AI chính đọc lại toàn bộ tiếng Việt, quiz, từng hình và sửa 6 chỗ (nhãn trục flex bị ngược, demo flex không cắt chữ trên màn hình rộng, sơ đồ scope sai tầng, chữ "thread" gây nhầm trong quiz, cỡ chữ hai demo).
+- **Bài 6–8 (React):** `fe-react-rendering` (4 hình, 7 demo), `fe-react-hooks` (5 hình, 8 demo, 9 phần, 16 câu phỏng vấn; Khang yêu cầu thêm phần 4 về vòng đời component), `fe-react-state-performance` (4 hình, 7 demo, kèm bảng "câu hay hỏi nằm ở bài nào" cho cả series): hai bài kia 8 phần, 15 câu phỏng vấn; mỗi bài 25 câu quiz, theo React 19. Demo là React chạy thật; riêng demo thứ tự hook và cache dữ liệu là mô phỏng, có ghi rõ. AI chính sửa mũi tên "tải lại" bị lẫn vào viền ở hình cache.
+- **Kiểm kiểu:** repo không cài TypeScript, `npx tsc` chỉ in banner chứ không kiểm gì. Chạy bằng bản TypeScript ngoài repo thì lộ 2 lỗi ở `src/utils/fe-js-language-demos.ts`, đã sửa; các file `fe-*` giờ sạch, các series khác còn lỗi có từ trước.
+- **Tên bài:** Khang yêu cầu bỏ cụm "để đi phỏng vấn" / "for interviews" khỏi tên bài, mô tả, trang series và bìa. Sau đó bỏ tiếp các cụm kiểu "ôn trọn kiến thức" / "the full review". Ô "Nói khi phỏng vấn" và mục "Câu hỏi phỏng vấn" trong bài vẫn giữ.
+- **Cổng:** test, build, ladder, `check:quiz-mix` sạch; demo chạy thử trong Chrome EN/VI, nền tối, 360px; demo bàn phím thử bằng phím thật.
+- **Ai quyết:** Khang chia 2 phần, chốt khung 8 bài, bỏ Next.js và phỏng vấn thử ở đợt này, yêu cầu thêm sơ đồ và tương tác, đổi bài 2–5 thành dạng ôn toàn bộ kiến thức. AI: ví dụ của từng bài, bối cảnh quiz, ảnh bìa (NASA, public domain).
+- **Chưa chốt:** cả tám bài đã bỏ nháp, chờ Khang xem PR rồi merge. Bản thử cũ ở nhánh `feat/frontend-series` không dùng nữa. Chưa thử bằng screen reader thật.
 
 ## 2026-12-28 — Database: cân lại độ dài phương án quiz của 14 bài (nhánh `fix/db-quiz-option-length`)
 
