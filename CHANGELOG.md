@@ -8,7 +8,8 @@ Không cần đọc lại toàn bộ chat history — file này là nguồn sự
 - **Đã làm:** cả 9 bài Refactoring UI viết lại: mỗi bài một màn hình chạy xuyên suốt, mỗi mục mở bằng câu nối nói màn hình còn sai gì, rồi vì sao / giải quyết gì / bên trong / khi nào dùng, kết bằng câu phỏng vấn; cuối bài `Cần nhớ` + 5 `<InterviewQ>`. Quiz viết lại còn 5 bộ / 25 câu mỗi bài, toàn `track: interview`. Bỏ góc nhìn AI/prompt ở bài và ở trang series. Xóa 73 file hình, demo và ảnh không còn bài nào dùng.
 - **Cổng:** 877 test, build sạch, `scripts/uiux/ladder.ts --all --strict` 0 lỗi, nhãn quiz khớp tên mục, `check:quiz-mix` đạt cả 9 bài; hình chụp VI tối 1000px và EN sáng 360px không tràn ngang trang.
 - **Ai quyết:** Khang duyệt bài mẫu (`spacing-is-a-system`), câu nối, độ dài 3.000–4.200 từ và bảo làm nốt 8 bài. AI: màn hình ví dụ của từng bài, chữ mới ở trang series.
-- **Chưa chốt:** tên bài 1 còn chữ "prompt"; `scripts/quiz/verify/*.js` của 6 bài tính lại số của quiz cũ, nay không còn dùng tới.
+- **Đăng:** Khang đồng ý đổi tên bài 1 thành "Thiết kế trước khi dựng" (giữ nguyên đường dẫn), mở PR và merge.
+- **Chưa chốt:** `scripts/quiz/verify/*.js` của 6 bài tính lại số của quiz cũ, nay không còn dùng tới.
 
 ## 2026-12-25 — Database: đọc mượt lại tiếng Việt trong quiz của 14 bài đầu (nhánh `content/db-quiz-vi-polish`)
 
